@@ -1,0 +1,624 @@
+// oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
+import { MessageId, type ChatAttachment } from "@t3tools/contracts";
+import {
+  ClockIcon,
+  HeartPulseIcon,
+  MessageSquareTextIcon,
+  ReplyIcon,
+  SettingsIcon,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import { useAssetUrls } from "../../assets/assetUrls";
+import { ComposerHandleContext } from "../../composerHandleContext";
+import { isElectron } from "../../env";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import {
+  captureAssistantMessageOpening,
+  createAssistantTextSelector,
+} from "../../lib/assistantTextSelection";
+import { responseContextRecord } from "../../lib/composerContextRecords";
+import { cn } from "../../lib/utils";
+import { selectMessageImageResources } from "../../session-logic";
+import { useProject } from "../../state/entities";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import ChatMarkdown from "../ChatMarkdown";
+import ChatView from "../ChatView";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import type { ChatComposerHandle } from "../chat/ChatComposer";
+import { ComposerDictationOff, FollowUpBehaviorOverride } from "../chat/followUpBehaviorOverride";
+import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
+import { Button } from "../ui/button";
+import { SidebarInset } from "../ui/sidebar";
+import { DotAvatar } from "./DotAvatar";
+import { DOT_SETTINGS_PATH } from "./DotCoordinator";
+import { useDotWatches } from "./DotAutonomy";
+import { DotDraftCard, useDotDrafts } from "./DotDraftCard";
+import { DotHatch } from "./DotHatch";
+import { ReferenceThreadContext } from "../references/ReferenceCards";
+import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
+import { PullRequestRollup } from "../references/ReferenceSummary";
+import { DotRepoContext, DotText } from "./DotText";
+import {
+  buildDotChat,
+  CHARTER_VERSION,
+  plainText,
+  routineEmoji,
+  splitReply,
+  typingDelayMs,
+  usualRepo,
+  type DotChatItem,
+  type DotResponse,
+  type DotMood,
+} from "./dot.logic";
+import { withDrafts, type DotTimelineItem } from "./dotDrafts.logic";
+import { useDotStore, type DotIdentity } from "./dotStore";
+import { useDot, useDotFeed, useDotMood, type DotState } from "./useDot";
+import { useDotActions } from "./useDotActions";
+import type { DotDraft } from "../../../vite/dotDraftsModel";
+
+const QUICK_ASKS = ["Catch me up", "What should I focus on today?", "Anything I'm forgetting?"];
+
+export function DotPage() {
+  const state = useDot();
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      <div className="flex min-h-0 flex-1 flex-col bg-background">
+        {state.dot ? (
+          <DotChat state={state} dot={state.dot} />
+        ) : (
+          <>
+            <WorkspacePageHeader electron={isElectron} className="border-b">
+              <span className="text-sm font-medium">Dot</span>
+            </WorkspacePageHeader>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <DotHatch />
+            </div>
+          </>
+        )}
+      </div>
+    </SidebarInset>
+  );
+}
+
+function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity }) {
+  const { state, dot } = props;
+  const actions = useDotActions();
+  const navigate = useNavigate();
+  const feed = useDotFeed(dot, state.jobs);
+  const { mood, unread } = useDotMood(state);
+  const project = useProject({ environmentId: dot.environmentId, projectId: dot.projectId });
+  // T3's own composer, through ChatView; replying to a bubble goes through its handle.
+  const composer = useRef<ChatComposerHandle | null>(null);
+  const replyEnabled = useForkFeature("pipReplyToBubble");
+  const dictation = useForkFeature("pipDictation");
+  const [openedAt] = useState(() => toServerClock(dot.environmentId, Date.now()));
+  const [waking, setWaking] = useState(false);
+  const items = feed ? buildDotChat(feed, dot.name) : null;
+  const draftsEnabled = useForkFeature("pipDrafts");
+  const drafts = useDotDrafts(draftsEnabled);
+  const timeline = items && draftsEnabled ? withDrafts(items, drafts.drafts ?? []) : items;
+  const typing = items?.at(-1)?.kind === "typing";
+  const repo = usualRepo(
+    (items ?? []).flatMap((item) =>
+      item.kind === "dot"
+        ? [...item.bubbles, item.more ?? ""]
+        : item.kind === "you"
+          ? [item.text]
+          : [],
+    ),
+  );
+  const newest = feed?.[0]?.completedAt ?? 0;
+  const autonomous = Boolean(dot.heartbeatJobId || dot.eventsJobId);
+  const watching = useDotWatches().filter((watch) => watch.status === "active").length;
+  const outdated = (dot.charterVersion ?? 1) < CHARTER_VERSION;
+  const ready = state.shell !== null && state.jobsLoaded;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messages shown here count as read in the persisted store the sidebar badge reads.
+  useEffect(() => {
+    const markSeen = () => {
+      if (document.visibilityState !== "visible") return;
+      const store = useDotStore.getState();
+      if (unread.length > 0 || newest > store.seenAt) store.markSeen(Math.max(Date.now(), newest));
+    };
+    markSeen();
+    document.addEventListener("visibilitychange", markSeen);
+    return () => document.removeEventListener("visibilitychange", markSeen);
+  }, [newest, unread.length]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells a dot hatched under an older charter how it works now; the store flag makes it run once.
+  useEffect(() => {
+    if (outdated && ready)
+      void actions.upgrade(dot, state.jobs, state.shell?.modelSelection ?? null);
+  }, [outdated, ready, actions, dot, state.jobs, state.shell?.modelSelection]);
+
+  const openThread = () =>
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(dot.environmentId, dot.threadId)),
+    });
+
+  /** Cites the bubble itself, so the dot knows which of its messages I answer. */
+  const reply = (bubble: string, response: DotResponse | null) => {
+    if (!response) return;
+    const start = response.text.indexOf(bubble);
+    const selector =
+      start === -1
+        ? captureAssistantMessageOpening(null, response.text)
+        : createAssistantTextSelector(response.text, start, start + bubble.length);
+    if (!selector) return;
+    const accepted = composer.current?.replyToResponse(
+      responseContextRecord({
+        citation: {
+          version: 1,
+          environmentId: dot.environmentId,
+          threadId: dot.threadId,
+          messageId: MessageId.make(response.messageId),
+          ...selector,
+        },
+        itemId: response.itemId,
+        subagents: [],
+      }),
+    );
+    if (accepted) composer.current?.focusAtEnd();
+  };
+
+  const wake = async () => {
+    setWaking(true);
+    await actions.enableAutonomy(dot, state.shell?.modelSelection ?? null, state.jobs, {
+      introduce: true,
+    });
+    setWaking(false);
+  };
+
+  const askedSomething = items?.some((item) => item.kind === "you") ?? false;
+
+  const header = (
+    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <DotAvatar hue={dot.hue} mood={mood} size={28} />
+      <div className="min-w-0 flex-1 leading-tight">
+        <div className="truncate text-sm font-semibold">{dot.name}</div>
+        <div className="truncate text-xs text-muted-foreground">
+          {typing ? "typing…" : presence(mood, autonomous, watching)}
+        </div>
+      </div>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`${dot.name} settings`}
+        className="[-webkit-app-region:no-drag]"
+        onClick={() => void navigate({ to: DOT_SETTINGS_PATH })}
+      >
+        <SettingsIcon />
+      </Button>
+    </div>
+  );
+
+  // The composer floats over the conversation's bottom edge, so the conversation pads for it.
+  const conversation = (composerInset: number) => (
+    // Reversed so the view opens, and stays, scrolled to the newest message.
+    <div
+      className="flex min-h-0 flex-1 scrollbar-gutter-both flex-col-reverse overflow-y-auto"
+      style={{ paddingBottom: composerInset }}
+    >
+      <div className="mx-auto grid w-full max-w-3xl gap-1 px-4 pt-6 pb-4">
+        {items === null ? (
+          <div className="mx-auto h-10 w-40 animate-pulse rounded-full bg-muted/60" />
+        ) : items.length === 0 ? (
+          <p className="py-16 text-center text-sm text-muted-foreground">
+            Say hi to {dot.name}. Ask anything, or hand over something to look after.
+          </p>
+        ) : (
+          <ChatItems
+            items={timeline ?? items}
+            dot={dot}
+            onDraftChange={drafts.replace}
+            cwd={project?.workspaceRoot}
+            openedAt={openedAt}
+            onRetry={(text) => void actions.ask(dot, text)}
+            onReply={replyEnabled ? reply : undefined}
+          />
+        )}
+
+        {state.needsInput ? (
+          <SystemCard>
+            <span className="flex-1">{dot.name} needs your OK on something.</span>
+            <Button size="sm" onClick={openThread}>
+              <MessageSquareTextIcon />
+              Take a look
+            </Button>
+          </SystemCard>
+        ) : null}
+        {autonomous || items === null ? null : (
+          <SystemCard>
+            <HeartPulseIcon className="size-4 shrink-0 text-destructive-foreground" />
+            <span className="flex-1">
+              {dot.name} only works when you text it. Let it look after things in the background?
+            </span>
+            <Button size="sm" disabled={waking} onClick={() => void wake()}>
+              {waking ? "Waking up…" : "Yes, wake up"}
+            </Button>
+          </SystemCard>
+        )}
+        {askedSomething ? null : (
+          <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+            {QUICK_ASKS.map((ask) => (
+              <button
+                key={ask}
+                type="button"
+                onClick={() => void actions.ask(dot, ask)}
+                className="cursor-pointer rounded-full border px-3 py-1 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                {ask}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <DotRepoContext value={repo}>
+      <ReferenceThreadContext value={{ environmentId: dot.environmentId, threadId: dot.threadId }}>
+        {state.shell === null ? (
+          <>
+            <WorkspacePageHeader electron={isElectron} className="border-b">
+              {header}
+            </WorkspacePageHeader>
+            {state.homeless ? (
+              <div className="mx-auto w-full max-w-3xl px-4">
+                <SystemCard>
+                  <span className="flex-1">{dot.name} lost its conversation.</span>
+                  <Button size="sm" onClick={() => void actions.rehome(dot, state.jobs, null)}>
+                    Start a new one
+                  </Button>
+                </SystemCard>
+              </div>
+            ) : (
+              <div className="mx-auto mt-10 h-10 w-40 animate-pulse rounded-full bg-muted/60" />
+            )}
+          </>
+        ) : (
+          <ComposerHandleContext value={composer}>
+            {/* What I add while it works joins the turn it's on, so it answers both at once. */}
+            <FollowUpBehaviorOverride value="steer">
+              <ComposerDictationOff value={!dictation}>
+                <ChatView
+                  environmentId={dot.environmentId}
+                  threadId={dot.threadId}
+                  routeKind="server"
+                  forkHeader={header}
+                  forkTimeline={conversation}
+                />
+              </ComposerDictationOff>
+            </FollowUpBehaviorOverride>
+          </ComposerHandleContext>
+        )}
+      </ReferenceThreadContext>
+    </DotRepoContext>
+  );
+}
+
+function presence(mood: DotMood, autonomous: boolean, watching: number) {
+  switch (mood) {
+    case "working":
+      return "busy in the background";
+    case "needsYou":
+      return "waiting for you";
+    case "paused":
+      return "napping";
+    case "unwell":
+      return "having a rough day";
+    default:
+      if (watching > 0) return watching === 1 ? "watching 1 thing" : `watching ${watching} things`;
+      return autonomous ? "keeping an eye on things" : "here when you need it";
+  }
+}
+
+function SystemCard(props: { readonly children: React.ReactNode }) {
+  return (
+    <div className="mt-3 flex items-center gap-3 rounded-2xl border bg-card px-4 py-3 text-sm">
+      {props.children}
+    </div>
+  );
+}
+
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: "long" });
+const DATE = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+});
+const GAP_MS = 45 * 60_000;
+
+function dayLabel(at: number, now: number) {
+  const day = (value: number) => new Date(value).toDateString();
+  if (day(at) === day(now)) return "Today";
+  if (day(at) === day(now - 86_400_000)) return "Yesterday";
+  if (now - at < 6 * 86_400_000) return WEEKDAY.format(at);
+  return DATE.format(at);
+}
+
+function ChatItems(props: {
+  readonly items: ReadonlyArray<DotTimelineItem>;
+  readonly dot: DotIdentity;
+  readonly onDraftChange: (draft: DotDraft) => void;
+  readonly cwd: string | undefined;
+  readonly openedAt: number;
+  readonly onRetry: (text: string) => void;
+  readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
+}) {
+  const now = Date.parse(`${useNowMinute()}:00.000Z`);
+  return props.items.map((item, index) => {
+    const previous = props.items[index - 1];
+    const stamp =
+      !previous || item.at - previous.at > GAP_MS
+        ? `${dayLabel(item.at, now)} ${TIME.format(item.at)}`
+        : null;
+    const sameSide = previous !== undefined && side(previous) === side(item) && stamp === null;
+    return (
+      <div key={item.id} className={cn("grid", sameSide ? "mt-0.5" : "mt-3")}>
+        {stamp ? (
+          <p className="mb-2 text-center text-2xs font-medium text-muted-foreground">{stamp}</p>
+        ) : null}
+        {item.kind === "draft" ? (
+          <DotDraftCard
+            draft={item.draft}
+            environmentId={props.dot.environmentId}
+            dotThreadId={props.dot.threadId}
+            onChange={props.onDraftChange}
+          />
+        ) : (
+          <ChatItem
+            item={item}
+            dot={props.dot}
+            cwd={props.cwd}
+            openedAt={props.openedAt}
+            onRetry={props.onRetry}
+            onReply={props.onReply}
+          />
+        )}
+      </div>
+    );
+  });
+}
+
+function side(item: DotTimelineItem) {
+  return item.kind === "you" ? "right" : item.kind === "note" ? "center" : "left";
+}
+
+function ChatItem(props: {
+  readonly item: DotChatItem;
+  readonly dot: DotIdentity;
+  readonly cwd: string | undefined;
+  readonly openedAt: number;
+  readonly onRetry: (text: string) => void;
+  readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
+}) {
+  const { item, dot } = props;
+  const [showMore, setShowMore] = useState(false);
+  switch (item.kind) {
+    case "you": {
+      const { quote, text } = splitReply(item.text);
+      const images = (
+        <DotAttachments environmentId={dot.environmentId} attachments={item.attachments} />
+      );
+      return (
+        <div className="flex flex-col items-end gap-0.5 pl-10">
+          {quote === null ? null : (
+            <>
+              <p className="flex items-center gap-1 pr-1 text-2xs text-muted-foreground">
+                <ReplyIcon className="size-3" />
+                You replied to {dot.name}
+              </p>
+              <div className="max-w-[60%] rounded-2xl bg-foreground/5 px-3 py-1.5 text-xs text-muted-foreground">
+                <div className="line-clamp-2">
+                  <DotText text={quote} compact />
+                </div>
+              </div>
+            </>
+          )}
+          {images}
+          {text ? (
+            <p
+              className={cn(
+                "max-w-[70%] rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap text-primary-foreground [&_a]:text-primary-foreground [&_a]:underline",
+                item.queued && "opacity-60",
+              )}
+            >
+              <DotText text={text} />
+            </p>
+          ) : null}
+          {item.queued ? (
+            <p className="flex items-center gap-1 pr-1 text-2xs text-muted-foreground">
+              <ClockIcon className="size-3" />
+              Queued
+            </p>
+          ) : null}
+        </div>
+      );
+    }
+    case "note":
+      return (
+        <p className="text-center text-xs text-muted-foreground">
+          {item.text}
+          {item.retry ? (
+            <>
+              {" "}
+              <button
+                type="button"
+                onClick={() => props.onRetry(item.retry!)}
+                className="cursor-pointer underline underline-offset-2 outline-hidden hover:text-foreground focus-visible:text-foreground"
+              >
+                Try again
+              </button>
+            </>
+          ) : null}
+        </p>
+      );
+    case "typing":
+      return <TypingBubble dot={dot} since={item.since} openedAt={props.openedAt} />;
+    case "dot":
+      return (
+        <div className="grid gap-0.5">
+          {item.source ? (
+            <p className="mb-0.5 pl-10 text-2xs text-muted-foreground">
+              {routineEmoji(item.source)} {item.source}
+            </p>
+          ) : null}
+          {item.session ? (
+            <p className="mb-0.5 flex items-center gap-1 pl-10 text-2xs text-muted-foreground">
+              After a report from
+              <MarkdownThreadLink
+                environmentId={dot.environmentId}
+                link={{ environmentId: dot.environmentId, threadId: item.session }}
+                label={null}
+              />
+            </p>
+          ) : null}
+          {item.bubbles.map((bubble, index) => (
+            <DotRow
+              key={bubble}
+              dot={dot}
+              avatar={index === item.bubbles.length - 1 && !(item.more && showMore)}
+              onReply={
+                item.response === null || !props.onReply
+                  ? undefined
+                  : () => props.onReply?.(bubble, item.response as DotResponse)
+              }
+            >
+              <Bubble ping={item.level === "ping"}>
+                <p className="leading-relaxed">
+                  <DotText text={bubble} />
+                </p>
+                <PullRequestRollup text={bubble} className="mt-1.5" />
+              </Bubble>
+            </DotRow>
+          ))}
+          {item.more ? (
+            showMore ? (
+              <DotRow dot={dot}>
+                <Bubble ping={false}>
+                  <ChatMarkdown text={plainText(item.more)} cwd={props.cwd} />
+                </Bubble>
+              </DotRow>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowMore(true)}
+                className="ml-10 w-fit cursor-pointer text-xs font-medium text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground"
+              >
+                More
+              </button>
+            )
+          ) : null}
+        </div>
+      );
+  }
+}
+
+/** A short pause right after sending in this view, and immediate when returning to an active run. */
+function TypingBubble(props: {
+  readonly dot: DotIdentity;
+  readonly since: number;
+  readonly openedAt: number;
+}) {
+  // Lock on mount so follow-ups steered into the same run never hide a bubble already shown.
+  const [delayMs] = useState(() =>
+    typingDelayMs({
+      since: props.since,
+      openedAt: props.openedAt,
+      now: toServerClock(props.dot.environmentId, Date.now()),
+    }),
+  );
+  return (
+    <div
+      className={delayMs > 0 ? "motion-safe:animate-step-in" : undefined}
+      style={
+        delayMs > 0 ? { animationDelay: `${delayMs}ms`, animationFillMode: "both" } : undefined
+      }
+    >
+      <DotRow dot={props.dot}>
+        <span
+          aria-label={`${props.dot.name} is typing`}
+          className="flex w-fit gap-1 rounded-3xl rounded-bl-lg bg-foreground/8 px-4 py-3.5 motion-safe:animate-pulse"
+        >
+          <span className="size-1.5 rounded-full bg-muted-foreground/70" />
+          <span className="size-1.5 rounded-full bg-muted-foreground/70" />
+          <span className="size-1.5 rounded-full bg-muted-foreground/70" />
+        </span>
+      </DotRow>
+    </div>
+  );
+}
+
+/** The images I pasted or attached, as T3's thread shows them. */
+function DotAttachments(props: {
+  readonly environmentId: DotIdentity["environmentId"];
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+}) {
+  const resources = selectMessageImageResources(props.attachments);
+  const urls = useAssetUrls(props.environmentId, resources);
+  if (resources.length === 0) return null;
+  return (
+    <div className="flex max-w-[70%] flex-wrap justify-end gap-1">
+      {resources.map((resource, index) => {
+        const url = urls[index];
+        return url ? (
+          <a key={resource.attachmentId} href={url} target="_blank" rel="noreferrer">
+            <img src={url} alt="" className="max-h-48 rounded-2xl border object-cover" />
+          </a>
+        ) : (
+          <span
+            key={resource.attachmentId}
+            className="size-24 animate-pulse rounded-2xl bg-muted"
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function DotRow(props: {
+  readonly dot: DotIdentity;
+  readonly avatar?: boolean;
+  readonly onReply?: (() => void) | undefined;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <div className="group/row flex items-end gap-2">
+      <span className="flex w-8 shrink-0 justify-center">
+        {props.avatar === false ? null : <DotAvatar hue={props.dot.hue} mood="happy" size={26} />}
+      </span>
+      <div className="min-w-0 max-w-[70%]">{props.children}</div>
+      {props.onReply ? (
+        <button
+          type="button"
+          aria-label="Reply"
+          onClick={props.onReply}
+          className="flex size-7 shrink-0 cursor-pointer items-center justify-center self-center rounded-full text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:opacity-100"
+        >
+          <ReplyIcon className="size-3.5" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function Bubble(props: { readonly ping: boolean; readonly children: React.ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "w-fit max-w-full rounded-3xl rounded-bl-lg bg-foreground/8 px-3.5 py-2 text-sm [&_p]:my-0",
+        props.ping && "bg-warning/14",
+      )}
+    >
+      {props.children}
+    </div>
+  );
+}

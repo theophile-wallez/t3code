@@ -12,7 +12,11 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import type { ComposerContextReferenceOccurrence } from "@t3tools/shared/composerContextReferences";
-import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
+import {
+  detectComposerTrigger as detectSharedComposerTrigger,
+  type ComposerTrigger as SharedComposerTrigger,
+  type ComposerTriggerKind as SharedComposerTriggerKind,
+} from "@t3tools/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
@@ -23,12 +27,13 @@ import {
   type ShortcutEventLike,
   type ShortcutMatchContext,
 } from "./keybindings";
+import { detectLinearTrigger } from "./components/references/linearComposer";
 
-export {
-  detectComposerTrigger,
-  type ComposerTrigger,
-  type ComposerTriggerKind,
-} from "@t3tools/shared/composerTrigger";
+// Fork: Linear keys such as `ENG-42`.
+export type ComposerTriggerKind = SharedComposerTriggerKind | "linear-issue";
+export interface ComposerTrigger extends Omit<SharedComposerTrigger, "kind"> {
+  kind: ComposerTriggerKind;
+}
 export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
@@ -229,6 +234,21 @@ export function collapseExpandedComposerCursor(
   }
 
   return collapsedCursor;
+}
+
+export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
+  const trigger = detectSharedComposerTrigger(text, cursorInput);
+  if (trigger) return trigger;
+  const cursor = Number.isFinite(cursorInput)
+    ? Math.max(0, Math.min(text.length, Math.floor(cursorInput)))
+    : text.length;
+  // Linear keys are short; bound the backward scan so huge pasted words stay cheap.
+  let tokenStart = cursor;
+  while (tokenStart > 0 && !/\s/.test(text[tokenStart - 1] ?? "")) {
+    if (cursor - tokenStart >= 24) return null;
+    tokenStart -= 1;
+  }
+  return detectLinearTrigger(text.slice(tokenStart, cursor), cursor);
 }
 
 export function pastedPathQueryLength(

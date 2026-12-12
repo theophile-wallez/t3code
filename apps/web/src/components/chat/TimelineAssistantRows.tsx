@@ -16,6 +16,8 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
+import { PullRequestRollup } from "../references/ReferenceSummary";
+import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
 import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
@@ -38,6 +40,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const pullRequestRollup = useForkFeature("chatPullRequestRollup");
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
     row.message.streaming ? ctx.threadRef : null,
@@ -109,6 +112,10 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               mediaSizes={row.message.mediaSizes}
             />
           </AssistantCitationSource>
+          {/* Fork: a roll-up of the PRs a message lists, as Pip's bubbles have. */}
+          {row.message.streaming || !pullRequestRollup ? null : (
+            <PullRequestRollup text={messageText} className="mt-2" />
+          )}
         </div>
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&

@@ -54,6 +54,11 @@ export function desktopFrontendPlugin(
     configureServer(server) {
       let identity: ReturnType<typeof worktreeKey> | undefined;
       const instance = NodeCrypto.randomUUID();
+      // Electron's net.fetch keeps a cancelled body's socket open, so each desktop reconnect
+      // (every wake from sleep) leaks a watch. At Chromium's 6 sockets per host, every request
+      // hangs and the window is stuck on "unavailable". A desktop rewatches only after its last
+      // watch ended, so the oldest are leaks: keep two, which leaves room for a second desktop.
+      const watches = new Set<NodeHttp.ServerResponse>();
       server.middlewares.use((req, res, next) => {
         const challenge = req.headers[DESKTOP_FRONTEND_HEADER];
         if (typeof challenge !== "string" || !/^[a-f0-9]{32}$/.test(challenge)) return next();
@@ -83,7 +88,16 @@ export function desktopFrontendPlugin(
             () => res.write(": ping\n\n"),
             DESKTOP_FRONTEND_HEARTBEAT_MS,
           );
-          res.on("close", () => clearInterval(heartbeat));
+          watches.add(res);
+          res.on("close", () => {
+            clearInterval(heartbeat);
+            watches.delete(res);
+          });
+          for (const stale of watches) {
+            if (watches.size <= 2) break;
+            watches.delete(stale);
+            stale.end();
+          }
           return;
         }
 
