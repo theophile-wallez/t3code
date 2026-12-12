@@ -1,0 +1,205 @@
+// oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useEffect } from "react";
+
+import { getClientSettings } from "../../hooks/useSettings";
+import { isForkFeatureOn, useForkFeature } from "../../forkFeatures/forkFeatureStore";
+import { useQuietThreadShell, useThreadStatus } from "../../state/entities";
+import {
+  hasDesktopNotifications,
+  hasNotificationSound,
+  playNotificationSound,
+} from "../../threadNotifications";
+import { toastManager } from "../ui/toast";
+import { DotAvatar } from "./DotAvatar";
+import { ReferenceThreadContext } from "../references/ReferenceCards";
+import { notificationText, type DotFeedEntry } from "./dot.logic";
+import { DotText } from "./DotText";
+import { useDotStore, type DotIdentity, type DotReport } from "./dotStore";
+import { useDot, useDotFeed } from "./useDot";
+
+export const DOT_PATH = "/dot";
+export const DOT_SETTINGS_PATH = "/dot-settings";
+
+export function DotCoordinator() {
+  const dot = useDotStore((state) => state.dot);
+  const pip = useForkFeature("pip");
+  const liveEvents = useForkFeature("pipLiveEvents");
+  if (!pip) return null;
+  return (
+    <>
+      {dot && liveEvents ? <DotPumpKeeper dot={dot} /> : null}
+      <DotRunReports />
+    </>
+  );
+}
+
+/** Points the pump at the dot's enabled Live events job unless the user switched it off. */
+async function ensureDotPump(hookPath: string) {
+  try {
+    await fetch("/__fork/dot-pump/config", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ensureHookPath: hookPath }),
+    });
+  } catch {
+    // A server without the fork's pump has nothing to heal; the settings page says so.
+  }
+}
+
+/** Rechecks now and then: the pump turns itself off when a delivery finds no job. */
+const PUMP_HEAL_MS = 5 * 60_000;
+
+/** Keeps the dev server's event pump on while the dot's Live events job is enabled. */
+function DotPumpKeeper(props: { readonly dot: DotIdentity }) {
+  const { jobs } = useDot();
+  const events = jobs.find((job) => job.id === props.dot.eventsJobId);
+  const hookPath = events?.enabled ? (events.webhook?.path ?? null) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Syncs the dev server's pump config, outside React, with the job.
+  useEffect(() => {
+    if (!hookPath) return;
+    void ensureDotPump(hookPath);
+    const timer = setInterval(() => void ensureDotPump(hookPath), PUMP_HEAL_MS);
+    return () => clearInterval(timer);
+  }, [hookPath]);
+  return null;
+}
+
+/**
+ * Turns the dot's finished runs into reports, and notifies on a `[ping]`. It reads the home
+ * thread only while a finished run is unread, so the thread isn't kept open all the time.
+ */
+function DotRunReports() {
+  const dot = useDotStore((state) => state.dot);
+  const handledAt = useDotStore((state) => state.handledAt);
+  const shell = useQuietThreadShell(dot ? scopeThreadRef(dot.environmentId, dot.threadId) : null);
+  const completedAt = shell?.latestRun?.completedAt
+    ? Date.parse(shell.latestRun.completedAt)
+    : null;
+  if (!dot || !shell || completedAt === null || completedAt <= handledAt) return null;
+  if (threadRuntimeIsActive(shell.runtime)) return null;
+  return <DotReader dot={dot} completedAt={completedAt} latestRunId={shell.latestRun!.runId} />;
+}
+
+function DotReader(props: {
+  readonly dot: DotIdentity;
+  readonly completedAt: number;
+  readonly latestRunId: string;
+}) {
+  const { jobs } = useDot();
+  const feed = useDotFeed(props.dot, jobs);
+  const status = useThreadStatus(scopeThreadRef(props.dot.environmentId, props.dot.threadId));
+  const onDotPage = useLocation({ select: (location) => location.pathname === DOT_PATH });
+  const navigate = useNavigate();
+  // A cached detail can say "live" before it has the run the shell just finished, so wait for it.
+  const ready =
+    status === "live" &&
+    feed !== null &&
+    feed.some((entry) => entry.runId === props.latestRunId && !entry.working);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Hands finished runs to the persisted report log and the OS notifier, both outside React.
+  useEffect(() => {
+    if (!ready) return;
+    const { handledAt, record } = useDotStore.getState();
+    const fresh = feed.filter(
+      (entry) => !entry.working && entry.completedAt !== null && entry.completedAt > handledAt,
+    );
+    record(fresh.map(toReport), props.completedAt);
+    if (onDotPage && document.visibilityState === "visible" && document.hasFocus()) return;
+    // A ping always reaches me; an answer to something I asked does too, once I've left the chat.
+    const pings = fresh.filter(
+      (entry) =>
+        entry.reply !== null &&
+        (entry.reply.level === "ping" ||
+          ((entry.trigger.kind === "you" || entry.steered.length > 0) && !entry.failed)),
+    );
+    if (pings.length === 0) return;
+    notifyPings(props.dot, pings, () => void navigate({ to: DOT_PATH }));
+  }, [ready, feed, props.completedAt, props.dot, onDotPage, navigate]);
+  return null;
+}
+
+function toReport(entry: DotFeedEntry): DotReport {
+  const title =
+    entry.trigger.kind === "job"
+      ? entry.trigger.title
+      : entry.trigger.kind === "hatch"
+        ? "Hello"
+        : entry.trigger.kind === "setup"
+          ? "Setup"
+          : entry.trigger.kind === "session"
+            ? "Session update"
+            : "Reply";
+  return {
+    runId: entry.runId,
+    level:
+      entry.trigger.kind === "setup" &&
+      entry.reply?.level !== "fyi" &&
+      entry.reply?.level !== "ping"
+        ? "quiet"
+        : (entry.reply?.level ?? (entry.failed ? "fyi" : "quiet")),
+    headline: entry.reply?.headline || (entry.failed ? `Couldn't finish: ${title}` : title),
+    at: entry.completedAt ?? entry.at,
+  };
+}
+
+function notifyPings(dot: DotIdentity, pings: ReadonlyArray<DotFeedEntry>, open: () => void) {
+  const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
+  const text = pings[0]!.reply!.lead || pings[0]!.reply!.headline;
+  const headline = notificationText(text);
+  const title = pings.length > 1 ? `${dot.name} sent ${pings.length} messages` : dot.name;
+  if (hasNotificationSound(notificationMode)) {
+    void playNotificationSound("input", () =>
+      hasNotificationSound(getClientSettings().notificationMode),
+    );
+  }
+  if (document.visibilityState === "visible" && document.hasFocus()) {
+    if (!inAppNotificationsEnabled) return;
+    const toastId = toastManager.add({
+      type: "info",
+      title,
+      // The chat's own chips: sessions, PRs and Linear issues with their title and status.
+      description: isForkFeatureOn("pipNotificationChips") ? (
+        <ReferenceThreadContext
+          value={{ environmentId: dot.environmentId, threadId: dot.threadId }}
+        >
+          <DotText text={text} />
+        </ReferenceThreadContext>
+      ) : (
+        headline
+      ),
+      data: {
+        hideCopyButton: true,
+        leadingIcon: <DotAvatar hue={dot.hue} mood="needsYou" size={18} />,
+      },
+      actionProps: {
+        children: "Open",
+        onClick: () => {
+          toastManager.close(toastId);
+          open();
+        },
+      },
+    });
+    return;
+  }
+  if (
+    !hasDesktopNotifications(notificationMode) ||
+    typeof Notification === "undefined" ||
+    Notification.permission !== "granted"
+  ) {
+    return;
+  }
+  try {
+    const notification = new Notification(title, { body: headline, tag: "t3-dot", silent: true });
+    notification.addEventListener("click", () => {
+      notification.close();
+      window.focus();
+      void window.desktopBridge?.revealWindow().catch(() => undefined);
+      open();
+    });
+  } catch {
+    // Some browsers expose Notification but reject desktop presentation.
+  }
+}

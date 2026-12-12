@@ -1,0 +1,77 @@
+# Personal fork: custom frontend for the installed T3 Code desktop app
+
+This checkout is a personal fork of T3 Code. Only its web frontend (`apps/web`) is used: the
+installed T3 Code (Nightly) desktop app loads it from **View → Use Custom Frontend…**. The
+desktop app supplies the backend, the desktop bridge, providers and settings. Read this before
+the rest of AGENTS.md.
+
+## What "change T3" means here
+
+- The user is looking at this frontend in their everyday T3 window, which may be the very window
+  running your thread. A broken build or a crash breaks their UI, so keep changes small and
+  build before you hand back.
+- Change the UI in `apps/web` (and shared packages it imports). Don't change `apps/server`,
+  `apps/desktop` or provider code: the installed app doesn't run them, so those edits have no
+  effect. If a feature needs server or bridge support the installed app lacks, say so instead of
+  building it.
+- Only call bridge methods and server APIs that exist at the tag this branch is based on
+  (`git describe --tags --abbrev=0`). Upstream `main` may be ahead of the installed app.
+
+## Every fork feature has a switch
+
+Settings → Fork features turns each feature this fork adds on or off. When you add a
+user-facing feature, register it in `apps/web/src/forkFeatures/forkFeatures.logic.ts` (on by
+default: a key that isn't saved is on, so no migration) and gate it with `useForkFeature(id)`, or
+`isForkFeatureOn(id)` outside React. Off must really remove it: hide its UI, entries and commands,
+stop its polling, and wrap a page route in `forkFeaturePage(id, Page)`. Background work in a
+`apps/web/vite/fork*.ts` plugin checks `forkFeatureRuns(id)` (the app mirrors the switches to
+`~/.t3-dots/features.json`). Pure fixes don't get a switch.
+
+## Branches and remotes
+
+- Work on the `custom` branch (or a branch from it). It starts from the release tag matching the
+  installed app, for example `v0.1.16-nightly.20261210.6004`.
+- `upstream` is `pingdotgg/t3code`, with pushing turned off. Never push to it, never open PRs
+  against it. Commit fork changes locally on `custom` with a clear message.
+
+## How the user sees your change (hot reload)
+
+- A Vite dev server for the main checkout runs all the time as a launchd service
+  (`com.user.t3code-frontend`, log in `~/Library/Logs/t3code-frontend.log`), at
+  `http://127.0.0.1:5733/`. The desktop app loads that URL. Edits to files in the main checkout
+  show up in the user's window as soon as you save:
+  React and CSS changes without a reload, others with a full window reload. There's nothing to
+  build or start. Don't start another `dev:web` in the main checkout, and never start a backend
+  (`vp run dev`, `dev:server`, `dev:desktop`).
+- Because the user sees every save live, don't leave the code half-broken between edits for long.
+  A syntax error shows Vite's error overlay until you fix it.
+- If the window doesn't update, restart the service:
+  `launchctl kickstart -k gui/$UID/com.user.t3code-frontend`, then read the log.
+- In a worktree, your edits don't reach the user's window. Run `vp run dev:web` from the
+  worktree's root, read its port from the `[dev-runner]` output, and give the user the Local URL
+  to paste into **View → Use Custom Frontend…**. When they're happy, merge your branch into
+  `custom` in the main checkout and tell them to switch back to `http://127.0.0.1:5733/`.
+- `vp` lives in `~/.local/share/vite-plus/bin`. If it isn't on PATH, prefix
+  `PATH="$HOME/.local/share/vite-plus/bin:$PATH"`. Don't source `~/.config/vite-plus/env` in a
+  non-interactive shell: its zsh completion fails there.
+- Fallback without Vite: `vp build` in `apps/web` writes `apps/web/dist`, which the user can load
+  as a build folder instead.
+- Leave `VITE_HTTP_URL` and `VITE_WS_URL` unset, and keep hash routing.
+- Check your change with `vp run --filter @t3tools/web typecheck` and `vp lint <files>`, then
+  commit it on `custom`.
+
+## Local configuration
+
+Org-specific and personal integration settings (GitHub org filter, CI/lgtm check names, team aliases, Slack workspace URL & review channels, Linear workspace slug & team keys, and optional MCP connectors gateway) live outside git in `~/.t3-dots/fork-config.json` (mode `0600`). Copy `fork-config.example.json` to `~/.t3-dots/fork-config.json` and edit it for your setup; when absent, every integration falls back to empty defaults with no errors. The Vite dev server exposes the browser-safe subset at `/__fork/config.json` (connector helper paths stay server-side).
+
+## Keep it in sync with the installed app
+
+When the desktop app updates (`t3 --version`, or About T3 Code), follow "Keep your fork up to
+date" in `docs/user/custom-frontends.md`: fetch upstream tags, rebase `custom` onto
+`v<installed version>`, run `vp i`, typecheck, then restart the Vite service (`launchctl kickstart -k gui/$UID/com.user.t3code-frontend`). Keep this file and
+the fork's commits; report conflicts you resolved.
+
+## Recovery
+
+If the window is blank or broken, the user can choose **View → Restore Bundled Frontend**. The
+app's crash screen also offers **Use bundled frontend**.

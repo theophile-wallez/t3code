@@ -1,0 +1,550 @@
+import { ThreadId } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  buildDotFeed,
+  chipTitle,
+  cadenceSchedule,
+  dotJobInstructions,
+  dotJobPrompt,
+  dotJobTitle,
+  dotMood,
+  friendlyCadence,
+  buildDotChat,
+  notificationText,
+  dotAsk,
+  dotBubbles,
+  dotSegments,
+  parseDotReply,
+  plainText,
+  splitReply,
+  TYPING_DELAY_MS,
+  typingDelayMs,
+  usualRepo,
+  withReply,
+  SETUP_MARKER,
+  scheduleCadence,
+  WORKDAYS,
+} from "./dot.logic";
+
+describe("parseDotReply", () => {
+  it("reads the tag line, tolerating Markdown around it", () => {
+    expect(parseDotReply("[ping] PR #12 needs you\n\nAlex asked for changes.")).toEqual({
+      level: "ping",
+      headline: "PR #12 needs you",
+      lead: "PR #12 needs you",
+      body: "Alex asked for changes.",
+    });
+    expect(parseDotReply("**[FYI]** Two PRs merged").level).toBe("fyi");
+    expect(parseDotReply("[quiet]\nNothing changed since 9:00.").headline).toBe(
+      "Nothing changed since 9:00.",
+    );
+  });
+
+  it("reads tags behind a heading or bullet and keeps code in the headline", () => {
+    expect(parseDotReply("## [ping] Fix `foo`")).toMatchObject({
+      level: "ping",
+      headline: "Fix `foo`",
+    });
+    expect(parseDotReply("- **[fyi] Two merged**")).toMatchObject({
+      level: "fyi",
+      headline: "Two merged",
+    });
+  });
+
+  it("treats an untagged reply as chat, headlined by its first line", () => {
+    expect(parseDotReply("## Sure!\nI'll watch it.")).toEqual({
+      level: "chat",
+      headline: "Sure!",
+      lead: "",
+      body: "## Sure!\nI'll watch it.",
+    });
+  });
+});
+
+describe("job prompts", () => {
+  it("round-trips the title and the user's words through the rules", () => {
+    const prompt = dotJobPrompt({
+      name: "Pip",
+      memory: "~/.t3-dots/pip/memory.md",
+      autonomy: "helper",
+      home: { environmentId: "env-1", threadId: "pip-thread" },
+      title: "Watch my PRs",
+      instructions: "Check reviews.\n\n---\nKeep this line.",
+    });
+    expect(dotJobTitle(prompt)).toBe("Watch my PRs");
+    expect(dotJobInstructions(prompt)).toBe("Check reviews.\n\n---\nKeep this line.");
+    expect(prompt).toContain("~/.t3-dots/pip/memory.md");
+    expect(prompt).toContain("threadId `pip-thread`");
+    expect(dotJobInstructions("A prompt the dot wrote itself")).toBe(
+      "A prompt the dot wrote itself",
+    );
+  });
+});
+
+describe("cadence", () => {
+  it("keeps custom weekdays and round-trips the presets", () => {
+    expect(scheduleCadence({ type: "fixed_time", timeOfDay: "8:05", weekdays: [1, 3] })).toEqual({
+      kind: "daily",
+      time: "08:05",
+      weekdays: [1, 3],
+    });
+    expect(cadenceSchedule({ kind: "daily", time: "09:00", weekdays: WORKDAYS })).toEqual({
+      type: "fixed_time",
+      timeOfDay: "09:00",
+      weekdays: [1, 2, 3, 4, 5],
+    });
+    expect(scheduleCadence({ type: "interval", everyMs: 15 * 60_000 })).toEqual({
+      kind: "every",
+      hours: 0.25,
+    });
+    expect(cadenceSchedule({ kind: "every", hours: 3 })).toEqual({
+      type: "interval",
+      everyMs: 3 * 3_600_000,
+    });
+    const once = cadenceSchedule({ kind: "once", at: "2026-12-24T09:30" });
+    expect(once.type === "once" && /^2026-12-24T09:30:00[+-]\d{2}:\d{2}$/.test(once.runAt)).toBe(
+      true,
+    );
+  });
+});
+
+describe("buildDotFeed", () => {
+  const run = (id: string, at: number, status = "completed") => ({
+    id,
+    userMessageId: `u-${id}`,
+    status,
+    requestedAt: at,
+    completedAt: status === "completed" ? at + 1 : null,
+  });
+
+  it("pairs each run with its trigger and its last reply, newest first", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map([["task-1", "Morning briefing"]]),
+      runs: [run("a", 1), run("b", 2), run("c", 3, "running")],
+      messages: [
+        { id: "u-a", role: "user", text: "You are Pip…", runId: "a", streaming: false },
+        { id: "m1", role: "assistant", text: "thinking", runId: "a", streaming: false },
+        { id: "m2", role: "assistant", text: "[fyi] Hi!", runId: "a", streaming: false },
+        {
+          id: "u-b",
+          role: "user",
+          text: "⏰ Job: Old title\n\nDo it",
+          runId: "b",
+          scheduledTaskId: "task-1",
+          streaming: false,
+        },
+        { id: "m3", role: "assistant", text: "[quiet] Nothing new", runId: "b", streaming: false },
+        { id: "u-c", role: "user", text: "Check my PRs now", runId: "c", streaming: false },
+      ],
+    });
+    expect(feed.map((entry) => entry.runId)).toEqual(["c", "b", "a"]);
+    expect(feed[0]).toMatchObject({ working: true, reply: null, trigger: { kind: "you" } });
+    expect(feed[1]).toMatchObject({
+      trigger: { kind: "job", title: "Morning briefing" },
+      reply: { level: "quiet" },
+    });
+    expect(feed[2]).toMatchObject({ trigger: { kind: "hatch" }, reply: { headline: "Hi!" } });
+  });
+
+  it("shows one typing bubble, at the bottom, however many of my messages are pending", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [run("a", 1), run("b", 2, "running"), run("c", 3, "queued")],
+      messages: [
+        { id: "u-a", role: "user", text: "You are Pip…", runId: "a", streaming: false },
+        { id: "m", role: "assistant", text: "[fyi] Hi!", runId: "a", streaming: false },
+        {
+          id: "u-b",
+          role: "user",
+          text: "Make threads look the same",
+          runId: "b",
+          streaming: false,
+        },
+        { id: "s", role: "user", text: "And one more thing", runId: "b", streaming: false },
+        {
+          id: "u-c",
+          role: "user",
+          text: "btw, suggest this yourself",
+          runId: "c",
+          streaming: false,
+        },
+      ],
+    });
+    const chat = buildDotChat(feed, "Pip");
+    expect(chat.filter((item) => item.kind === "typing")).toHaveLength(1);
+    expect(chat.map((item) => (item.kind === "you" ? item.text : item.kind))).toEqual([
+      "note",
+      "dot",
+      "Make threads look the same",
+      "And one more thing",
+      "btw, suggest this yourself",
+      "typing",
+    ]);
+    expect(chat.at(-1)).toMatchObject({ kind: "typing", since: 2 });
+    expect(chat.at(-2)).toMatchObject({ kind: "you", queued: true });
+    expect(chat.at(-3)).not.toHaveProperty("queued");
+  });
+
+  it("tracks typing start from the steered message when the user interrupts a background job", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map([["job-1", "Heartbeat"]]),
+      runs: [run("a", 1_000), run("b", 2_000, "running")],
+      messages: [
+        { id: "u-a", role: "user", text: "You are Pip…", runId: "a", streaming: false, at: 1_000 },
+        {
+          id: "m-a",
+          role: "assistant",
+          text: "[fyi] Hi!",
+          runId: "a",
+          streaming: false,
+          at: 1_001,
+        },
+        {
+          id: "u-b",
+          role: "user",
+          text: "⏰ Job: Heartbeat\n\nCheck in",
+          runId: "b",
+          scheduledTaskId: "job-1",
+          streaming: false,
+          at: 2_000,
+        },
+        {
+          id: "s-1",
+          role: "user",
+          text: "Check the build",
+          runId: "b",
+          streaming: false,
+          at: 9_000,
+        },
+        {
+          id: "s-2",
+          role: "user",
+          text: "And the tests",
+          runId: "b",
+          streaming: false,
+          at: 11_000,
+        },
+      ],
+    });
+    expect(buildDotChat(feed, "Pip").at(-1)).toMatchObject({
+      kind: "typing",
+      at: 11_000,
+      since: 9_000,
+    });
+  });
+
+  it("reads a session's report as the session, never as me, even steered into a busy run", () => {
+    const session = ThreadId.make("session-1");
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [run("a", 1), run("b", 2)],
+      messages: [
+        { id: "u-a", role: "user", text: "You are Pip…", runId: "a", streaming: false },
+        {
+          id: "u-b",
+          role: "user",
+          text: "Done: PR is up",
+          runId: "b",
+          senderThreadId: session,
+          streaming: false,
+        },
+        {
+          id: "s",
+          role: "user",
+          text: "Also: CI is green",
+          runId: "b",
+          senderThreadId: session,
+          streaming: false,
+        },
+        {
+          id: "m",
+          role: "assistant",
+          text: "[fyi] Your PR is up and green",
+          runId: "b",
+          streaming: false,
+        },
+      ],
+    });
+    expect(feed[0]).toMatchObject({ trigger: { kind: "session", threadId: session }, steered: [] });
+    expect(buildDotChat(feed, "Pip").at(-1)).toMatchObject({ kind: "dot", session });
+  });
+});
+
+describe("buildDotFeed paging", () => {
+  it("drops finished runs whose messages were paged out of a long thread", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [
+        { id: "old", userMessageId: "gone", status: "completed", requestedAt: 0, completedAt: 1 },
+      ],
+      messages: [],
+    });
+    expect(feed).toEqual([]);
+  });
+});
+
+describe("dotMood", () => {
+  const base = {
+    hatched: true,
+    running: false,
+    needsInput: false,
+    unreadPings: 0,
+    jobs: [],
+    lastLevel: null,
+  } as const;
+
+  it("puts what needs the user before what the dot is doing", () => {
+    expect(dotMood({ ...base, running: true, unreadPings: 1 })).toBe("needsYou");
+    expect(dotMood({ ...base, running: true })).toBe("working");
+    expect(dotMood({ ...base, jobs: [{ enabled: true, lastRunStatus: "failed" }] })).toBe("unwell");
+    expect(dotMood({ ...base, jobs: [{ enabled: false, lastRunStatus: "succeeded" }] })).toBe(
+      "paused",
+    );
+    expect(dotMood({ ...base, lastLevel: "fyi" })).toBe("happy");
+    expect(dotMood(base)).toBe("sleeping");
+    expect(dotMood({ ...base, hatched: false })).toBe("egg");
+  });
+
+  it("shrugs off one flaky routine among healthy ones", () => {
+    const jobs = [
+      { enabled: true, lastRunStatus: "failed" },
+      { enabled: true, lastRunStatus: "succeeded" },
+      { enabled: true, lastRunStatus: "succeeded" },
+    ] as const;
+    expect(dotMood({ ...base, jobs })).toBe("sleeping");
+  });
+});
+
+describe("friendlyCadence", () => {
+  it("says schedules the way a person would", () => {
+    expect(
+      friendlyCadence({ type: "fixed_time", timeOfDay: "09:00", weekdays: [...WORKDAYS] }),
+    ).toMatch(/^Every weekday at 9[:.]00/);
+    expect(friendlyCadence({ type: "interval", everyMs: 3_600_000 })).toBe("Every hour");
+    expect(friendlyCadence({ type: "interval", everyMs: 2 * 3_600_000 })).toBe("Every 2 hours");
+    expect(friendlyCadence({ type: "interval", everyMs: 30 * 60_000 })).toBe("Every 30 minutes");
+  });
+});
+
+describe("the chat", () => {
+  const run = (id: string, at: number, status = "completed") => ({
+    id,
+    userMessageId: `${id}-u`,
+    status,
+    requestedAt: at,
+    completedAt: status === "completed" ? at + 1 : null,
+  });
+  const say = (id: string, text: string, role: "user" | "assistant" = "user") => ({
+    id: role === "user" ? `${id}-u` : `${id}-a`,
+    role,
+    text,
+    runId: id,
+    streaming: false,
+  });
+
+  it("shows my texts and answers, hides quiet background checks and setup notes", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map([["job", "Heartbeat"]]),
+      runs: [
+        run("hatch", 1),
+        run("ask", 2),
+        run("beat", 3),
+        run("setup", 4),
+        run("watch", 4.5),
+        run("typing", 5, "running"),
+      ],
+      messages: [
+        say("hatch", "charter"),
+        say("hatch", "[fyi] Hi! I'm Pip.", "assistant"),
+        say("ask", dotAsk("Catch me up")),
+        say("ask", "[fyi] Two PRs merged.\n\nOne needs a rebase.", "assistant"),
+        { ...say("beat", "⏰ Job: Heartbeat"), scheduledTaskId: "job" },
+        say("beat", "[quiet] Nothing new", "assistant"),
+        say("setup", `${SETUP_MARKER} you've been promoted.`),
+        say("setup", "Noted, I'll keep replies short and plain from now on.", "assistant"),
+        say("watch", `${SETUP_MARKER} how you work changed.`),
+        say(
+          "watch",
+          "[fyi] I'm watching #42 and will rebase your drafts once it merges.",
+          "assistant",
+        ),
+        say("typing", dotAsk("And Slack?")),
+        { ...say("beat", dotAsk("Is the train green?")), id: "beat-steered" },
+        { ...say("ask", `${SETUP_MARKER} be friendlier.`), id: "ask-steered-setup" },
+      ],
+    });
+    const chat = buildDotChat(feed, "Pip");
+    expect(
+      chat.map((item) => [
+        item.kind,
+        "text" in item ? item.text : "bubbles" in item ? item.bubbles : null,
+      ]),
+    ).toEqual([
+      ["note", "🐣 Pip hatched"],
+      ["dot", ["Hi! I'm Pip."]],
+      ["you", "Catch me up"],
+      ["dot", ["Two PRs merged.", "One needs a rebase."]],
+      ["you", "Is the train green?"],
+      ["dot", ["Nothing new"]],
+      ["dot", ["I'm watching #42 and will rebase your drafts once it merges."]],
+      ["you", "And Slack?"],
+      ["typing", null],
+    ]);
+  });
+
+  it("finds pull requests among a bubble's links, labelled or bare", () => {
+    expect(
+      dotSegments(
+        "**[#42](https://github.com/acme/app/pull/42)** is stuck, see https://github.com/o/r/pull/7/checks. Docs: [here](https://docs.example.com).",
+      ),
+    ).toEqual([
+      {
+        kind: "pr",
+        label: "#42",
+        url: "https://github.com/acme/app/pull/42",
+        repo: "acme/app",
+        number: 42,
+      },
+      { kind: "text", text: " is stuck, see " },
+      {
+        kind: "pr",
+        label: "https://github.com/o/r/pull/7/checks",
+        url: "https://github.com/o/r/pull/7/checks",
+        repo: "o/r",
+        number: 7,
+      },
+      { kind: "text", text: ". Docs: " },
+      { kind: "link", label: "here", url: "https://docs.example.com" },
+      { kind: "text", text: "." },
+    ]);
+  });
+
+  it("quotes the bubble I reply to, and reads it back", () => {
+    const sent = withReply("Hitting Re-run\nshould start it.", "Done, thanks!");
+    expect(sent).toBe("> Hitting Re-run should start it.\n\nDone, thanks!");
+    expect(splitReply(sent)).toEqual({
+      quote: "Hitting Re-run should start it.",
+      text: "Done, thanks!",
+    });
+    expect(withReply(null, "hi")).toBe("hi");
+    expect(splitReply("> no answer")).toEqual({ quote: null, text: "> no answer" });
+  });
+
+  it("reads bare #numbers as PRs of the repo the chat links to", () => {
+    const repo = usualRepo([
+      "[#1](https://github.com/o/a/pull/1) and [#2](https://github.com/o/b/pull/2)",
+      "see https://github.com/o/a/pull/3",
+    ]);
+    expect(repo).toBe("o/a");
+    expect(dotSegments("Nope! #101 and (#102), not issue#12 or #eng-prs", repo)).toEqual([
+      { kind: "text", text: "Nope! " },
+      {
+        kind: "pr",
+        label: "#101",
+        url: "https://github.com/o/a/pull/101",
+        repo: "o/a",
+        number: 101,
+      },
+      { kind: "text", text: " and (" },
+      {
+        kind: "pr",
+        label: "#102",
+        url: "https://github.com/o/a/pull/102",
+        repo: "o/a",
+        number: 102,
+      },
+      { kind: "text", text: "), not issue#12 or #eng-prs" },
+    ]);
+    expect(dotSegments("#101", null)).toEqual([{ kind: "text", text: "#101" }]);
+  });
+
+  it("reads T3 thread links as threads, with their label or none", () => {
+    const url = "t3-thread://v2/env-1/thread-1";
+    expect(dotSegments(`Have your [train session](${url}) fix it, or ${url}.`)).toEqual([
+      { kind: "text", text: "Have your " },
+      {
+        kind: "thread",
+        label: "train session",
+        url,
+        link: { environmentId: "env-1", threadId: "thread-1" },
+      },
+      { kind: "text", text: " fix it, or " },
+      { kind: "thread", label: null, url, link: { environmentId: "env-1", threadId: "thread-1" } },
+      { kind: "text", text: "." },
+    ]);
+  });
+
+  it("reads a pasted image's context link without the markdown image mark", () => {
+    expect(dotSegments("see ![image.png](t3-context://v1/image/abc)")).toEqual([
+      { kind: "text", text: "see " },
+      { kind: "context", label: "image.png", url: "t3-context://v1/image/abc" },
+    ]);
+  });
+
+  it("writes links as their labels for system notifications", () => {
+    expect(
+      notificationText(
+        "I'm on it with [Build](t3-thread://v2/env-1/thread-1) ✨\n\nsee **t3-thread://v2/env-1/t2** and [#12](https://github.com/a/b/pull/12)",
+      ),
+    ).toBe("I'm on it with Build ✨ see a session and #12");
+  });
+
+  it("reads Linear keys and Linear links as issues, but not look-alikes", () => {
+    expect(
+      dotSegments(
+        "ENG-123 (and [ENG-12](https://linear.app/acme/issue/ENG-12/slug)) not UTF-8, x-ENG-3 or v1.ENG-4",
+      ),
+    ).toEqual([
+      { kind: "linear", id: "ENG-123", url: null },
+      { kind: "text", text: " (and " },
+      { kind: "linear", id: "ENG-12", url: "https://linear.app/acme/issue/ENG-12/slug" },
+      { kind: "text", text: ") not UTF-8, x-ENG-3 or v1.ENG-4" },
+    ]);
+  });
+
+  it("titles PR chips without their conventional-commit prefix", () => {
+    expect(chipTitle("feat(web-app): share a skill (ENG-104)")).toBe("Share a skill (ENG-104)");
+    expect(chipTitle("chore: Bump deps")).toBe("Bump deps");
+    expect(chipTitle("fix(web): note: keep this")).toBe("Note: keep this");
+    expect(chipTitle("update the README")).toBe("Update the README");
+    expect(chipTitle("WIP:")).toBe("WIP:");
+  });
+
+  it("keeps details behind More and formatting out of bubbles", () => {
+    expect(dotBubbles(parseDotReply("[fyi] Done.\n---\nLong log"))).toEqual({
+      bubbles: ["Done."],
+      more: "Long log",
+    });
+    expect(
+      dotBubbles(
+        parseDotReply(
+          "[fyi] Nothing on fire.\n\n- #1 is green\n- #2 conflicts\n\nYour turn: rebase #2.",
+        ),
+      ),
+    ).toEqual({
+      bubbles: ["Nothing on fire.", "Your turn: rebase #2."],
+      more: "- #1 is green\n- #2 conflicts",
+    });
+    expect(plainText("### Hi\n- **one** and `two`\n[PR](https://x)")).toBe(
+      "Hi  \n• one and two  \n[PR](https://x)",
+    );
+  });
+
+  it("delays the typing bubble only for a message sent after the chat opened", () => {
+    // Freshly sent while viewing the chat: full pause, or whatever remains of it.
+    expect(typingDelayMs({ since: 5_000, openedAt: 1_000, now: 5_000 })).toBe(TYPING_DELAY_MS);
+    expect(typingDelayMs({ since: 5_000, openedAt: 1_000, now: 5_400 })).toBe(
+      TYPING_DELAY_MS - 400,
+    );
+    // Clock slightly behind server stamp never stretches the pause past the full delay.
+    expect(typingDelayMs({ since: 5_050, openedAt: 1_000, now: 5_000 })).toBe(TYPING_DELAY_MS);
+    // Returning to the chat while a run is already working: show immediately, even within the window.
+    expect(typingDelayMs({ since: 5_000, openedAt: 5_300, now: 5_300 })).toBe(0);
+    expect(typingDelayMs({ since: 5_000, openedAt: 15_000, now: 15_000 })).toBe(0);
+    expect(typingDelayMs({ since: 5_000, openedAt: 5_000, now: 5_000 })).toBe(0);
+    // Already past the pause (for example after reconnecting in an open view): no delay.
+    expect(typingDelayMs({ since: 5_000, openedAt: 1_000, now: 5_000 + TYPING_DELAY_MS })).toBe(0);
+    expect(typingDelayMs({ since: 5_000, openedAt: 1_000, now: 10_000 })).toBe(0);
+  });
+});

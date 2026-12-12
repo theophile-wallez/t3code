@@ -250,6 +250,14 @@ import {
   threadPanelRoot,
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
+import {
+  CHIP_CLASS_NAME,
+  LinearIssueAutolink,
+  ReferenceChipFace,
+  ReferenceHoverCard,
+} from "./references/ReferenceChips";
+import { labelIsReference, parseReferenceLink } from "./references/references.logic";
+import { useForkFeature } from "../forkFeatures/forkFeatureStore";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
@@ -1581,6 +1589,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
     const m = useMessages();
     const gt = useGT();
+    const referenceChips = useForkFeature("chatReferenceChips");
     const {
       canOperateHost,
       canOperatePreview,
@@ -1661,6 +1670,20 @@ const CHAT_MARKDOWN_COMPONENTS = {
     // Prose is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
     // file on another machine, so it stays text instead of a chip that opens nothing.
     if (windowsDrivePaths === false && "data-bare-drive-path" in props) return children;
+    const linearAutolink = (props as Record<string, unknown>)["data-linear-issue"];
+    if (typeof linearAutolink === "string" && linearAutolink !== "") {
+      if (!referenceChips) return <>{children}</>;
+      return (
+        <LinearIssueAutolink
+          id={linearAutolink}
+          thread={
+            threadRef
+              ? { environmentId: threadRef.environmentId, threadId: threadRef.threadId }
+              : null
+          }
+        />
+      );
+    }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref
       ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
@@ -1679,6 +1702,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
             ? plainHastText(node)
             : undefined;
       const isPullRequestAutolink = pullRequestCopy !== undefined;
+      // Fork: GitHub PRs and Linear issues get the shared chip and hover card, for any repo.
+      const reference =
+        referenceChips && href && !isPullRequestAutolink ? parseReferenceLink(href) : null;
+      const referenceChip =
+        reference !== null && hasText && labelIsReference(plainHastText(node) ?? "", reference);
       const confirmBeforeOpen = pullRequestAutolink === "reference";
       const pullRequestCandidateUrl =
         confirmBeforeOpen && href
@@ -1732,8 +1760,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const link = (
         <a
           {...props}
-          className={cn(props.className, pullRequestAutolink === "commit" && "font-mono")}
-          data-markdown-copy={pullRequestCopy}
+          className={cn(
+            props.className,
+            pullRequestAutolink === "commit" && "font-mono",
+            referenceChip && CHIP_CLASS_NAME,
+          )}
+          data-markdown-copy={pullRequestCopy ?? (referenceChip ? href : undefined)}
+          data-reference-chip={referenceChip ? "" : undefined}
           data-markdown-image-link={!hasText || undefined}
           href={href}
           target={isSameDocumentLink ? undefined : "_blank"}
@@ -1895,7 +1928,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
             });
           }}
         >
-          {faviconHost && hasText && !isPullRequestAutolink ? (
+          {referenceChip ? (
+            <ReferenceChipFace reference={reference} />
+          ) : faviconHost && hasText && !isPullRequestAutolink ? (
             <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
               {linkChildren}
             </MarkdownExternalLinkContent>
@@ -1906,6 +1941,19 @@ const CHAT_MARKDOWN_COMPONENTS = {
       );
       if (!faviconHost || !href) {
         return link;
+      }
+      if (reference !== null) {
+        return (
+          <ReferenceHoverCard
+            reference={reference}
+            trigger={link}
+            thread={
+              threadRef
+                ? { environmentId: threadRef.environmentId, threadId: threadRef.threadId }
+                : null
+            }
+          />
+        );
       }
       if (pullRequestPreviewTarget !== null) {
         return (

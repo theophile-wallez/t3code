@@ -1,0 +1,26 @@
+{
+  "connectors": {
+    "gatewayUrl": "https://api.example.com/v1/mcp-gateway",
+    "headersHelper": "~/.claude/bin/connectors-headers.sh"
+  },
+  "github": {
+    "orgs": ["acme"],
+    "ciCheck": "ci/main",
+    "lgtmCheck": "lgtm",
+    "teamAliases": {
+      "engineering-platform": "platform",
+      "engineering-design": "design"
+    }
+  },
+  "slack": {
+    "workspaceUrl": "https://acme.slack.com",
+    "reviewChannels": [
+      { "id": "C0000000001", "name": "eng-prs", "pages": 3 },
+      { "id": "C0000000002", "name": "design-reviews", "pages": 1 }
+    ]
+  },
+  "linear": {
+    "workspaceSlug": "acme",
+    "teamKeys": ["ENG"]
+  }
+}

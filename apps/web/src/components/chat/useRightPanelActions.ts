@@ -75,6 +75,8 @@ interface RightPanelActionsInput {
   readonly activeProjectCwd: string | null;
   readonly onDiffPanelOpen: (() => void) | undefined;
 }
+import { type ThreadCardView, usePromptTodoStore } from "../promptTodo/promptTodoStore";
+import { isForkFeatureOn } from "../../forkFeatures/forkFeatureStore";
 
 export function needsDeviceSetup(
   loadedState: Pick<DeviceServiceState, "onboardingCompleted" | "hostStatus"> | null,
@@ -289,7 +291,25 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
     store.toggleThreadPanel(activeThreadRef, threadPanelPresentation);
   };
-  const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
+  // Fork: details and the prompt to-do share one card; pressing the other one switches it.
+  const showThreadPanelView = (view: ThreadCardView) => {
+    if (!activeThreadRef) return;
+    if (!isForkFeatureOn("composerPromptTodo")) {
+      toggleThreadPanel();
+      return;
+    }
+    const todo = usePromptTodoStore.getState();
+    const open = selectThreadPanelOpen(
+      useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+      activeThreadRef,
+      threadPanelPresentation,
+    );
+    const switching = open && todo.view !== view;
+    todo.setView(view);
+    if (!switching) toggleThreadPanel();
+  };
+  const toggleThreadPanelStable = useStableCallback(() => showThreadPanelView("details"));
+  const togglePromptTodoStable = useStableCallback(() => showThreadPanelView("todo"));
   const toggleRightPanelMaximized = () => {
     if (!activeThreadRef) return;
     if (!rightPanelOpen) {
@@ -355,7 +375,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     "rightPanel.toggleMaximized": ({ event }) => {
       if (!event.repeat) toggleRightPanelMaximized();
     },
-    "threadPanel.toggle": () => toggleThreadPanel(),
+    "threadPanel.toggle": () => showThreadPanelView("details"),
     "diff.toggle": () => onToggleDiff(),
   } satisfies ChatShortcutCommands;
 
@@ -382,5 +402,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,
+    togglePromptTodoStable,
   };
 }

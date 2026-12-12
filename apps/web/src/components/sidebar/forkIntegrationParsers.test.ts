@@ -1,0 +1,210 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  DEFAULT_FORK_CONFIG,
+  sanitizeForkConfig,
+  toForkClientConfig,
+} from "../../../vite/forkConfig";
+import { meetingsFrom } from "../../../vite/forkNextMeetings";
+import { mergeChannelPosts, parseSlackPosts } from "../../../vite/forkSlackPullRequests";
+import {
+  parseConversation,
+  parseReactions,
+  parseSearchHits,
+  plainSlackText,
+} from "../../../vite/forkSlackText";
+
+// Shapes of the connectors gateway's text answers. If the gateway changes them, these break
+// before the sidebar silently empties.
+
+describe("forkConfig", () => {
+  it("falls back to clean empty defaults when absent or invalid", () => {
+    expect(sanitizeForkConfig(null)).toEqual(DEFAULT_FORK_CONFIG);
+    expect(sanitizeForkConfig({ connectors: { gatewayUrl: "not-a-url" } })).toEqual(
+      DEFAULT_FORK_CONFIG,
+    );
+  });
+
+  it("normalizes values and keeps connector paths server-side in the client subset", () => {
+    const config = sanitizeForkConfig({
+      connectors: {
+        gatewayUrl: "https://api.example.com/v1/mcp-gateway/",
+        headersHelper: "~/.claude/bin/connectors-headers.sh",
+      },
+      github: {
+        orgs: ["Acme", "acme", "bad org!"],
+        ciCheck: " ci/main ",
+        lgtmCheck: "lgtm",
+        teamAliases: { "engineering-platform": "platform", "": "ignored" },
+      },
+      slack: {
+        workspaceUrl: "https://acme.slack.com/",
+        reviewChannels: [
+          { id: "C0000000001", name: "#eng-prs", pages: 3 },
+          { id: "C0000000001", name: "duplicate", pages: 1 },
+          { id: "bad-id", name: "ignored", pages: 1 },
+        ],
+      },
+      linear: {
+        workspaceSlug: "acme",
+        teamKeys: ["eng-", "ENG", "bad key"],
+      },
+    });
+    expect(config).toEqual({
+      connectors: {
+        gatewayUrl: "https://api.example.com/v1/mcp-gateway",
+        headersHelper: "~/.claude/bin/connectors-headers.sh",
+      },
+      github: {
+        orgs: ["acme"],
+        ciCheck: "ci/main",
+        lgtmCheck: "lgtm",
+        teamAliases: { "engineering-platform": "platform" },
+      },
+      slack: {
+        workspaceUrl: "https://acme.slack.com",
+        reviewChannels: [{ id: "C0000000001", name: "eng-prs", pages: 3 }],
+      },
+      linear: {
+        workspaceSlug: "acme",
+        teamKeys: ["ENG"],
+      },
+    });
+    const client = toForkClientConfig(config);
+    expect(client.connectors).toEqual({ configured: true });
+    expect("gatewayUrl" in client.connectors).toBe(false);
+    expect("headersHelper" in client.connectors).toBe(false);
+  });
+});
+
+describe("Slack channel posts", () => {
+  it("keys posts by PR and keeps the one people reacted to", () => {
+    const messages = [
+      "=== Message from Ana Lee <ana@example.com> (U1) at 2026-12-10 09:00:00 CET ===",
+      "Message TS: 100.1",
+      "> first ask https://github.com/acme/app/pull/42",
+      "=== Message from Ana Lee <ana@example.com> (U1) at 2026-12-10 10:00:00 CET ===",
+      "Message TS: 200.2",
+      "> bump <https://github.com/acme/app/pull/42|#42>",
+      "Thread: 2 replies",
+      "Reactions: eyes (1), white_check_mark (2)",
+    ].join("\n");
+    const posts = new Map();
+    const people = new Map();
+    parseSlackPosts(
+      messages,
+      posts,
+      people,
+      { id: "C1", name: "eng-prs" },
+      "https://acme.slack.com",
+    );
+    expect(posts.get("acme/app#42")).toMatchObject({
+      ts: "200.2",
+      replies: 2,
+      reactions: [
+        { name: "eyes", count: 1 },
+        { name: "white_check_mark", count: 2 },
+      ],
+    });
+    expect(people.get("U1")).toBe("Ana Lee");
+  });
+
+  it("keeps the newest post of a PR across review channels and carries the others", () => {
+    const read = (channel: { id: string; name: string }, ts: string) => {
+      const posts = new Map();
+      const message = `=== Message from Ana Lee <ana@example.com> (U1) at x ===\nMessage TS: ${ts}\n> https://github.com/acme/app/pull/7`;
+      parseSlackPosts(message, posts, new Map(), channel, "https://acme.slack.com");
+      return posts;
+    };
+    const merged = mergeChannelPosts([
+      read({ id: "C1", name: "eng-prs" }, "100.1"),
+      read({ id: "C2", name: "design-reviews" }, "200.2"),
+    ]);
+    expect(merged.get("acme/app#7")).toMatchObject({
+      channelId: "C2",
+      ts: "200.2",
+      url: "https://acme.slack.com/archives/C2/p2002",
+      elsewhere: [{ channelId: "C1", ts: "100.1" }],
+    });
+  });
+});
+
+describe("Slack search and conversations", () => {
+  it("reads search hits, with the thread from the permalink", () => {
+    const results = [
+      "## Messages (2 results)",
+      "### Result 1 of 2",
+      "Channel: DM (ID: D1)",
+      "From: Ana Lee <Ana@example.com> (ID: U1) ",
+      "Message_ts: 300.3",
+      "Permalink: [link](https://acme.slack.com/archives/D1/p3003)",
+      "Text: ",
+      "> hey <@U9|Me>, see <https://a.b|this>",
+      "---",
+      "### Result 2 of 2",
+      "Channel: #team (ID: C1)",
+      "From: Bo Kim <bo@example.com> (ID: U2) ",
+      "Message_ts: 400.4",
+      "Reply count: 3",
+      "Permalink: [link](https://acme.slack.com/archives/C1/p4004?thread_ts=399.9&cid=C1)",
+      "Text: ",
+      "> ping",
+    ].join("\n");
+    const [dm, mention] = parseSearchHits(results);
+    expect(dm).toMatchObject({
+      channelId: "D1",
+      isDm: true,
+      fromEmail: "ana@example.com",
+      threadTs: null,
+    });
+    expect(plainSlackText(dm!.text)).toBe("hey @Me, see this");
+    expect(mention).toMatchObject({ channelId: "C1", isDm: false, threadTs: "399.9", replies: 3 });
+  });
+
+  it("reads authors from both thread and channel answers", () => {
+    const thread = ["From: Ana Lee <ana@example.com>", "Message TS: 1.1"].join("\n");
+    const channel = [
+      "=== Message from Me <me@example.com> (U9) at 2026 ===",
+      "Message TS: 2.2",
+    ].join("\n");
+    expect(parseConversation(`${thread}\n${channel}`)).toEqual([
+      { email: "ana@example.com", ts: "1.1" },
+      { email: "me@example.com", ts: "2.2" },
+    ]);
+  });
+
+  it("reads who reacted", () => {
+    const reactions = parseReactions(
+      "Reactions on message:\n\n:eyes: × 2 — alex.kim (U1), pat.lee (U2)\n:+1: × 1 — ana (U3)",
+    );
+    expect(reactions.get("eyes")).toEqual({
+      count: 2,
+      users: [
+        { handle: "alex.kim", id: "U1" },
+        { handle: "pat.lee", id: "U2" },
+      ],
+    });
+    expect(reactions.get("+1")?.count).toBe(1);
+  });
+});
+
+describe("Google Calendar meetings", () => {
+  it("keeps timed meetings and drops all-day, working-location, cancelled and declined ones", () => {
+    const timed = (id: string, extra: object = {}) => ({
+      id,
+      start: { dateTime: "2026-12-10T17:30:00+01:00" },
+      end: { dateTime: "2026-12-10T18:00:00+01:00" },
+      ...extra,
+    });
+    const meetings = meetingsFrom([
+      timed("keep", { conferenceUrl: "https://meet" }),
+      { id: "all-day", start: { dateTime: null }, end: { dateTime: null } },
+      timed("location", { eventType: "WORKING_LOCATION" }),
+      timed("cancelled", { status: "cancelled" }),
+      timed("declined", { attendees: [{ self: true, responseStatus: "declined" }] }),
+    ]);
+    expect(meetings.map((meeting) => [meeting.id, meeting.meetUrl])).toEqual([
+      ["keep", "https://meet"],
+    ]);
+  });
+});

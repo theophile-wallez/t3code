@@ -185,11 +185,14 @@ export function createSidebarSortingStrategy(input: {
   settledVisibleCount?: number;
   routeThreadKey?: string | null;
   snoozedThreadCount?: number;
+  /** Fork: rows in a group use their section's design (on by default), not compact outlines. */
+  groupFullRows?: boolean;
   cardHeight?: number;
   slimHeight?: number;
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
+  const groupFullRows = input.groupFullRows !== false;
   const indices = new Map(items.map((item, index) => [sidebarListItemId(item), index]));
   let previous: Pick<Layout, "rects" | "activeIndex" | "overIndex"> | undefined;
   let transforms: ReturnType<SortingStrategy>[] = [];
@@ -227,8 +230,9 @@ export function createSidebarSortingStrategy(input: {
         continue;
       }
       if (item.kind === "thread" && item.hidden) continue;
-      // Rows under a group heading have their own height.
-      if (item.kind === "thread" && item.group === undefined) {
+      // Fork: rows under a group heading use their section's row design, so they size it too.
+      // Otherwise rows under a group heading have their own height.
+      if (item.kind === "thread" && (groupFullRows || item.group === undefined)) {
         if (item.section === "pinned" || item.section === "active" || item.section === "working")
           cardHeight ??= rects[index]?.height;
         else slimHeight ??= rects[index]?.height;
@@ -315,7 +319,7 @@ export function createSidebarSortingStrategy(input: {
       const rect = index === undefined ? undefined : rects[index];
       const fallback =
         item.kind === "thread" &&
-        item.group === undefined &&
+        (groupFullRows || item.group === undefined) &&
         (item.section === "pinned" || item.section === "active" || item.section === "working")
           ? cardHeight
           : slimHeight;

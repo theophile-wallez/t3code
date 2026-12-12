@@ -1,4 +1,5 @@
 import {
+  ListTodoIcon,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
@@ -18,6 +19,7 @@ import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
+import { usePromptTodoStore } from "../promptTodo/promptTodoStore";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
@@ -40,6 +42,9 @@ export interface PanelLayoutControlsProps {
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
+  /** Fork: the prompt to-do shares the thread details card; set where a thread has one. */
+  promptTodoOpen?: boolean;
+  onTogglePromptTodo?: () => void;
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
@@ -60,14 +65,54 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
+  promptTodoOpen = false,
+  onTogglePromptTodo,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
   const closeFromPanelByPointer = useRef(false);
+  const promptTodoCount = usePromptTodoStore((state) => state.items.length);
+  // A popover opens from its trigger, so a press there only picks what the card shows.
+  const showInPopover = (view: "details" | "todo") =>
+    threadPanelPresentation === "popover"
+      ? () => usePromptTodoStore.getState().setView(view)
+      : undefined;
+  const promptTodoToggle = (
+    <Toggle
+      className="relative shrink-0 [-webkit-app-region:no-drag]"
+      pressed={promptTodoOpen}
+      onClick={showInPopover("todo")}
+      onPressedChange={threadPanelPresentation === "popover" ? undefined : onTogglePromptTodo}
+      aria-label={gt`Toggle prompt to-do`}
+      variant="ghost"
+      size="sm"
+    >
+      <ListTodoIcon className="size-4" />
+      {promptTodoCount > 0 ? (
+        <span className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 text-3xs leading-none font-semibold text-primary-foreground tabular-nums">
+          {promptTodoCount}
+        </span>
+      ) : null}
+    </Toggle>
+  );
+  const promptTodoControl = onTogglePromptTodo ? (
+    <SharedTooltipTrigger
+      render={<span className="flex shrink-0" />}
+      label={gt`Prompt to-do`}
+      side="bottom"
+    >
+      {threadPanelPresentation === "popover" ? (
+        <PopoverTrigger handle={threadPanelPopoverHandle} render={promptTodoToggle} />
+      ) : (
+        promptTodoToggle
+      )}
+    </SharedTooltipTrigger>
+  ) : null;
   const threadPanelToggle = (
     <Toggle
       className="relative shrink-0 [-webkit-app-region:no-drag]"
       pressed={threadPanelOpen}
+      onClick={showInPopover("details")}
       onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
       aria-label={gt`Toggle thread details panel`}
       variant="ghost"
@@ -99,6 +144,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       className="flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
       data-panel-layout-controls
     >
+      {showThreadPanelControl ? promptTodoControl : null}
       {showThreadPanelControl ? threadPanelControl : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger
