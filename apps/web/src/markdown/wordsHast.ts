@@ -23,6 +23,7 @@ import {
   sanitizeChatHast,
 } from "@t3tools/shared/markdownHast";
 
+import { linearKeyMatches } from "../components/references/references.logic";
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
@@ -879,6 +880,21 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
       return linked;
     });
   }
+  // Fork: Linear keys such as ENG-123, which ChatMarkdown shows as chips once Linear knows them.
+  parts = parts.flatMap((part) => {
+    if (part.type !== "text") return [part];
+    const found = linearKeyMatches(part.value);
+    if (found.length === 0) return [part];
+    const linked: ElementContent[] = [];
+    let start = 0;
+    for (const { index, id } of found) {
+      if (start < index) linked.push({ type: "text", value: part.value.slice(start, index) });
+      linked.push(link(`https://linear.app/issue/${id}`, id, { dataLinearIssue: id }));
+      start = index + id.length;
+    }
+    if (start < part.value.length) linked.push({ type: "text", value: part.value.slice(start) });
+    return linked;
+  });
   return parts.length === 1 && parts[0]!.type === "text" ? null : parts;
 }
 

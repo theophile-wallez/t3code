@@ -38,6 +38,8 @@ import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
+import type { ComposerLinearIssue } from "../references/linearComposer";
+import { LinearStatusIcon } from "../references/ReferenceIcons";
 
 export type ComposerCommandItem =
   | {
@@ -76,6 +78,14 @@ export type ComposerCommandItem =
       id: string;
       type: "pull-request";
       pullRequest: PullRequestContextMetadata;
+      label: string;
+      description: string;
+    }
+  | {
+      // Fork: one of my Linear issues, from typing its team key.
+      id: string;
+      type: "linear-issue";
+      issue: ComposerLinearIssue;
       label: string;
       description: string;
     }
@@ -270,7 +280,9 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   ? gt`Searching workspace skills...`
                   : props.triggerKind === "pull-request"
                     ? gt`Finding pull request...`
-                    : gt`Searching workspace files...`
+                    : props.triggerKind === "linear-issue"
+                      ? gt`Reading your Linear issues...`
+                      : gt`Searching workspace files...`
                 : (props.emptyStateText ??
                   (props.triggerKind === "skill"
                     ? gt`No skills found. Try / to browse provider commands.`
@@ -368,6 +380,14 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           iconClassName="size-4"
         />
       ) : null}
+      {props.item.type === "linear-issue" ? (
+        <LinearStatusIcon
+          status={props.item.issue.status}
+          statusType={props.item.issue.statusType}
+          cutout="var(--popover)"
+          className="size-4"
+        />
+      ) : null}
       {pullRequestPresentation ? (
         <pullRequestPresentation.Icon
           role="img"
@@ -419,6 +439,7 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
 const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   path: msg("Files and folders"),
   "pull-request": msg("Pull requests"),
+  "linear-issue": msg("Linear issues"),
   "slash-command": msg("Commands"),
   skill: msg("Skills"),
 };

@@ -1,0 +1,112 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import type { ScheduledTask } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { useMessages } from "gt-react";
+
+import { useThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentShellHasSnapshot } from "../../state/shell";
+import { serverEnvironment } from "../../state/server";
+import { buildDotFeed, dotMood } from "./dot.logic";
+import { unreadDotReports, useDotStore, type DotIdentity } from "./dotStore";
+
+const HOME_GRACE_MS = 2 * 60_000;
+const NO_TASKS: ReadonlyArray<ScheduledTask> = [];
+
+/** The dot, its home thread's state and its jobs, from data the sidebar already syncs. */
+export function useDot() {
+  const dot = useDotStore((state) => state.dot);
+  const ref = dot ? scopeThreadRef(dot.environmentId, dot.threadId) : null;
+  const shell = useQuietThreadShell(ref);
+  const hasSnapshot = useEnvironmentShellHasSnapshot(dot?.environmentId ?? null);
+  const homeSince = useDotStore((state) => state.homeSince);
+  const nowMinute = Date.parse(`${useNowMinute()}:00.000Z`);
+  const tasksQuery = useEnvironmentQuery(
+    dot
+      ? serverEnvironment.scheduledTasksLive({ environmentId: dot.environmentId, input: {} })
+      : null,
+    useMessages(),
+  );
+  const jobs = dot
+    ? (tasksQuery.data?.tasks ?? NO_TASKS).filter((task) => task.threadId === dot.threadId)
+    : NO_TASKS;
+  const running = threadRuntimeIsActive(shell?.runtime);
+  const needsInput = (shell?.hasPendingApprovals ?? false) || (shell?.hasPendingUserInput ?? false);
+  return {
+    dot,
+    ref,
+    shell,
+    jobs,
+    timeZone: tasksQuery.data?.timeZone,
+    tasksError: tasksQuery.error,
+    jobsLoaded: tasksQuery.data !== undefined,
+    running,
+    needsInput,
+    /**
+     * Archived and deleted threads leave the synced list. The grace period covers the moments
+     * after hatching, before the new thread reaches it.
+     */
+    homeless:
+      dot !== null &&
+      shell === null &&
+      hasSnapshot &&
+      homeSince !== null &&
+      nowMinute - homeSince > HOME_GRACE_MS,
+  };
+}
+
+export type DotState = ReturnType<typeof useDot>;
+
+/** Reads the whole home thread, so only the dot page and the ping reader mount it. */
+export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<ScheduledTask>) {
+  const thread = useThreadProjection(dot ? scopeThreadRef(dot.environmentId, dot.threadId) : null);
+  if (!thread) return null;
+  const taskTitles = new Map(jobs.map((job) => [job.id as string, job.title]));
+  const itemIds = new Map(
+    thread.projection.turnItems.flatMap((item) =>
+      item.type === "assistant_message" ? [[item.messageId as string, item.id] as const] : [],
+    ),
+  );
+  return buildDotFeed({
+    taskTitles,
+    runs: thread.projection.runs.map((run) => ({
+      id: run.id,
+      userMessageId: run.userMessageId,
+      status: run.status,
+      requestedAt: DateTime.toEpochMillis(run.requestedAt),
+      completedAt: run.completedAt === null ? null : DateTime.toEpochMillis(run.completedAt),
+    })),
+    messages: thread.projection.messages.map((message) => ({
+      id: message.id,
+      role: message.role,
+      text: message.text,
+      runId: message.runId,
+      scheduledTaskId: message.scheduledTaskId,
+      senderThreadId: message.senderThreadId,
+      attachments: message.attachments,
+      itemId: itemIds.get(message.id),
+      streaming: message.streaming,
+      at: DateTime.toEpochMillis(message.createdAt),
+    })),
+  });
+}
+
+/** Mood and unread reports from the sidebar-cheap state: the shell, the jobs and the report log. */
+export function useDotMood(state: DotState) {
+  const seenAt = useDotStore((store) => store.seenAt);
+  const reports = useDotStore((store) => store.reports);
+  const unread = unreadDotReports(reports, seenAt);
+  return {
+    unread,
+    mood: dotMood({
+      hatched: state.dot !== null,
+      running: state.running,
+      needsInput: state.needsInput,
+      unreadPings: unread.filter((report) => report.level === "ping").length,
+      jobs: state.jobs,
+      lastLevel: unread[0]?.level ?? null,
+    }),
+  };
+}

@@ -1,0 +1,50 @@
+import type { DotDraft } from "../../../vite/dotDraftsModel";
+import type { DotChatItem } from "./dot.logic";
+
+export interface DotDraftItem {
+  readonly kind: "draft";
+  readonly id: string;
+  readonly at: number;
+  readonly draft: DotDraft;
+}
+
+export type DotTimelineItem = DotChatItem | DotDraftItem;
+
+/** A reply finishing this soon after a draft was written is the one that introduces it. */
+const INTRODUCED_WITHIN_MS = 10 * 60_000;
+
+/**
+ * Drafts woven into the chat. The dot writes a draft mid-run and says what it's for when the run
+ * ends, so a draft goes right after that reply; otherwise where its time puts it. The typing
+ * indicator stays last.
+ */
+export function withDrafts(
+  items: ReadonlyArray<DotChatItem>,
+  drafts: ReadonlyArray<DotDraft>,
+): Array<DotTimelineItem> {
+  const after = new Map<number, Array<DotDraftItem>>();
+  for (const draft of drafts) {
+    const item: DotDraftItem = {
+      kind: "draft",
+      id: `draft:${draft.id}`,
+      at: draft.createdAt,
+      draft,
+    };
+    let index = items.findIndex(
+      (each) =>
+        each.kind === "dot" &&
+        each.at >= draft.createdAt &&
+        each.at - draft.createdAt <= INTRODUCED_WITHIN_MS,
+    );
+    if (index === -1) {
+      const later = items.findIndex((each) => each.at > draft.createdAt || each.kind === "typing");
+      index = (later === -1 ? items.length : later) - 1;
+    }
+    after.set(index, [...(after.get(index) ?? []), item]);
+  }
+  const timeline: Array<DotTimelineItem> = [...(after.get(-1) ?? [])];
+  items.forEach((item, index) => {
+    timeline.push(item, ...(after.get(index) ?? []));
+  });
+  return timeline;
+}

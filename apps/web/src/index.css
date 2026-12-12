@@ -2264,8 +2264,9 @@ code {
   display: inline;
 }
 
-/* File links and context chips own their color and focus ring. */
-.chat-markdown a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
+/* File links, context chips and (fork) PR and Linear chips own their color and focus ring. */
+.chat-markdown
+  a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"]), [data-reference-chip]) {
   color: var(--info-foreground);
 }
 
@@ -2273,13 +2274,15 @@ code {
   a:not(
     .chat-markdown-file-link,
     :has([data-slot="context-chip-label"]),
-    [data-markdown-image-link]
+    [data-markdown-image-link],
+    [data-reference-chip]
   ):hover,
 .chat-markdown
   a:not(
     .chat-markdown-file-link,
     :has([data-slot="context-chip-label"]),
-    [data-markdown-image-link]
+    [data-markdown-image-link],
+    [data-reference-chip]
   ):focus-visible {
   background-image: radial-gradient(circle, currentcolor 0.75px, transparent 1px);
   background-position: left bottom;

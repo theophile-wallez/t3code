@@ -622,6 +622,8 @@ export function sidebarCardHeightRem(input: {
  * would restyle every row.
  */
 export const SIDEBAR_GROUP_DRAG_OFFSET = "--sidebar-group-drag-y";
+// Fork: group members use their section's row design, set in by this much under the heading.
+const GROUP_INDENT_CLASS_NAME = "ps-3";
 export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
 export const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 
@@ -885,6 +887,8 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
+  /** Fork: the row sits under a thread group heading and is indented by it; unset while T3's outline rows are back. */
+  inGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
@@ -1910,7 +1914,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
-          (props.dragInGroup ?? outline) && "ps-5",
+          (props.dragInGroup ?? (outline || props.inGroup)) &&
+            (outline ? "ps-5" : GROUP_INDENT_CLASS_NAME),
           outline && "relative",
           // A thread dragged on its own can land in another group, so it drops its tint.
           outline &&
@@ -2178,7 +2183,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
-        props.dragInGroup && "ps-5",
+        props.followsGroupDrag && "relative z-20 bg-sidebar",
+        // Without the fork's group rows (inGroup unset), a drop into a group previews T3's depth.
+        (props.dragInGroup ?? props.inGroup) &&
+          (props.inGroup === undefined ? "ps-5" : GROUP_INDENT_CLASS_NAME),
       )}
       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
     >

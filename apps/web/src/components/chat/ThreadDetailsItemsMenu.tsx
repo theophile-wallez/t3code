@@ -1,4 +1,5 @@
 import { T, useMessages } from "gt-react";
+import { useThreadDetailsVisibility } from "./useThreadDetailsVisibility";
 import {
   getClientSettings,
   updateClientSettings,
@@ -9,7 +10,6 @@ import {
   isDefaultThreadDetailsOrder,
   isDefaultThreadDetailsVisibility,
   resolveThreadDetailsOrder,
-  resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
   setThreadDetailsItem,
   THREAD_DETAILS_ITEMS,
@@ -17,7 +17,7 @@ import {
 
 /** Menu body that shows and hides thread details items. The card's context menu and Settings share it. */
 export function ThreadDetailsItemsMenuItems() {
-  const visibility = useClientSettings(resolveThreadDetailsVisibility);
+  const visibility = useThreadDetailsVisibility();
   const order = useClientSettings(resolveThreadDetailsOrder);
   const m = useMessages();
   return (

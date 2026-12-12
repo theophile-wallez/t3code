@@ -2,6 +2,8 @@ import type { ClientSettings } from "@t3tools/contracts";
 import { arrayMove } from "@dnd-kit/sortable";
 import { msg } from "gt-react";
 
+import { isForkFeatureOn } from "../../forkFeatures/forkFeatureStore";
+
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_ITEMS = [
   { id: "environment", label: msg("Environment"), defaultVisible: true },
@@ -34,6 +36,7 @@ export const THREAD_DETAILS_ITEMS = [
   {
     id: "machineLoad",
     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
+    // Fork: shown by default while its fork feature is on; see `defaultVisible`.
     defaultVisible: false,
   },
 ] as const;
@@ -51,8 +54,13 @@ type ThreadDetailsItemSettings = Pick<
 const SPLIT_FROM = { repositories: "gitActions", workspace: "environment" } as const;
 
 // People who turned on the retired Labs toggle keep Usage and Context until they change them here.
-function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
+function defaultVisible(
+  item: ThreadDetailsItem,
+  settings: ThreadDetailsItemSettings,
+  forkMachineLoad: boolean,
+) {
   if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
+  if (item.id === "machineLoad") return forkMachineLoad;
   if (item.id === "repositories" || item.id === "workspace")
     return settings.threadDetailsItems[SPLIT_FROM[item.id]] ?? true;
   return item.defaultVisible;
@@ -60,11 +68,12 @@ function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSett
 
 export function resolveThreadDetailsVisibility(
   settings: ThreadDetailsItemSettings,
+  forkMachineLoad = isForkFeatureOn("threadDetailsMachineLoad"),
 ): ThreadDetailsVisibility {
   return Object.fromEntries(
     THREAD_DETAILS_ITEMS.map((item) => [
       item.id,
-      settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings),
+      settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings, forkMachineLoad),
     ]),
   ) as Record<ThreadDetailsItemId, boolean>;
 }
@@ -76,7 +85,11 @@ export function setThreadDetailsItem(
   visible: boolean,
 ): ClientSettings["threadDetailsItems"] {
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
-  const next = visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+  const forkMachineLoad = isForkFeatureOn("threadDetailsMachineLoad");
+  const next =
+    visible === defaultVisible(item, settings, forkMachineLoad)
+      ? rest
+      : { ...rest, [item.id]: visible };
   // Changing the older item would otherwise change the split one's default with it.
   const split = Object.entries(SPLIT_FROM).find(([, from]) => from === item.id)?.[0];
   return split !== undefined && rest[split] === undefined

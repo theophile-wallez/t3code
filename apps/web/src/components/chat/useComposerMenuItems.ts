@@ -51,6 +51,7 @@ import {
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
+import { matchLinearIssues, useMyLinearIssues } from "../references/linearComposer";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -220,8 +221,19 @@ export function useComposerMenuItems({
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
   }));
 
+  // Fork: always read, so the composer knows which team keys open the Linear menu.
+  const myLinearIssues = useMyLinearIssues();
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
+    if (composerTrigger.kind === "linear-issue") {
+      return matchLinearIssues(myLinearIssues.issues, composerTrigger.query).map((issue) => ({
+        id: `linear-issue:${issue.id}`,
+        type: "linear-issue" as const,
+        issue,
+        label: issue.id,
+        description: issue.title,
+      }));
+    }
     if (composerTrigger.kind === "path") {
       return [
         ...matchComposerThreadItems(
@@ -440,6 +452,7 @@ export function useComposerMenuItems({
     return [];
   })();
   const isLoading =
+    (composerTriggerKind === "linear-issue" && !myLinearIssues.loaded) ||
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
@@ -451,6 +464,9 @@ export function useComposerMenuItems({
         pullRequestTriggerNumber !== debouncedPullRequestNumber ||
         exactPullRequestLookup.isPending));
   const emptyState = (() => {
+    if (composerTriggerKind === "linear-issue") {
+      return gt`None of your open Linear issues starts with ${{ query: composerTrigger?.query ?? "" }}.`;
+    }
     if (composerTriggerKind === "skill") {
       return gt`No skills found. Try / to browse provider commands.`;
     }

@@ -18,7 +18,11 @@ import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
+import { PromptTodoList } from "../promptTodo/PromptTodoList";
+import { usePromptTodoStore } from "../promptTodo/promptTodoStore";
+import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import { useThreadDetailsVisibility } from "./useThreadDetailsVisibility";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
@@ -35,7 +39,6 @@ import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
   resolveThreadDetailsOrder,
-  resolveThreadDetailsVisibility,
   THREAD_DETAILS_ITEMS,
   type ThreadDetailsBlockId,
 } from "./threadDetailsItems";
@@ -113,9 +116,12 @@ const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId
 );
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-  const visible = useClientSettings(resolveThreadDetailsVisibility);
+  const visible = useThreadDetailsVisibility();
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const promptTodoEnabled = useForkFeature("composerPromptTodo");
+  const cardView = usePromptTodoStore((state) => state.view);
+  const todoCount = usePromptTodoStore((state) => state.items.length);
   const t3File = useT3ProjectFileState(
     props.environmentId,
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
@@ -171,6 +177,26 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       ? { onCheckoutPullRequestRequest: props.onCheckoutPullRequestRequest }
       : {}),
   };
+
+  // Fork: the same floating card shows either the thread's details or the prompt to-do.
+  if (cardView === "todo" && promptTodoEnabled) {
+    return (
+      <ThreadDetailsCard
+        threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
+        anchor={props.anchor}
+        handle={props.handle}
+        contentKey={`prompt-todo:${todoCount}`}
+      >
+        {() => (
+          <PromptTodoList
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            projectId={props.projectId}
+          />
+        )}
+      </ThreadDetailsCard>
+    );
+  }
 
   return (
     <ThreadDetailsCard

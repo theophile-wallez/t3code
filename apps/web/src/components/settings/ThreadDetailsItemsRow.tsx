@@ -1,4 +1,5 @@
 import { T, useGT, Var } from "gt-react";
+import { useThreadDetailsVisibility } from "../chat/useThreadDetailsVisibility";
 import { ChevronDownIcon } from "lucide-react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -7,7 +8,6 @@ import {
   isDefaultThreadDetailsOrder,
   isDefaultThreadDetailsVisibility,
   resolveThreadDetailsOrder,
-  resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
   THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
@@ -19,7 +19,7 @@ import { useSearchableSetting } from "./settingsSearch";
 export function ThreadDetailsItemsRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const visibility = useClientSettings(resolveThreadDetailsVisibility);
+  const visibility = useThreadDetailsVisibility();
   const order = useClientSettings(resolveThreadDetailsOrder);
   const enabled = THREAD_DETAILS_ITEMS.filter((item) => visibility[item.id]).length;
   return (

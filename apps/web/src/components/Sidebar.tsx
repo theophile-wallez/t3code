@@ -286,6 +286,8 @@ import {
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
+import { useDotStore } from "./dot/dotStore";
+import { useForkFeature } from "../forkFeatures/forkFeatureStore";
 import {
   draftTerminalLabel,
   SidebarDraftBlock,
@@ -378,11 +380,15 @@ function SidebarSortableContext({
   routeThreadKey,
   snoozedThreadCount,
 }: Required<
-  Omit<Parameters<typeof createSidebarSortingStrategy>[0], "cardHeight" | "slimHeight">
+  Omit<
+    Parameters<typeof createSidebarSortingStrategy>[0],
+    "cardHeight" | "slimHeight" | "groupFullRows"
+  >
 > & {
   dragging: boolean;
   children: ReactNode;
 }) {
+  const groupFullRows = useForkFeature("sidebarNestedRows");
   const strategy = dragging
     ? createSidebarSortingStrategy({
         items,
@@ -392,6 +398,7 @@ function SidebarSortableContext({
         settledVisibleCount,
         routeThreadKey,
         snoozedThreadCount,
+        groupFullRows,
       })
     : IDLE_SORTING_STRATEGY;
   return (
@@ -1223,10 +1230,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const threads = useQuietThreadShells(isSearchingThreads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
+  // Fork: the dot's home thread lives on its own page, not in the thread list.
+  const dotHome = useDotStore((state) => state.dot);
+  const pipEnabled = useForkFeature("pip");
+  const groupFullRows = useForkFeature("sidebarNestedRows");
+  const withoutDot =
+    dotHome === null || !pipEnabled
+      ? threads
+      : threads.filter(
+          (thread) =>
+            thread.id !== dotHome.threadId || thread.environmentId !== dotHome.environmentId,
+        );
   const listedThreads =
     promotingDraftThreadKeys.length === 0
-      ? threads
-      : threads.map((thread) =>
+      ? withoutDot
+      : withoutDot.map((thread) =>
           promotingDraftThreadKeys.includes(threadShellKey(thread))
             ? asLaunchingThread(thread)
             : thread,
@@ -4019,7 +4037,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
-                      const rowVariant = outline
+                      // Fork: a thread in a group renders like any other thread of its section,
+                      // unless that's turned off and T3's compact outline row comes back.
+                      const groupOutline = groupFullRows ? undefined : outline;
+                      const rowVariant = groupOutline
                         ? "outline"
                         : folderRow
                           ? folderRowsMultiline
@@ -4040,9 +4061,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          inGroup={groupFullRows ? outline !== undefined : undefined}
                           lastInGroup={
-                            outline?.collapsed === true || outline?.members.at(-1) === thread
+                            groupOutline === undefined
+                              ? undefined
+                              : groupOutline.collapsed || groupOutline.members.at(-1) === thread
                           }
+                          activeGroup={groupOutline?.active}
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
                             dragState?.activeKey === threadKey && !isContextDrag

@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+  SquareKanbanIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -38,6 +44,12 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+import { SidebarMyPullRequests } from "./SidebarMyPullRequests";
+import { SidebarIntegrationsStatus } from "./SidebarIntegrationsStatus";
+import { SidebarNextMeeting } from "./SidebarNextMeeting";
+import { SidebarSlackInbox } from "./SidebarSlackInbox";
+import { SidebarDot } from "../dot/SidebarDot";
+import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -52,6 +64,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron: boolean;
 }) {
   const stageLabel = useEnvironmentStageLabel();
+  const customBadge = useForkFeature("sidebarCustomBadge");
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
   const backdropVariant = resolveSidebarStageBackdropVariant(
@@ -92,6 +105,15 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           <div className="ml-1 flex h-7 items-center">
             <Badge data-environment-identification="pill" size="sm" variant="secondary">
               {pillLabel}
+            </Badge>
+          </div>
+        ) : null}
+        {/* Fork marker: shows that the custom frontend from ~/Github/t3code is loaded. */}
+        {customBadge ? (
+          <div className="ml-1 flex h-7 items-center">
+            <Badge data-custom-frontend="badge" size="sm" variant="info">
+              {/* oxlint-disable-next-line t3code/no-untranslated-copy -- fork marker */}
+              {"Custom"}
             </Badge>
           </div>
         ) : null}
@@ -239,6 +261,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const board = useForkFeature("board");
+  const integrationsStatus = useForkFeature("sidebarIntegrationsStatus");
+  const nextMeeting = useForkFeature("sidebarNextMeeting");
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -250,6 +275,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       to: "/pull-requests",
       search: readPullRequestListPreferences(),
     });
+  };
+  const handleBoardClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/board" });
   };
   const handleIssuesClick = () => {
     closeMobileSidebar();
@@ -308,6 +337,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handlePullRequestsClick}
             />
           ) : null}
+          {board ? (
+            <SidebarUtilityItem
+              icon={<SquareKanbanIcon />}
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- Fork-only board, English only.
+              label="Board"
+              onClick={handleBoardClick}
+            />
+          ) : null}
           {issuesSupported && !hiddenEntries.includes("issues") ? (
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}
@@ -324,6 +361,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           ) : null}
         </>
       )}
+      {isOnUtilityPage ? null : (
+        <>
+          {integrationsStatus ? <SidebarIntegrationsStatus /> : null}
+          {nextMeeting ? <SidebarNextMeeting /> : null}
+        </>
+      )}
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
       <SidebarHostPressureWarning />
@@ -336,8 +379,14 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 }: {
   isElectron: boolean;
 }) {
+  const pip = useForkFeature("pip");
+  const slackInbox = useForkFeature("sidebarSlackInbox");
+  const myPullRequests = useForkFeature("sidebarMyPullRequests");
   return (
     <SidebarFooter className="@container">
+      {pip ? <SidebarDot /> : null}
+      {slackInbox ? <SidebarSlackInbox /> : null}
+      {myPullRequests ? <SidebarMyPullRequests /> : null}
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
         <SidebarProviderUpdatePill />

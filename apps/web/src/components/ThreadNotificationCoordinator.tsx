@@ -54,6 +54,8 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { isDotThread } from "./dot/dotStore";
+import { isForkFeatureOn } from "../forkFeatures/forkFeatureStore";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -183,6 +185,9 @@ export function startThreadNotifications(
     m: MessageResolver,
   ) => {
     const { thread, status } = state;
+    // Fork: the dot's runs report through DotCoordinator, which only notifies on a [ping].
+    if (kind === "completion" && isForkFeatureOn("pip") && isDotThread(environmentId, thread.id))
+      return;
     if (
       !inProjectScope(environmentId, thread) ||
       registry

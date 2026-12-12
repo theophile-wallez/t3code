@@ -18,6 +18,17 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
+import { forkBoardPullRequestsPlugin } from "./vite/forkBoardPullRequests";
+import { forkConfigPlugin } from "./vite/forkConfig";
+import { forkIntegrationsStatusPlugin } from "./vite/forkConnectorsGateway";
+import { forkDotDraftsPlugin } from "./vite/forkDotDrafts";
+import { forkDotPumpPlugin } from "./vite/forkDotPump";
+import { forkFeaturesPlugin } from "./vite/forkFeatures";
+import { forkLinearIssuesPlugin } from "./vite/forkLinearIssues";
+import { forkSlackMessagesPlugin } from "./vite/forkSlackMessages";
+import { forkNextMeetingsPlugin } from "./vite/forkNextMeetings";
+import { forkSlackInboxPlugin } from "./vite/forkSlackInbox";
+import { forkSlackPullRequestsPlugin } from "./vite/forkSlackPullRequests";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -412,6 +423,17 @@ export default defineConfig(({ command, mode }) => {
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       desktopFrontendPlugin(),
+      forkConfigPlugin(),
+      forkSlackPullRequestsPlugin(),
+      forkBoardPullRequestsPlugin(),
+      forkLinearIssuesPlugin(),
+      forkSlackMessagesPlugin(),
+      forkSlackInboxPlugin(),
+      forkNextMeetingsPlugin(),
+      forkIntegrationsStatusPlugin(),
+      forkFeaturesPlugin(),
+      forkDotPumpPlugin(),
+      forkDotDraftsPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),

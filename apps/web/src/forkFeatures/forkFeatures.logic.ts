@@ -1,0 +1,180 @@
+// oxlint-disable t3code/no-untranslated-copy -- Fork-only feature list, English only.
+// Fork-only: every feature this fork adds, so whoever runs it can switch each one off.
+// No imports: the dev server's plugins read the same registry. A key that isn't saved is on.
+
+export type ForkFeatureGroup = "pip" | "sidebar" | "board" | "chat";
+
+export interface ForkFeature {
+  readonly id: string;
+  readonly group: ForkFeatureGroup;
+  readonly title: string;
+  readonly description: string;
+  /** Only works while this one is on too; the settings row is disabled while it is off. */
+  readonly parent?: string;
+}
+
+export const FORK_FEATURE_GROUPS: ReadonlyArray<{
+  readonly id: ForkFeatureGroup;
+  readonly title: string;
+}> = [
+  { id: "pip", title: "Pip" },
+  { id: "sidebar", title: "Sidebar" },
+  { id: "board", title: "Board" },
+  { id: "chat", title: "Chat and composer" },
+];
+
+export const FORK_FEATURES = [
+  {
+    id: "pip",
+    group: "pip",
+    title: "Pip",
+    description:
+      "The dot companion: its sidebar entry, chat and settings pages, and reports. Off pauses its routines until you turn it back on.",
+  },
+  {
+    id: "pipLiveEvents",
+    group: "pip",
+    parent: "pip",
+    title: "Live events and watches",
+    description:
+      "The dev server watches GitHub, Slack and Calendar and checks Pip's watches every minute.",
+  },
+  {
+    id: "pipDictation",
+    group: "pip",
+    parent: "pip",
+    title: "Dictation",
+    description: "The microphone in Pip's composer.",
+  },
+  {
+    id: "pipReplyToBubble",
+    group: "pip",
+    parent: "pip",
+    title: "Reply to a bubble",
+    description: "Answer one of Pip's messages, Messenger style.",
+  },
+  {
+    id: "pipDrafts",
+    group: "pip",
+    parent: "pip",
+    title: "Draft cards",
+    description:
+      "Slack messages and GitHub comments Pip drafts show as cards you edit and send with one click.",
+  },
+  {
+    id: "pipNotificationChips",
+    group: "pip",
+    parent: "pip",
+    title: "Chips in notifications",
+    description: "Pip's toasts show sessions, PRs and Linear issues as chips, not plain text.",
+  },
+  {
+    id: "sidebarSlackInbox",
+    group: "sidebar",
+    title: "Slack inbox",
+    description: "Slack mentions and DMs waiting for you, at the bottom of the sidebar.",
+  },
+  {
+    id: "sidebarNextMeeting",
+    group: "sidebar",
+    title: "Next meeting",
+    description: "Your next calendar meeting, with its Meet link.",
+  },
+  {
+    id: "sidebarMyPullRequests",
+    group: "sidebar",
+    title: "My pull requests",
+    description: "Your open PRs with CI, Slack review status and their Linear issues.",
+  },
+  {
+    id: "sidebarIntegrationsStatus",
+    group: "sidebar",
+    title: "Integrations status",
+    description: "A warning when Slack, Calendar, GitHub or Linear can't be reached.",
+  },
+  {
+    id: "sidebarCustomBadge",
+    group: "sidebar",
+    title: "Custom badge",
+    description: "The badge that shows this custom frontend is loaded.",
+  },
+  {
+    id: "sidebarNestedRows",
+    group: "sidebar",
+    title: "Full rows in thread groups",
+    description:
+      "Threads under a group use their section's row design, instead of T3's compact outline rows.",
+  },
+  {
+    id: "board",
+    group: "board",
+    title: "Board",
+    description:
+      "The page that follows each piece of work from issue to merge, with its sidebar entry, command and refreshes.",
+  },
+  {
+    id: "chatReferenceChips",
+    group: "chat",
+    title: "PR, Linear and Slack chips",
+    description: "Links and Linear keys in thread chat become chips with hover cards.",
+  },
+  {
+    id: "chatPullRequestRollup",
+    group: "chat",
+    title: "PR roll-up",
+    description: "A summary of the pull requests a message lists, under the message.",
+  },
+  {
+    id: "composerLinearAutocomplete",
+    group: "chat",
+    title: "Linear autocomplete",
+    description: "Typing a team key such as ENG- suggests your open Linear issues.",
+  },
+  {
+    id: "composerPromptTodo",
+    group: "chat",
+    title: "Prompt to-do",
+    description: "Park a prompt for later, in a list beside the thread details.",
+  },
+  {
+    id: "threadDetailsMachineLoad",
+    group: "chat",
+    title: "Machine load by default",
+    description:
+      "Show Machine load in the thread details card unless you hid it there. Off restores T3's default.",
+  },
+] as const satisfies ReadonlyArray<ForkFeature>;
+
+export type ForkFeatureId = (typeof FORK_FEATURES)[number]["id"];
+
+/** What is saved: only the switches someone turned off, or back on. */
+export type ForkFeatureValues = Readonly<Partial<Record<string, boolean>>>;
+
+const BY_ID: ReadonlyMap<string, ForkFeature> = new Map(
+  FORK_FEATURES.map((feature) => [feature.id, feature]),
+);
+
+/** The row's own switch: on unless saved off. */
+export function forkFeatureSwitch(values: ForkFeatureValues, id: ForkFeatureId) {
+  return values[id] !== false;
+}
+
+/** Whether the feature runs: its switch and every parent's are on. */
+export function forkFeatureOn(values: ForkFeatureValues, id: ForkFeatureId): boolean {
+  let feature = BY_ID.get(id);
+  while (feature) {
+    if (values[feature.id] === false) return false;
+    feature = feature.parent ? BY_ID.get(feature.parent) : undefined;
+  }
+  return true;
+}
+
+/** Keeps only known ids with boolean values, so a stray file can't turn something off. */
+export function sanitizeForkFeatureValues(value: unknown): Record<string, boolean> {
+  if (typeof value !== "object" || value === null) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(([id, on]) => BY_ID.has(id) && typeof on === "boolean") as Array<
+      [string, boolean]
+    >,
+  );
+}
