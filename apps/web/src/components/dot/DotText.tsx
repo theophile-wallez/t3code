@@ -84,7 +84,7 @@ export function DotBubbleContent(props: {
   if (props.blocks.length === 0) return null;
   if (props.blocks.length === 1 && props.blocks[0]?.kind === "text") {
     return (
-      <p className="leading-relaxed">
+      <p className="min-w-0 leading-relaxed">
         <DotSegmentsView
           segments={props.blocks[0].segments}
           compact={false}
@@ -99,7 +99,7 @@ export function DotBubbleContent(props: {
         if (block.kind === "text") {
           return (
             // oxlint-disable-next-line react/no-array-index-key -- ordered static segments within one bubble
-            <p key={`text:${index}`} className="leading-relaxed">
+            <p key={`text:${index}`} className="min-w-0 leading-relaxed">
               <DotSegmentsView
                 segments={block.segments}
                 compact={false}

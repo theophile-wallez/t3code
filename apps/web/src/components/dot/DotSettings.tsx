@@ -102,7 +102,7 @@ function DotSettings(props: { readonly state: DotState; readonly dot: DotIdentit
   };
 
   return (
-    <div className="mx-auto grid w-full max-w-2xl gap-10 px-6 pt-8 pb-16">
+    <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-10 px-6 pt-8 pb-16">
       <IdentityForm
         key={`${dot.name}:${dot.hue}:${dot.instructions}`}
         dot={dot}
@@ -129,9 +129,9 @@ function DotSettings(props: { readonly state: DotState; readonly dot: DotIdentit
           }}
         />
         {autonomous ? null : (
-          <div className="flex items-center gap-3 rounded-2xl border bg-card px-4 py-3">
+          <div className="flex min-w-0 items-center gap-3 rounded-2xl border bg-card px-4 py-3">
             <HeartPulseIcon className="size-4 shrink-0 text-destructive-foreground" />
-            <span className="flex-1 text-sm">
+            <span className="min-w-0 flex-1 text-sm wrap-anywhere">
               {dot.name} only works when you text it. Let it look after things in the background.
             </span>
             <Button
@@ -162,7 +162,7 @@ function DotSettings(props: { readonly state: DotState; readonly dot: DotIdentit
       />
 
       <Section title="Conversation">
-        <div className="grid divide-y overflow-hidden rounded-2xl border bg-card">
+        <div className="grid min-w-0 grid-cols-1 divide-y overflow-hidden rounded-2xl border bg-card">
           <Row
             icon={MessageSquareTextIcon}
             label="Open the full conversation"
@@ -200,7 +200,7 @@ function DotSettings(props: { readonly state: DotState; readonly dot: DotIdentit
         </div>
       </Section>
 
-      <section className="grid gap-3">
+      <section className="grid min-w-0 grid-cols-1 gap-3">
         <button
           type="button"
           aria-expanded={showTechnical}
@@ -213,12 +213,12 @@ function DotSettings(props: { readonly state: DotState; readonly dot: DotIdentit
           />
         </button>
         {trouble ? (
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs wrap-anywhere text-muted-foreground">
             Lately it {friendlyTrouble(trouble.lastRunError)}. It tries again on its own.
           </p>
         ) : null}
         {showTechnical ? (
-          <div className="grid gap-6">
+          <div className="grid min-w-0 grid-cols-1 gap-6">
             {autonomous ? (
               <DotAutonomyPanel
                 name={dot.name}
@@ -268,7 +268,7 @@ function DotSettings(props: { readonly state: DotState; readonly dot: DotIdentit
 
 function Section(props: { readonly title: string; readonly children: React.ReactNode }) {
   return (
-    <section className="grid content-start gap-3">
+    <section className="grid min-w-0 grid-cols-1 content-start gap-3">
       <h2 className="text-sm font-semibold">{props.title}</h2>
       {props.children}
     </section>
@@ -286,7 +286,7 @@ function Row(props: {
     <button
       type="button"
       onClick={props.onClick}
-      className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left outline-hidden transition-colors hover:bg-accent focus-visible:bg-accent"
+      className="flex w-full min-w-0 cursor-pointer items-center gap-3 px-4 py-3 text-left outline-hidden transition-colors hover:bg-accent focus-visible:bg-accent"
     >
       <props.icon
         className={cn(
@@ -295,10 +295,15 @@ function Row(props: {
         )}
       />
       <span className="min-w-0 flex-1">
-        <span className={cn("block text-sm", props.destructive && "text-destructive-foreground")}>
+        <span
+          className={cn(
+            "block text-sm wrap-anywhere",
+            props.destructive && "text-destructive-foreground",
+          )}
+        >
           {props.label}
         </span>
-        <span className="block text-xs text-muted-foreground">{props.hint}</span>
+        <span className="block text-xs text-muted-foreground wrap-anywhere">{props.hint}</span>
       </span>
     </button>
   );
@@ -318,16 +323,16 @@ function IdentityForm(props: {
     hue !== props.dot.hue ||
     instructions.trim() !== props.dot.instructions;
   return (
-    <section className="grid gap-5">
-      <div className="flex items-center gap-4">
+    <section className="grid min-w-0 grid-cols-1 gap-5">
+      <div className="flex min-w-0 items-center gap-4">
         <DotAvatar hue={hue} mood={props.mood} size={72} />
-        <div className="grid flex-1 gap-2">
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-2">
           <Input
             aria-label="Name"
             value={name}
             onChange={(event) => setName(event.currentTarget.value)}
           />
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {DOT_HUES.map((each) => (
               <button
                 key={each.id}
@@ -347,7 +352,7 @@ function IdentityForm(props: {
           </div>
         </div>
       </div>
-      <label className="grid gap-1.5">
+      <label className="grid min-w-0 grid-cols-1 gap-1.5">
         <span className="text-xs font-medium">About you</span>
         <Textarea
           value={instructions}

@@ -29,6 +29,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import ChatMarkdown from "../ChatMarkdown";
 import ChatView from "../ChatView";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { ChatCanvasTimelineContext } from "../chat/ChatCanvasContext";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { openExpandedImagePreview } from "../chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
@@ -230,71 +231,61 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   const conversation = (composerInset: number) => (
     <>
       {liveWorkersEnabled ? <DotLiveWorkers dot={dot} /> : null}
-      {/* Reversed so the view opens, and stays, scrolled to the newest message. */}
-      <div
-        data-slot="dot-chat-scroll"
-        className="flex min-h-0 min-w-0 flex-1 scrollbar-gutter-both flex-col-reverse overflow-x-hidden overflow-y-auto"
-        style={{ paddingBottom: composerInset }}
-      >
-        <div className="chat-composer-lane w-full min-w-0">
-          <div className="mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) flex-col gap-1 pt-6 pb-4">
-            {items === null ? (
-              <div className="mx-auto h-10 w-40 animate-pulse rounded-full bg-muted/60" />
-            ) : items.length === 0 ? (
-              <p className="py-16 text-center text-sm text-muted-foreground">
-                Say hi to {dot.name}. Ask anything, or hand over something to look after.
-              </p>
-            ) : (
-              <ChatItems
-                items={timeline ?? items}
-                dot={dot}
-                onDraftChange={drafts.replace}
-                cwd={project?.workspaceRoot}
-                openedAt={openedAt}
-                onRetry={(text) => void actions.ask(dot, text)}
-                onReply={replyEnabled ? reply : undefined}
-                onImageExpand={expandImage}
-              />
-            )}
+      <DotConversationScroll composerInset={composerInset}>
+        {items === null ? (
+          <div className="mx-auto h-10 w-40 animate-pulse rounded-full bg-muted/60" />
+        ) : items.length === 0 ? (
+          <p className="py-16 text-center text-sm text-muted-foreground">
+            Say hi to {dot.name}. Ask anything, or hand over something to look after.
+          </p>
+        ) : (
+          <ChatItems
+            items={timeline ?? items}
+            dot={dot}
+            onDraftChange={drafts.replace}
+            cwd={project?.workspaceRoot}
+            openedAt={openedAt}
+            onRetry={(text) => void actions.ask(dot, text)}
+            onReply={replyEnabled ? reply : undefined}
+            onImageExpand={expandImage}
+          />
+        )}
 
-            {state.needsInput ? (
-              <SystemCard>
-                <span className="flex-1">{dot.name} needs your OK on something.</span>
-                <Button size="sm" onClick={openThread}>
-                  <MessageSquareTextIcon />
-                  Take a look
-                </Button>
-              </SystemCard>
-            ) : null}
-            {autonomous || items === null ? null : (
-              <SystemCard>
-                <HeartPulseIcon className="size-4 shrink-0 text-destructive-foreground" />
-                <span className="flex-1">
-                  {dot.name} only works when you text it. Let it look after things in the
-                  background?
-                </span>
-                <Button size="sm" disabled={waking} onClick={() => void wake()}>
-                  {waking ? "Waking up…" : "Yes, wake up"}
-                </Button>
-              </SystemCard>
-            )}
-            {askedSomething ? null : (
-              <div className="mt-4 flex flex-wrap justify-center gap-1.5">
-                {QUICK_ASKS.map((ask) => (
-                  <button
-                    key={ask}
-                    type="button"
-                    onClick={() => void actions.ask(dot, ask)}
-                    className="cursor-pointer rounded-full border px-3 py-1 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  >
-                    {ask}
-                  </button>
-                ))}
-              </div>
-            )}
+        {state.needsInput ? (
+          <SystemCard>
+            <span className="flex-1">{dot.name} needs your OK on something.</span>
+            <Button size="sm" onClick={openThread}>
+              <MessageSquareTextIcon />
+              Take a look
+            </Button>
+          </SystemCard>
+        ) : null}
+        {autonomous || items === null ? null : (
+          <SystemCard>
+            <HeartPulseIcon className="size-4 shrink-0 text-destructive-foreground" />
+            <span className="flex-1">
+              {dot.name} only works when you text it. Let it look after things in the background?
+            </span>
+            <Button size="sm" disabled={waking} onClick={() => void wake()}>
+              {waking ? "Waking up…" : "Yes, wake up"}
+            </Button>
+          </SystemCard>
+        )}
+        {askedSomething ? null : (
+          <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+            {QUICK_ASKS.map((ask) => (
+              <button
+                key={ask}
+                type="button"
+                onClick={() => void actions.ask(dot, ask)}
+                className="cursor-pointer rounded-full border px-3 py-1 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                {ask}
+              </button>
+            ))}
           </div>
-        </div>
-      </div>
+        )}
+      </DotConversationScroll>
     </>
   );
 
@@ -309,8 +300,8 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
                 {settingsButton}
               </WorkspacePageHeader>
               {state.homeless ? (
-                <div className="chat-composer-lane w-full">
-                  <div className="mx-auto w-full max-w-(--chat-content-max-width)">
+                <div className="chat-composer-lane w-full min-w-0">
+                  <div className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)">
                     <SystemCard>
                       <span className="flex-1">{dot.name} lost its conversation.</span>
                       <Button size="sm" onClick={() => void actions.rehome(dot, state.jobs, null)}>
@@ -343,6 +334,30 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
         </div>
       </ReferenceThreadContext>
     </DotRepoContext>
+  );
+}
+
+export function DotConversationScroll(props: {
+  readonly composerInset: number;
+  readonly children: React.ReactNode;
+}) {
+  const canvas = useContext(ChatCanvasTimelineContext);
+  const paddingBottom =
+    canvas?.previewEndInset == null
+      ? props.composerInset
+      : Math.max(props.composerInset, canvas.previewEndInset);
+  return (
+    /* Reversed so the view opens, and stays, scrolled to the newest message. */
+    <div
+      ref={canvas?.registerTimeline}
+      data-slot="dot-chat-scroll"
+      className="messages-timeline-scroll scrollbar-gutter-both flex min-h-0 min-w-0 flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto"
+      style={{ paddingBottom }}
+    >
+      <div className="mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) flex-col gap-1 pt-6 pb-4">
+        {props.children}
+      </div>
+    </div>
   );
 }
 
@@ -466,7 +481,7 @@ function ChatItem(props: {
                 You replied to {dot.name}
               </p>
               <div className="min-w-0 max-w-[68%] rounded-2xl bg-foreground/5 px-3 py-1.5 text-xs text-muted-foreground">
-                <div className="line-clamp-2">
+                <div className="line-clamp-2 wrap-anywhere">
                   <DotText text={quote} compact />
                 </div>
               </div>

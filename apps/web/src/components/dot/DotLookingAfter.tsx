@@ -28,7 +28,7 @@ export function DotLookingAfter(props: {
   );
   const empty = !agenda && props.routines.length === 0 && watches.length === 0;
   return (
-    <section className="grid content-start gap-3">
+    <section className="grid min-w-0 grid-cols-1 content-start gap-3">
       <h2 className="text-sm font-semibold">{props.name} is looking after</h2>
       {empty ? (
         <p className="rounded-2xl border border-dashed px-6 py-6 text-center text-sm text-muted-foreground">
@@ -39,20 +39,20 @@ export function DotLookingAfter(props: {
               : `Nothing yet. Give ${props.name} a routine below, or just tell it what to keep an eye on.`}
         </p>
       ) : (
-        <div className="grid divide-y overflow-hidden rounded-2xl border bg-card">
+        <div className="grid min-w-0 grid-cols-1 divide-y overflow-hidden rounded-2xl border bg-card">
           {agenda ? (
-            <div className="px-4 py-3 text-sm">
+            <div className="min-w-0 px-4 py-3 text-sm">
               <ChatMarkdown text={agenda} cwd={undefined} />
             </div>
           ) : null}
           {watches.map((watch) => (
-            <div key={watch.id} className="flex items-center gap-3 px-4 py-2.5">
-              <span aria-hidden className="text-base">
+            <div key={watch.id} className="flex min-w-0 items-start gap-3 px-4 py-2.5">
+              <span aria-hidden className="shrink-0 pt-0.5 text-base leading-none">
                 👀
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm">{watchSubject(watch)}</span>
-                <span className="block truncate text-xs text-muted-foreground">
+                <span className="block text-sm wrap-anywhere">{watchSubject(watch)}</span>
+                <span className="block text-xs text-muted-foreground wrap-anywhere">
                   Then: {watch.note}
                 </span>
               </span>
@@ -104,18 +104,23 @@ function RoutineRow(props: {
 }) {
   const { routine } = props;
   return (
-    <div className={cn("flex items-center gap-3 px-4 py-2.5", !routine.enabled && "opacity-60")}>
+    <div
+      className={cn(
+        "flex min-w-0 items-center gap-3 px-4 py-2.5",
+        !routine.enabled && "opacity-60",
+      )}
+    >
       <button
         type="button"
         onClick={props.onEdit}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left outline-hidden focus-visible:underline"
+        className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-left outline-hidden focus-visible:underline"
       >
-        <span aria-hidden className="text-base">
+        <span aria-hidden className="shrink-0 pt-0.5 text-base leading-none">
           {routineEmoji(routine.title)}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm">{routine.title}</span>
-          <span className="block truncate text-xs text-muted-foreground">
+          <span className="block text-sm wrap-anywhere">{routine.title}</span>
+          <span className="block text-xs text-muted-foreground wrap-anywhere">
             {routine.enabled ? friendlyCadence(routine.schedule) : "Paused"}
           </span>
         </span>
