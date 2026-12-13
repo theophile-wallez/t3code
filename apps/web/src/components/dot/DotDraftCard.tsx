@@ -95,6 +95,7 @@ export function DotDraftCard(props: {
   readonly draft: DotDraft;
   readonly environmentId: EnvironmentId;
   readonly dotThreadId: ThreadId;
+  readonly avatarGutter?: boolean;
   readonly onChange: (draft: DotDraft) => void;
 }) {
   const { draft, onChange } = props;
@@ -164,8 +165,10 @@ export function DotDraftCard(props: {
 
   return (
     <div
+      data-slot="dot-draft-card"
       className={cn(
-        "ml-10 grid min-w-0 max-w-[min(85%,44rem)] grid-cols-[minmax(0,1fr)] gap-2.5 rounded-2xl border bg-card p-3 text-sm",
+        "grid min-w-0 max-w-[min(85%,44rem)] grid-cols-[minmax(0,1fr)] gap-2.5 rounded-2xl border bg-card p-3 text-sm",
+        props.avatarGutter !== false && "ml-10",
         status === "discarded" && "opacity-64",
       )}
     >

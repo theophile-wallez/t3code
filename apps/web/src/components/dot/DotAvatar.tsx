@@ -205,14 +205,8 @@ function Extras(props: { readonly mood: DotMood }) {
             stroke="var(--background)"
             strokeWidth="2"
           />
-          <path
-            className="text-white"
-            d="M53 6.5 v5"
-            stroke="currentColor"
-            strokeWidth="2.6"
-            strokeLinecap="round"
-          />
-          <circle className="text-white" cx="53" cy="15" r="1.4" fill="currentColor" />
+          <path d="M53 6.5 v5" stroke={INK} strokeWidth="2.6" strokeLinecap="round" />
+          <circle cx="53" cy="15" r="1.4" fill={INK} />
         </g>
       );
     case "happy":

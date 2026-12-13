@@ -16,6 +16,8 @@ import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
+import { type PipMessageAvatarMode } from "../../forkFeatures/forkNetwork.logic";
+import { usePipMessageAvatarSettings } from "../../forkFeatures/forkNetworkStore";
 import { cn } from "../../lib/utils";
 import { useProject } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -24,6 +26,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { DotAutonomyPanel, DotAutonomyPicker } from "./DotAutonomy";
 import { DotAvatar } from "./DotAvatar";
 import { DOT_PATH } from "./DotCoordinator";
@@ -161,6 +164,10 @@ function DotSettings(props: { readonly state: DotState; readonly dot: DotIdentit
         onRemove={(job) => void removeRoutine(job)}
       />
 
+      <Section title="Chat appearance">
+        <DotMessageAvatarSetting dotName={dot.name} />
+      </Section>
+
       <Section title="Conversation">
         <div className="grid min-w-0 grid-cols-1 divide-y overflow-hidden rounded-2xl border bg-card">
           <Row
@@ -261,6 +268,125 @@ function DotSettings(props: { readonly state: DotState; readonly dot: DotIdentit
           onClose={() => setJobDraft(null)}
           onSave={async (job) => (await actions.saveJob(dot, model, job)) !== null}
         />
+      ) : null}
+    </div>
+  );
+}
+
+const AVATAR_MODE_OPTIONS: ReadonlyArray<{
+  readonly value: PipMessageAvatarMode;
+  readonly label: string;
+}> = [
+  { value: "always", label: "Always" },
+  { value: "home", label: "Home Wi-Fi only" },
+  { value: "never", label: "Never" },
+];
+
+export function DotMessageAvatarSetting(props: { readonly dotName: string }) {
+  const { mode, setMode, status, loaded, busy, error, setCurrentAsHome, clearHome } =
+    usePipMessageAvatarSettings();
+
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-3 rounded-2xl border bg-card px-4 py-3.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium wrap-anywhere">
+            Show {props.dotName} avatar before messages
+          </p>
+          <p className="text-xs wrap-anywhere text-muted-foreground">
+            Keeps the header and sidebar avatars. Syncs with Settings → Fork features.
+          </p>
+        </div>
+        <ToggleGroup
+          aria-label={`Show ${props.dotName} avatar before messages`}
+          variant="segmented"
+          value={[mode]}
+          onValueChange={(next) => {
+            const selected = next[0] as PipMessageAvatarMode | undefined;
+            if (selected) setMode(selected);
+          }}
+        >
+          {AVATAR_MODE_OPTIONS.map((option) => (
+            <Toggle key={option.value} value={option.value}>
+              {option.label}
+            </Toggle>
+          ))}
+        </ToggleGroup>
+      </div>
+
+      {mode === "home" ? (
+        <div className="grid min-w-0 grid-cols-1 gap-2 rounded-xl border bg-background/60 px-3 py-2.5">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  status?.isHome ? "bg-success" : "bg-muted-foreground/50",
+                )}
+              />
+              <div className="min-w-0 text-xs wrap-anywhere">
+                {!loaded && !status ? (
+                  <span className="text-muted-foreground">Checking current network…</span>
+                ) : !status ? (
+                  <span className="text-muted-foreground">
+                    Network detection needs the local dev server.
+                  </span>
+                ) : !status.homeConfigured ? (
+                  <>
+                    <span className="font-medium text-foreground">
+                      No home network set (avatar hidden)
+                    </span>
+                    {status.currentLabel ? (
+                      <span className="block truncate text-muted-foreground">
+                        Current: {status.currentLabel}
+                      </span>
+                    ) : null}
+                  </>
+                ) : status.isHome ? (
+                  <span className="font-medium text-foreground">
+                    Detected: Home
+                    {(status.homeLabel ?? status.currentLabel) ? (
+                      <span className="font-normal text-muted-foreground">
+                        {" · "}
+                        {status.homeLabel ?? status.currentLabel}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : (
+                  <>
+                    <span className="font-medium text-foreground">Away (avatar hidden)</span>
+                    <span className="block truncate text-muted-foreground">
+                      Home: {status.homeLabel ?? "saved"}
+                      {status.currentLabel ? ` · Now: ${status.currentLabel}` : ""}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                size="xs"
+                variant={status?.isHome ? "outline" : "default"}
+                disabled={busy || !status?.connected}
+                onClick={() => void setCurrentAsHome()}
+              >
+                Set current network as Home
+              </Button>
+              {status?.homeConfigured ? (
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  disabled={busy}
+                  onClick={() => void clearHome()}
+                >
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+          </div>
+          {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
+        </div>
       ) : null}
     </div>
   );
