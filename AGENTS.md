@@ -1,6 +1,6 @@
 # T3 Code
 
-> **Personal fork.** Read [FORK.md](FORK.md) first: it explains how this checkout is used and overrides the rest of this file where they conflict.
+> **Personal fork.** Read [FORK.md](FORK.md) first: it explains how this checkout is used and overrides the rest of this file where they conflict. Whenever you land changes on `custom` (feature, bugfix, or nightly rebase), verify locally, check that no private, org-specific, or secret strings and no work emails slipped into the diff or commit metadata, and push `custom` to `origin` (`agent-push custom`, or `git push --force-with-lease origin custom` after a rebase — never push to `upstream`).
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
