@@ -45,6 +45,7 @@ import { DotHatch } from "./DotHatch";
 import { DotLiveWorkers } from "./DotLiveWorkers";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
+import { isPullRequestBatch } from "../references/pullRequestBatch.logic";
 import { PullRequestRollup } from "../references/ReferenceSummary";
 import { DotBubbleContent, DotRepoContext, DotText } from "./DotText";
 import {
@@ -445,6 +446,8 @@ function ChatItem(props: {
 }) {
   const { item, dot } = props;
   const [showMore, setShowMore] = useState(false);
+  const repo = useContext(DotRepoContext);
+  const pullRequestRollup = useForkFeature("chatPullRequestRollup");
   switch (item.kind) {
     case "you": {
       const { quote, text } = splitReply(item.text);
@@ -506,7 +509,10 @@ function ChatItem(props: {
       );
     case "typing":
       return <TypingBubble dot={dot} since={item.since} openedAt={props.openedAt} />;
-    case "dot":
+    case "dot": {
+      const moreText = item.more ? plainText(item.more) : null;
+      const moreHasBatch =
+        moreText !== null && pullRequestRollup && isPullRequestBatch(moreText, repo);
       return (
         <div className="grid gap-0.5" data-image-gallery>
           {item.source ? (
@@ -524,37 +530,51 @@ function ChatItem(props: {
               />
             </p>
           ) : null}
-          {item.bubbles.map((bubble, index) => (
-            <DotRow
-              key={bubble}
-              dot={dot}
-              avatar={index === item.bubbles.length - 1 && !(item.more && showMore)}
-              onReply={
-                item.response === null || !props.onReply
-                  ? undefined
-                  : () => props.onReply?.(bubble, item.response as DotResponse)
-              }
-            >
-              <DotBubble
-                text={bubble}
-                ping={item.level === "ping"}
-                cwd={props.cwd}
-                onImageExpand={props.onImageExpand}
-              />
-            </DotRow>
-          ))}
-          {item.more ? (
+          {item.bubbles.map((bubble, index) => {
+            const hasPrBatch = pullRequestRollup && isPullRequestBatch(bubble, repo);
+            return (
+              <DotRow
+                key={bubble}
+                dot={dot}
+                wide={hasPrBatch}
+                avatar={index === item.bubbles.length - 1 && !(item.more && showMore)}
+                onReply={
+                  item.response === null || !props.onReply
+                    ? undefined
+                    : () => props.onReply?.(bubble, item.response as DotResponse)
+                }
+              >
+                <DotBubble
+                  text={bubble}
+                  ping={item.level === "ping"}
+                  hasPrBatch={hasPrBatch}
+                  cwd={props.cwd}
+                  onImageExpand={props.onImageExpand}
+                />
+              </DotRow>
+            );
+          })}
+          {moreText !== null ? (
             showMore ? (
-              <DotRow dot={dot}>
-                <Bubble ping={false}>
+              <DotRow dot={dot} wide={moreHasBatch}>
+                <Bubble ping={false} fullWidth={moreHasBatch}>
                   <div className="[&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
                     <ChatMarkdown
-                      text={plainText(item.more)}
+                      text={moreText}
                       cwd={props.cwd}
                       threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
+                      compactPullRequestChips={moreHasBatch}
                       onImageExpand={props.onImageExpand}
                     />
                   </div>
+                  {moreHasBatch ? (
+                    <PullRequestRollup
+                      text={moreText}
+                      repo={repo}
+                      variant="bubble"
+                      className="mt-2.5"
+                    />
+                  ) : null}
                 </Bubble>
               </DotRow>
             ) : (
@@ -569,6 +589,7 @@ function ChatItem(props: {
           ) : null}
         </div>
       );
+    }
   }
 }
 
@@ -637,6 +658,7 @@ function DotAttachments(props: {
 function DotRow(props: {
   readonly dot: DotIdentity;
   readonly avatar?: boolean;
+  readonly wide?: boolean;
   readonly onReply?: (() => void) | undefined;
   readonly children: React.ReactNode;
 }) {
@@ -645,7 +667,9 @@ function DotRow(props: {
       <span className="flex w-8 shrink-0 justify-center">
         {props.avatar === false ? null : <DotAvatar hue={props.dot.hue} mood="happy" size={26} />}
       </span>
-      <div className="min-w-0 max-w-[82%]">{props.children}</div>
+      <div className={cn("min-w-0", props.wide ? "w-full max-w-[min(88%,42rem)]" : "max-w-[82%]")}>
+        {props.children}
+      </div>
       {props.onReply ? (
         <button
           type="button"
@@ -663,16 +687,25 @@ function DotRow(props: {
 function DotBubble(props: {
   readonly text: string;
   readonly ping: boolean;
+  readonly hasPrBatch: boolean;
   readonly cwd: string | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const repo = useContext(DotRepoContext);
   const blocks = dotBubbleBlocks(dotSegments(props.text, repo, props.cwd));
-  const mediaOnly = blocks.length > 0 && blocks.every((block) => block.kind === "images");
+  const mediaOnly =
+    !props.hasPrBatch && blocks.length > 0 && blocks.every((block) => block.kind === "images");
   return (
-    <Bubble ping={props.ping} mediaOnly={mediaOnly}>
-      <DotBubbleContent blocks={blocks} cwd={props.cwd} onImageExpand={props.onImageExpand} />
-      <PullRequestRollup text={props.text} className="mt-1.5" />
+    <Bubble ping={props.ping} mediaOnly={mediaOnly} fullWidth={props.hasPrBatch}>
+      <DotBubbleContent
+        blocks={blocks}
+        cwd={props.cwd}
+        compactPullRequests={props.hasPrBatch}
+        onImageExpand={props.onImageExpand}
+      />
+      {props.hasPrBatch ? (
+        <PullRequestRollup text={props.text} repo={repo} variant="bubble" className="mt-2.5" />
+      ) : null}
     </Bubble>
   );
 }
@@ -680,13 +713,19 @@ function DotBubble(props: {
 function Bubble(props: {
   readonly ping: boolean;
   readonly mediaOnly?: boolean;
+  readonly fullWidth?: boolean;
   readonly children: React.ReactNode;
 }) {
   return (
     <div
       className={cn(
-        "w-fit max-w-full rounded-3xl rounded-bl-lg bg-foreground/8 text-sm [&_p]:my-0",
-        props.mediaOnly ? "rounded-2xl rounded-bl-lg p-1.5" : "px-3.5 py-2",
+        "max-w-full rounded-3xl rounded-bl-lg bg-foreground/8 text-sm [&_p]:my-0",
+        props.fullWidth ? "w-full" : "w-fit",
+        props.mediaOnly
+          ? "rounded-2xl rounded-bl-lg p-1.5"
+          : props.fullWidth
+            ? "px-3.5 py-2.5"
+            : "px-3.5 py-2",
         props.ping && "bg-warning/14",
       )}
     >
