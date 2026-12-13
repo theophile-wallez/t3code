@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  BOOT_MODULE_RETRY_DELAYS_MS,
   chunkLoadState,
+  clearBootModuleRetry,
   handleChunkLoadErrors,
   isChunkLoadError,
   loadOptionalChunk,
   preloadChunk,
   reloadOnceForChunkLoadError,
+  scheduleBootModuleReload,
   trackRequiredChunkLoad,
 } from "./chunkReloadGuard";
 
@@ -156,6 +159,83 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
       expect(reload).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
+      chunkLoadState.reloadScheduled = false;
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("scheduleBootModuleReload and clearBootModuleRetry", () => {
+  const chunkError = () =>
+    new TypeError("Failed to fetch dynamically imported module: t3code://app/src/main.tsx");
+
+  it("backs off across retries, stops once exhausted, and resets on clean boot or window expiry", () => {
+    const storage = createStorageStub();
+    const scheduled: Array<number> = [];
+    const reload = vi.fn();
+    let now = 1_000;
+    const run = (error: unknown = chunkError()) => {
+      chunkLoadState.reloadScheduled = false;
+      return scheduleBootModuleReload(error, {
+        getStorage: () => storage,
+        reload,
+        schedule: (cb, delayMs) => {
+          scheduled.push(delayMs);
+          cb();
+        },
+        now: () => now,
+      });
+    };
+
+    try {
+      for (const expectedDelay of BOOT_MODULE_RETRY_DELAYS_MS) {
+        expect(run()).toBe(true);
+        expect(chunkLoadState.reloadScheduled).toBe(true);
+        expect(scheduled.at(-1)).toBe(expectedDelay);
+        now += expectedDelay;
+      }
+      expect(run()).toBe(false);
+      expect(chunkLoadState.reloadScheduled).toBe(false);
+
+      // Clearing after a clean boot restores the full retry budget for future wakes.
+      clearBootModuleRetry(() => storage);
+      expect(run()).toBe(true);
+      expect(scheduled.at(-1)).toBe(BOOT_MODULE_RETRY_DELAYS_MS[0]);
+
+      // Expiry after the retry window also resets a stale counter.
+      now += 60_000;
+      expect(run()).toBe(true);
+      expect(scheduled.at(-1)).toBe(BOOT_MODULE_RETRY_DELAYS_MS[0]);
+    } finally {
+      chunkLoadState.reloadScheduled = false;
+    }
+  });
+
+  it("skips non-chunk errors and offline non-desktop browsers, but retries on desktop while offline", () => {
+    const storage = createStorageStub();
+    const schedule = vi.fn();
+    try {
+      chunkLoadState.reloadScheduled = false;
+      expect(
+        scheduleBootModuleReload(new Error("boom"), { getStorage: () => storage, schedule }),
+      ).toBe(false);
+
+      vi.stubGlobal("navigator", { onLine: false });
+      vi.stubGlobal("window", { sessionStorage: storage, location: { reload: vi.fn() } });
+      expect(scheduleBootModuleReload(chunkError(), { getStorage: () => storage, schedule })).toBe(
+        false,
+      );
+
+      vi.stubGlobal("window", {
+        desktopBridge: {},
+        sessionStorage: storage,
+        location: { reload: vi.fn() },
+      });
+      expect(scheduleBootModuleReload(chunkError(), { getStorage: () => storage, schedule })).toBe(
+        true,
+      );
+      expect(schedule).toHaveBeenCalledTimes(1);
+    } finally {
       chunkLoadState.reloadScheduled = false;
       vi.unstubAllGlobals();
     }

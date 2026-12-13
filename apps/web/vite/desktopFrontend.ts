@@ -58,7 +58,7 @@ export function desktopFrontendPlugin(
       // (every wake from sleep) leaks a watch. At Chromium's 6 sockets per host, every request
       // hangs and the window is stuck on "unavailable". A desktop rewatches only after its last
       // watch ended, so the oldest are leaks: keep two, which leaves room for a second desktop.
-      const watches = new Set<NodeHttp.ServerResponse>();
+      const watches = new Map<NodeHttp.ServerResponse, ReturnType<typeof setInterval>>();
       server.middlewares.use((req, res, next) => {
         const challenge = req.headers[DESKTOP_FRONTEND_HEADER];
         if (typeof challenge !== "string" || !/^[a-f0-9]{32}$/.test(challenge)) return next();
@@ -84,17 +84,17 @@ export function desktopFrontendPlugin(
           res.setHeader("Content-Type", "text/event-stream");
           res.setHeader("Cache-Control", "no-store, no-transform");
           res.write(": connected\n\n");
-          const heartbeat = setInterval(
-            () => res.write(": ping\n\n"),
-            DESKTOP_FRONTEND_HEARTBEAT_MS,
-          );
-          watches.add(res);
+          const heartbeat = setInterval(() => {
+            if (!res.writableEnded) res.write(": ping\n\n");
+          }, DESKTOP_FRONTEND_HEARTBEAT_MS);
+          watches.set(res, heartbeat);
           res.on("close", () => {
             clearInterval(heartbeat);
             watches.delete(res);
           });
-          for (const stale of watches) {
+          for (const [stale, staleHeartbeat] of watches) {
             if (watches.size <= 2) break;
+            clearInterval(staleHeartbeat);
             watches.delete(stale);
             stale.end();
           }
