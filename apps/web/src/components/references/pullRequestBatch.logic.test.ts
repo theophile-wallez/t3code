@@ -216,11 +216,35 @@ describe("summarizePullRequests & buildPullRequestBatchPlan", () => {
       merged: 1,
       closed: 0,
       loading: 0,
+      unavailable: 0,
       conflicts: 1,
       changesRequested: 1,
       approved: 1,
       draft: 1,
     });
+  });
+
+  it("distinguishes loading PRs from failed/unavailable lookups", () => {
+    const chips = new Map<string, PullRequestChipData | null>([
+      [pullRequestKey("acme/app", 1), makeChip()],
+      [pullRequestKey("acme/app", 2), null],
+      [pullRequestKey("acme/app", 3), null],
+    ]);
+    const loaded = new Map<string, boolean>([
+      [pullRequestKey("acme/app", 1), true],
+      [pullRequestKey("acme/app", 2), true],
+      [pullRequestKey("acme/app", 3), false],
+    ]);
+    const plan = buildPullRequestBatchPlan(
+      `${prUrl(1)} ${prUrl(2)} ${prUrl(3)}`,
+      chips,
+      null,
+      loaded,
+    );
+    expect(plan.summary.passed).toBe(1);
+    expect(plan.summary.unavailable).toBe(1);
+    expect(plan.summary.loading).toBe(1);
+    expect(plan.sections[0]?.rows.map((row) => row.unavailable)).toEqual([false, true, false]);
   });
 
   it("expands small batches by default and collapses large ungrouped trains by default", () => {

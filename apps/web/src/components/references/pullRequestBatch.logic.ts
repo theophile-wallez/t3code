@@ -20,6 +20,7 @@ export interface PullRequestBatchSummary {
   readonly merged: number;
   readonly closed: number;
   readonly loading: number;
+  readonly unavailable: number;
   readonly conflicts: number;
   readonly changesRequested: number;
   readonly approved: number;
@@ -29,6 +30,8 @@ export interface PullRequestBatchSummary {
 export interface PullRequestBatchRow {
   readonly pr: PullRequestBatchRef;
   readonly chip: PullRequestChipData | null;
+  /** True once a fetch settled with no PR data (404 / error / timeout). */
+  readonly unavailable: boolean;
   readonly phase: PullRequestPhase;
   readonly inStack: boolean;
   readonly railTop: boolean;
@@ -289,6 +292,7 @@ export function extractLabeledBatches(
 export function summarizePullRequests(
   pullRequests: ReadonlyArray<PullRequestBatchRef>,
   chipsByKey: ReadonlyMap<string, PullRequestChipData | null>,
+  loadedByKey?: ReadonlyMap<string, boolean>,
 ): PullRequestBatchSummary {
   let failing = 0;
   let running = 0;
@@ -296,6 +300,7 @@ export function summarizePullRequests(
   let merged = 0;
   let closed = 0;
   let loading = 0;
+  let unavailable = 0;
   let conflicts = 0;
   let changesRequested = 0;
   let approved = 0;
@@ -309,6 +314,7 @@ export function summarizePullRequests(
     else if (phase === "passed") passed += 1;
     else if (phase === "merged") merged += 1;
     else if (phase === "closed") closed += 1;
+    else if (loadedByKey?.get(pr.key) === true) unavailable += 1;
     else loading += 1;
 
     if (chip?.state === "OPEN") {
@@ -327,6 +333,7 @@ export function summarizePullRequests(
     merged,
     closed,
     loading,
+    unavailable,
     conflicts,
     changesRequested,
     approved,
@@ -347,6 +354,7 @@ interface StackComponent {
 export function organizePullRequestStacks(
   pullRequests: ReadonlyArray<PullRequestBatchRef>,
   chipsByKey: ReadonlyMap<string, PullRequestChipData | null>,
+  loadedByKey?: ReadonlyMap<string, boolean>,
 ): ReadonlyArray<StackComponent> {
   const byKey = new Map(pullRequests.map((pr) => [pr.key, pr]));
   const headByRepo = new Map<string, Map<string, string>>();
@@ -402,6 +410,7 @@ export function organizePullRequestStacks(
       return {
         pr,
         chip,
+        unavailable: chip === null && loadedByKey?.get(key) === true,
         phase: pullRequestPhase(chip),
         inStack: isStack,
         railTop: isStack && index > 0,
@@ -434,9 +443,10 @@ export function buildPullRequestBatchPlan(
   text: string,
   chipsByKey: ReadonlyMap<string, PullRequestChipData | null>,
   defaultRepo: string | null = null,
+  loadedByKey?: ReadonlyMap<string, boolean>,
 ): PullRequestBatchPlan {
   const pullRequests = extractPullRequests(text, defaultRepo);
-  const summary = summarizePullRequests(pullRequests, chipsByKey);
+  const summary = summarizePullRequests(pullRequests, chipsByKey, loadedByKey);
   const multiRepo = new Set(pullRequests.map((pr) => pr.repo.toLowerCase())).size > 1;
   const labeledBatches = extractLabeledBatches(text, defaultRepo);
 
@@ -444,7 +454,7 @@ export function buildPullRequestBatchPlan(
     const sectionsCollapsedByDefault = pullRequests.length > AUTO_EXPAND_MAX_PULL_REQUESTS;
     let hasStack = false;
     const sections: Array<PullRequestBatchSection> = labeledBatches.map((batch, index) => {
-      const components = organizePullRequestStacks(batch.pullRequests, chipsByKey);
+      const components = organizePullRequestStacks(batch.pullRequests, chipsByKey, loadedByKey);
       const rows = components.flatMap((component) => component.rows);
       const batchHasStack = components.some((component) => component.isStack);
       if (batchHasStack) hasStack = true;
@@ -456,7 +466,7 @@ export function buildPullRequestBatchPlan(
         baseBranch: singleBase,
         kind: "batch",
         rows,
-        summary: summarizePullRequests(batch.pullRequests, chipsByKey),
+        summary: summarizePullRequests(batch.pullRequests, chipsByKey, loadedByKey),
         defaultOpen: !sectionsCollapsedByDefault,
       };
     });
@@ -472,7 +482,7 @@ export function buildPullRequestBatchPlan(
     };
   }
 
-  const components = organizePullRequestStacks(pullRequests, chipsByKey);
+  const components = organizePullRequestStacks(pullRequests, chipsByKey, loadedByKey);
   const stacks = components.filter((component) => component.isStack);
   const standaloneRows = components
     .filter((component) => !component.isStack)
@@ -512,7 +522,7 @@ export function buildPullRequestBatchPlan(
         baseBranch: stack.baseBranch,
         kind: "stack",
         rows: stack.rows,
-        summary: summarizePullRequests(prs, chipsByKey),
+        summary: summarizePullRequests(prs, chipsByKey, loadedByKey),
         defaultOpen: true,
       };
     });
@@ -524,7 +534,7 @@ export function buildPullRequestBatchPlan(
         baseBranch: null,
         kind: "flat",
         rows: standaloneRows,
-        summary: summarizePullRequests(prs, chipsByKey),
+        summary: summarizePullRequests(prs, chipsByKey, loadedByKey),
         defaultOpen: true,
       });
     }

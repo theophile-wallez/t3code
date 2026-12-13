@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import "../../index.css";
 import ChatMarkdown from "../ChatMarkdown";
 import { DotRepoContext, DotText } from "../dot/DotText";
@@ -115,5 +115,87 @@ describe("PullRequestBatchCard & compact inline chips", () => {
     expect(trigger?.getAttribute("aria-expanded")).toBe("true");
     await userEvent.click(trigger!);
     expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("updates rows and summary when PR snapshots resolve asynchronously after mount", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() => new Promise<Response>(() => undefined));
+    try {
+      // Only the third entry is cached before mount; the other two arrive afterwards.
+      seedPr(603, {
+        title: "feat(groups): show workspace admins the groups section",
+        draft: true,
+        checks: { total: 4, done: 4, failed: 1, failing: ["tests"] },
+      });
+
+      const text =
+        "Status: https://github.com/Acme/App/pull/601 https://github.com/acme/app/pull/602 https://github.com/acme/app/pull/603";
+
+      await using screen = await render(<PullRequestBatchCard text={text} />);
+      const card = screen.container.querySelector("[data-pr-batch-card]");
+      expect(card?.textContent).toContain("Loading…");
+      expect(card?.textContent).toContain("Show workspace admins the groups section");
+
+      // Resolve the remaining two entries after mount and verify the card leaves Loading.
+      await act(() => {
+        seedPr(
+          601,
+          {
+            title: "feat(groups): add members modal",
+            checks: { total: 6, done: 3, failed: 0 },
+          },
+          "acme/app",
+        );
+        seedPr(
+          602,
+          {
+            title: "feat(groups): update group header",
+            reviewDecision: "APPROVED",
+            checks: { total: 6, done: 6, failed: 0 },
+          },
+          "acme/app",
+        );
+      });
+
+      expect(card?.textContent).not.toContain("Loading…");
+      expect(card?.textContent).toContain("Add members modal");
+      expect(card?.textContent).toContain("Update group header");
+      expect(card?.textContent).toContain("1 failing");
+      expect(card?.textContent).toContain("1 running");
+      expect(card?.textContent).toContain("1 green");
+      expect(card?.textContent).toContain("1 approved");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("shows a retryable unavailable state instead of permanent Loading when a PR lookup fails", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() => new Promise<Response>(() => undefined));
+    try {
+      seedPr(611, { title: "feat(api): add batch endpoint" });
+      seedReferenceSnapshot(pullRequestUrl("acme/app", 612), null);
+      seedPr(613, { title: "feat(api): wire batch client" });
+
+      const text =
+        "Batch: https://github.com/acme/app/pull/611 https://github.com/acme/app/pull/612 https://github.com/acme/app/pull/613";
+
+      await using screen = await render(<PullRequestBatchCard text={text} />);
+      const card = screen.container.querySelector("[data-pr-batch-card]");
+      expect(card?.textContent).not.toContain("Loading…");
+      expect(card?.textContent).toContain("Could not load PR details");
+      expect(card?.textContent).toContain("1 unavailable");
+
+      const retryButton = screen.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Retry loading #612"]',
+      );
+      expect(retryButton).not.toBeNull();
+      await userEvent.click(retryButton!);
+      expect(card?.textContent).toContain("Loading…");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
