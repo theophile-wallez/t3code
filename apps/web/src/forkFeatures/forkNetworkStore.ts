@@ -11,6 +11,7 @@ import {
   type PipMessageAvatarMode,
 } from "./forkNetwork.logic";
 import { useForkFeature, useForkFeatureStore } from "./forkFeatureStore";
+import { forkPost } from "./forkPost";
 
 const NETWORK_POLL_MS = 60_000;
 
@@ -47,11 +48,7 @@ async function postNetwork(
   path: string,
   payload: Record<string, unknown>,
 ): Promise<{ readonly status?: ForkNetworkStatus; readonly error?: string }> {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-fork-action": "1" },
-    body: JSON.stringify(payload),
-  });
+  const response = await forkPost(path, payload);
   const body = (await response.json().catch(() => ({}))) as { error?: string };
   if (!response.ok) {
     return { error: body.error ?? `Request failed (${response.status})` };

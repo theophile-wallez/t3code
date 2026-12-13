@@ -6,6 +6,7 @@ import { useEffect } from "react";
 
 import { getClientSettings } from "../../hooks/useSettings";
 import { isForkFeatureOn, useForkFeature } from "../../forkFeatures/forkFeatureStore";
+import { forkPost } from "../../forkFeatures/forkPost";
 import { useQuietThreadShell, useThreadStatus } from "../../state/entities";
 import {
   hasDesktopNotifications,
@@ -39,11 +40,7 @@ export function DotCoordinator() {
 /** Points the pump at the dot's enabled Live events job unless the user switched it off. */
 async function ensureDotPump(hookPath: string) {
   try {
-    await fetch("/__fork/dot-pump/config", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ensureHookPath: hookPath }),
-    });
+    await forkPost("/__fork/dot-pump/config", { ensureHookPath: hookPath });
   } catch {
     // A server without the fork's pump has nothing to heal; the settings page says so.
   }

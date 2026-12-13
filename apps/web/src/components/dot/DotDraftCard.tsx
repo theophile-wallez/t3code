@@ -17,6 +17,7 @@ import {
   type DotDraft,
   type DraftDestination,
 } from "../../../vite/dotDraftsModel";
+import { forkPost } from "../../forkFeatures/forkPost";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { useForkConfig } from "../forkConfig";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
@@ -33,16 +34,19 @@ async function draftAction(
   action: "send" | "save" | "discard" | "restore",
   payload: { readonly id: string; readonly body?: string },
 ) {
-  const response = await fetch(`/__fork/dot-drafts/${action}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-fork-action": "1" },
-    body: JSON.stringify(payload),
-  });
-  const answer = (await response.json().catch(() => ({}))) as {
-    draft?: DotDraft;
-    error?: string;
-  };
-  if (!response.ok || !answer.draft) throw new Error(answer.error ?? `Failed (${response.status})`);
+  const response = await forkPost(`/__fork/dot-drafts/${action}`, payload);
+  const contentType = response.headers.get("content-type") ?? "";
+  const answer = contentType.includes("json")
+    ? ((await response.json().catch(() => ({}))) as { draft?: DotDraft; error?: string })
+    : {};
+  if (!response.ok || !answer.draft) {
+    throw new Error(
+      answer.error ??
+        (response.status === 404 && !contentType.includes("json")
+          ? "Draft endpoint unreachable (HTTP 404). Make sure the fork Vite dev server is running and reload the window."
+          : `Failed (${response.status})`),
+    );
+  }
   return answer.draft;
 }
 

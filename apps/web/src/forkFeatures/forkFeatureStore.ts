@@ -8,6 +8,7 @@ import {
   type ForkFeatureId,
   type ForkFeatureValues,
 } from "./forkFeatures.logic";
+import { forkPost } from "./forkPost";
 
 // Fork-only. Saved on this device like T3's own device preferences: the installed desktop
 // app's client settings schema would drop keys it doesn't know.
@@ -64,11 +65,7 @@ export function useForkFeature(id: ForkFeatureId) {
 /** The dev server stops its own background work (the Live events pump) for features that are off. */
 async function pushToDevServer(values: ForkFeatureValues) {
   try {
-    await fetch("/__fork/features.json", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ values }),
-    });
+    await forkPost("/__fork/features.json", { values });
   } catch {
     // A build folder has no dev server, and so no background work to stop.
   }

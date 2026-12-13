@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { forkPost } from "../../forkFeatures/forkPost";
+
 // Fork-only: one poll per dev-server URL however many chips and cards show it, so a PR linked
 // ten times in a thread reads once. Each URL picks its next delay from its last answer, so a
 // PR's ring follows CI closely while checks run and settles down once they're done.
@@ -152,11 +154,7 @@ export function useReference<T>(url: string | null, options: StoreOptions) {
 
 /** POSTs a fork action; the custom header keeps other sites from firing it. */
 export async function postForkAction(url: string, body?: unknown) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "x-fork-action": "1", "content-type": "application/json" },
-    body: JSON.stringify(body ?? {}),
-  });
+  const response = await forkPost(url, body ?? {});
   const answer = (await response.json().catch(() => ({}))) as { error?: string };
   if (!response.ok) throw new Error(answer.error ?? `Failed with ${response.status}`);
   return answer;

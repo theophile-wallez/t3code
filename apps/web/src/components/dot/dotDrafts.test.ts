@@ -1,13 +1,24 @@
 // @effect-diagnostics nodeBuiltinImport:off -- exercises the dev server's file store and the dot's MCP server.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import {
+  DESKTOP_FRONTEND_HEADER,
+  DESKTOP_FRONTEND_KEY,
+  DESKTOP_FRONTEND_PROOF,
+  DESKTOP_FRONTEND_WATCH_PATH,
+  frontendProof,
+} from "@t3tools/shared/devProxy";
+import { createServer } from "vite-plus";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { desktopFrontendPlugin } from "../../../vite/desktopFrontend";
 import { draftLink, parseDraft, type DotDraft } from "../../../vite/dotDraftsModel";
+import { forkDesktopActionsPlugin, resolveRequestOrigin } from "../../../vite/forkDesktopActions";
 import {
   discardDraft,
   listDrafts,
@@ -20,6 +31,11 @@ import {
   writeDraft,
   type DraftSenders,
 } from "../../../vite/forkDotDrafts";
+import {
+  forkPost,
+  resetForkOriginCacheForTest,
+  resolveForkPostUrl,
+} from "../../forkFeatures/forkPost";
 import type { DotChatItem } from "./dot.logic";
 import { withDrafts } from "./dotDrafts.logic";
 
@@ -363,5 +379,275 @@ describe("the dot's pip MCP server", () => {
     expect(answers[1]?.result.isError).toBe(true);
     expect((await readDraft(store(), "d_sent01"))?.status).toBe("sent");
     expect(answers[2]?.result.content[0].text).toContain("d_slack1  draft");
+  });
+});
+
+describe("desktop custom-frontend POST bridge for /__fork/*", () => {
+  afterEach(() => {
+    resetForkOriginCacheForTest();
+  });
+
+  it("derives the live request origin for loopback, IPv6, and forwarded HTTPS proxies", () => {
+    expect(resolveRequestOrigin({ headers: { host: "127.0.0.1:5733" } })).toBe(
+      "http://127.0.0.1:5733",
+    );
+    expect(resolveRequestOrigin({ headers: { host: "[::1]:5734" } })).toBe("http://[::1]:5734");
+    expect(
+      resolveRequestOrigin({
+        headers: {
+          host: "127.0.0.1:5733",
+          "x-forwarded-host": "dev.example.ts.net",
+          "x-forwarded-proto": "https, http",
+        },
+      }),
+    ).toBe("https://dev.example.ts.net");
+    expect(resolveRequestOrigin({ headers: { host: "bad host/path" } })).toBeNull();
+  });
+
+  it("resolves and caches Vite origin on desktop protocols, keeping relative paths on http/https", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url === "/__fork/origin.json") {
+        return new Response(JSON.stringify({ origin: "http://127.0.0.1:5733" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    expect(
+      await resolveForkPostUrl("/__fork/dot-drafts/send", {
+        protocol: "http:",
+        fetchImpl: fetchMock,
+      }),
+    ).toBe("/__fork/dot-drafts/send");
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const first = await forkPost(
+      "/__fork/dot-drafts/send",
+      { id: "d_slack1", body: "hi" },
+      { protocol: "t3code:", fetchImpl: fetchMock },
+    );
+    expect(first.status).toBe(200);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/__fork/origin.json");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://127.0.0.1:5733/__fork/dot-drafts/send",
+      expect.objectContaining({
+        method: "POST",
+        headers: { "content-type": "application/json", "x-fork-action": "1" },
+      }),
+    );
+
+    // Second call reuses the cached origin without re-fetching /__fork/origin.json.
+    await forkPost(
+      "/__fork/dot-drafts/save",
+      { id: "d_slack1", body: "hi" },
+      { protocol: "t3code:", fetchImpl: fetchMock },
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "http://127.0.0.1:5733/__fork/dot-drafts/save",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    // A network error clears the cached origin so the next call re-discovers it.
+    const failingFetch = vi.fn<typeof fetch>(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(
+      forkPost(
+        "/__fork/dot-drafts/send",
+        { id: "d_slack1", body: "hi" },
+        { protocol: "t3code:", fetchImpl: failingFetch },
+      ),
+    ).rejects.toThrow("Failed to fetch");
+
+    let attempts = 0;
+    const recoveringFetch = vi.fn<typeof fetch>(async (input) => {
+      if (String(input) === "/__fork/origin.json") {
+        attempts += 1;
+        if (attempts === 1) return new Response("unavailable", { status: 503 });
+        return new Response(JSON.stringify({ origin: "http://127.0.0.1:5734" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200 });
+    });
+    expect(
+      await resolveForkPostUrl("/__fork/dot-drafts/send", {
+        protocol: "t3code:",
+        fetchImpl: recoveringFetch,
+      }),
+    ).toBe("/__fork/dot-drafts/send");
+    expect(
+      await resolveForkPostUrl("/__fork/dot-drafts/send", {
+        protocol: "t3code:",
+        fetchImpl: recoveringFetch,
+      }),
+    ).toBe("http://127.0.0.1:5734/__fork/dot-drafts/send");
+  });
+
+  it("signs GET /__fork/origin.json and allows desktop-only CORS preflight and POST on /__fork/*", async () => {
+    const root = NodePath.join(dir, "web");
+    await NodeFSP.mkdir(root, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(root, "index.html"), "<!doctype html>");
+
+    const received: Array<unknown> = [];
+    const server = await createServer({
+      configFile: false,
+      root,
+      logLevel: "silent",
+      plugins: [
+        desktopFrontendPlugin(NodePath.join(dir, "keys")),
+        forkDesktopActionsPlugin(),
+        {
+          name: "test:echo-fork-post",
+          configureServer(srv) {
+            srv.middlewares.use("/__fork/dot-drafts/send", (req, res) => {
+              let raw = "";
+              req.on("data", (chunk: Buffer) => {
+                raw += chunk.toString("utf8");
+              });
+              req.on("end", () => {
+                received.push(JSON.parse(raw || "{}"));
+                res.statusCode = 200;
+                res.setHeader("content-type", "application/json");
+                res.end(JSON.stringify({ ok: true }));
+              });
+            });
+          },
+        },
+      ],
+      optimizeDeps: { noDiscovery: true },
+      server: { host: "127.0.0.1", port: 0, watch: null },
+    });
+
+    let watchResponse: Response | undefined;
+    try {
+      await server.listen();
+      const origin = new URL(server.resolvedUrls!.local[0]!).origin;
+
+      // 1. Signed GET /__fork/origin.json passes Electron's ML-DSA verification.
+      const watchChallenge = NodeCrypto.randomBytes(16).toString("hex");
+      watchResponse = await fetch(`${origin}${DESKTOP_FRONTEND_WATCH_PATH}`, {
+        headers: { [DESKTOP_FRONTEND_HEADER]: watchChallenge },
+      });
+      const instance = watchResponse.headers.get(DESKTOP_FRONTEND_HEADER)!;
+      const publicKey = NodeCrypto.createPublicKey({
+        format: "der",
+        type: "spki",
+        key: Buffer.from(watchResponse.headers.get(DESKTOP_FRONTEND_KEY)!, "base64url"),
+      });
+
+      const originChallenge = NodeCrypto.randomBytes(16).toString("hex");
+      const originResponse = await fetch(`${origin}/__fork/origin.json`, {
+        headers: { [DESKTOP_FRONTEND_HEADER]: originChallenge },
+      });
+      expect(originResponse.status).toBe(200);
+      const originBytes = Buffer.from(await originResponse.arrayBuffer());
+      const digest = NodeCrypto.createHash("sha256").update(originBytes).digest("hex");
+      const proof = frontendProof(
+        originChallenge,
+        instance,
+        "/__fork/origin.json",
+        originResponse.status,
+        originResponse.headers.get("content-type") ?? "",
+        digest,
+      );
+      expect(
+        NodeCrypto.verify(
+          null,
+          proof,
+          publicKey,
+          Buffer.from(originResponse.headers.get(DESKTOP_FRONTEND_PROOF)!, "base64url"),
+        ),
+      ).toBe(true);
+      expect(JSON.parse(originBytes.toString("utf8"))).toEqual({ origin });
+
+      // 2. Desktop CORS preflight succeeds for explicit desktop origins and stripped Origin.
+      for (const [sentOrigin, expectedAcao] of [
+        ["t3code://app", "t3code://app"],
+        ["t3code-dev://app", "t3code-dev://app"],
+        [undefined, "t3code://app"],
+      ] as const) {
+        const preflight = await fetch(`${origin}/__fork/dot-drafts/send`, {
+          method: "OPTIONS",
+          headers: {
+            ...(sentOrigin ? { origin: sentOrigin } : {}),
+            "access-control-request-method": "POST",
+            "access-control-request-headers": "content-type, x-fork-action",
+            "access-control-request-private-network": "true",
+          },
+        });
+        expect(preflight.status).toBe(204);
+        expect(preflight.headers.get("access-control-allow-origin")).toBe(expectedAcao);
+        expect(preflight.headers.get("access-control-allow-headers")).toContain("x-fork-action");
+        expect(preflight.headers.get("access-control-allow-private-network")).toBe("true");
+      }
+
+      // 3. Untrusted web origins and sandboxed iframes do NOT get ACAO on preflight or POST.
+      for (const badOrigin of ["https://evil.example", "null"]) {
+        const preflight = await fetch(`${origin}/__fork/dot-drafts/send`, {
+          method: "OPTIONS",
+          headers: {
+            origin: badOrigin,
+            "access-control-request-method": "POST",
+            "access-control-request-headers": "content-type, x-fork-action",
+          },
+        });
+        expect(preflight.headers.get("access-control-allow-origin")).toBeNull();
+
+        const blockedPost = await fetch(`${origin}/__fork/dot-drafts/send`, {
+          method: "POST",
+          headers: {
+            origin: badOrigin,
+            "content-type": "application/json",
+            "x-fork-action": "1",
+          },
+          body: JSON.stringify({ id: "d_slack1", body: "blocked" }),
+        });
+        expect(blockedPost.status).toBe(403);
+        expect(blockedPost.headers.get("access-control-allow-origin")).toBeNull();
+      }
+
+      // 4. Actual POST from desktop (with or without stripped Origin) succeeds with ACAO.
+      for (const sentOrigin of ["t3code://app", undefined] as const) {
+        const response = await fetch(`${origin}/__fork/dot-drafts/send`, {
+          method: "POST",
+          headers: {
+            ...(sentOrigin ? { origin: sentOrigin } : {}),
+            "content-type": "application/json",
+            "x-fork-action": "1",
+          },
+          body: JSON.stringify({ id: "d_slack1", body: "hello" }),
+        });
+        expect(response.status).toBe(200);
+        expect(response.headers.get("access-control-allow-origin")).toBe("t3code://app");
+        expect(await response.json()).toEqual({ ok: true });
+      }
+      // 5. Same-origin browser POST still succeeds without desktop ACAO.
+      const sameOriginPost = await fetch(`${origin}/__fork/dot-drafts/send`, {
+        method: "POST",
+        headers: {
+          origin,
+          "content-type": "application/json",
+          "x-fork-action": "1",
+        },
+        body: JSON.stringify({ id: "d_slack1", body: "same-origin" }),
+      });
+      expect(sameOriginPost.status).toBe(200);
+      expect(await sameOriginPost.json()).toEqual({ ok: true });
+      expect(received).toHaveLength(3);
+    } finally {
+      await watchResponse?.body?.cancel();
+      await server.close();
+    }
   });
 });
