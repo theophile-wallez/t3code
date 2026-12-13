@@ -17,6 +17,7 @@ import type {
 } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 
+import { forkPost } from "../../forkFeatures/forkPost";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -110,11 +111,7 @@ export async function configureDotPump(patch: {
   readonly sources?: Partial<Record<"github" | "slack" | "calendar", boolean>>;
 }) {
   try {
-    const response = await fetch("/__fork/dot-pump/config", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(patch),
-    });
+    const response = await forkPost("/__fork/dot-pump/config", patch);
     if (!response.ok) throw new Error(`The event pump answered ${response.status}`);
     return true;
   } catch (error) {
