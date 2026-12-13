@@ -24,6 +24,8 @@ import type { ReferenceLink } from "./references.logic";
 
 export const CHIP_CLASS_NAME =
   "mx-0.5 inline-flex h-4.5 max-w-64 items-center gap-1 rounded-full bg-background/70 pr-2 pl-1 align-middle text-xs font-medium text-foreground no-underline ring-1 ring-foreground/10 transition-colors hover:bg-background hover:no-underline hover:ring-foreground/25";
+export const MICRO_PR_CHIP_CLASS_NAME =
+  "mx-px inline-flex h-4.5 shrink-0 items-center gap-1 rounded-full bg-background/70 pr-1.5 pl-1 align-middle font-mono text-2xs font-medium tabular-nums text-foreground no-underline ring-1 ring-foreground/10 transition-colors hover:bg-background hover:no-underline hover:ring-foreground/25";
 export const COMPACT_CHIP_CLASS_NAME =
   "inline-flex max-w-64 items-center gap-1 align-bottom font-semibold text-foreground hover:underline";
 
@@ -33,6 +35,20 @@ export function PullRequestChipFace(props: { readonly repo: string; readonly num
     <>
       <CheckRing chip={chip} />
       <span className="truncate">{chip?.title ? chipTitle(chip.title) : `#${props.number}`}</span>
+    </>
+  );
+}
+
+/** Compact inline `#123` pill used in prose when a PR batch card below shows the full titles. */
+export function PullRequestMicroChipFace(props: {
+  readonly repo: string;
+  readonly number: number;
+}) {
+  const chip = usePullRequestChip(props.repo, props.number);
+  return (
+    <>
+      <CheckRing chip={chip} />
+      <span>#{props.number}</span>
     </>
   );
 }

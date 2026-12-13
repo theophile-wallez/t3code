@@ -12,6 +12,8 @@ interface Snapshot {
 interface Entry {
   /** Replaced, never mutated, so React sees each answer. */
   snapshot: Snapshot;
+  /** Bumped on every snapshot replacement so multi-URL hooks can return a primitive key. */
+  version: number;
   listeners: Set<() => void>;
   timer: number | null;
   readAt: number;
@@ -42,6 +44,7 @@ function read(url: string, entry: Entry) {
       const previous = entry.snapshot;
       // A failed refresh keeps what was shown; the first failure still counts as loaded.
       entry.snapshot = { value: value ?? previous.value, loaded: true };
+      entry.version += 1;
       if (previous.loaded && value !== null) entry.onAnswer?.(previous.value, value);
       for (const listener of entry.listeners) listener();
       if (entry.timer === null) schedule(url, entry);
@@ -53,6 +56,7 @@ function entryFor(url: string, options: StoreOptions) {
   if (!entry) {
     entry = {
       snapshot: { value: null, loaded: false },
+      version: 0,
       listeners: new Set(),
       timer: null,
       readAt: 0,
@@ -90,6 +94,32 @@ export function subscribeReference(url: string, options: StoreOptions, listener:
 
 export function referenceSnapshot(url: string): Snapshot | undefined {
   return entries.get(url)?.snapshot;
+}
+
+export function referenceSnapshotVersion(url: string): number {
+  return entries.get(url)?.version ?? 0;
+}
+
+/** Seeds a cached snapshot for tests or isolated previews without making a network request. */
+export function seedReferenceSnapshot(url: string, value: unknown) {
+  let entry = entries.get(url);
+  if (!entry) {
+    entry = {
+      snapshot: { value, loaded: true },
+      version: 1,
+      listeners: new Set(),
+      timer: null,
+      readAt: Date.now(),
+      delay: () => 60 * 60_000,
+      onAnswer: undefined,
+    };
+    entries.set(url, entry);
+  } else {
+    entry.snapshot = { value, loaded: true };
+    entry.version += 1;
+    entry.readAt = Date.now();
+  }
+  for (const listener of entry.listeners) listener();
 }
 
 /** Reads `url` again now, after an action changed what it shows. */
