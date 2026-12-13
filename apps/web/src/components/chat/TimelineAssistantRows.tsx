@@ -16,6 +16,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
+import { isPullRequestBatch } from "../references/pullRequestBatch.logic";
 import { PullRequestRollup } from "../references/ReferenceSummary";
 import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
 import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
@@ -52,6 +53,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
       : text;
+  const showPullRequestBatch =
+    !row.message.streaming && pullRequestRollup && isPullRequestBatch(messageText);
 
   return (
     <>
@@ -79,6 +82,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               text={messageText}
               renderInsights
               previewMarkdownFences
+              compactPullRequestChips={showPullRequestBatch}
               cwd={ctx.markdownCwd}
               agentDirectories={() => {
                 const { threadRef, markdownCwd } = ctx;
@@ -112,10 +116,10 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               mediaSizes={row.message.mediaSizes}
             />
           </AssistantCitationSource>
-          {/* Fork: a roll-up of the PRs a message lists, as Pip's bubbles have. */}
-          {row.message.streaming || !pullRequestRollup ? null : (
-            <PullRequestRollup text={messageText} className="mt-2" />
-          )}
+          {/* Fork: structured PR batch / stack card under messages that reference several PRs. */}
+          {showPullRequestBatch ? (
+            <PullRequestRollup text={messageText} className="mt-2.5" />
+          ) : null}
         </div>
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
@@ -165,6 +169,8 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const pullRequestRollup = useForkFeature("chatPullRequestRollup");
+  const showPullRequestBatch = pullRequestRollup && isPullRequestBatch(row.text);
 
   return (
     <div className="min-w-0 px-1 py-0.5">
@@ -180,6 +186,7 @@ export function SentMessageTimelineRow({
         <ChatMarkdown
           text={row.text}
           previewMarkdownFences
+          compactPullRequestChips={showPullRequestBatch}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
@@ -190,6 +197,7 @@ export function SentMessageTimelineRow({
           onImageExpand={ctx.onImageExpand}
         />
       </AssistantCitationSource>
+      {showPullRequestBatch ? <PullRequestRollup text={row.text} className="mt-2.5" /> : null}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 
 import {
   referenceSnapshot,
+  referenceSnapshotVersion,
   refreshReference,
   subscribeReference,
   useReference,
@@ -130,6 +131,35 @@ function optionsFor(repo: string, number: number) {
 export function usePullRequestChip(repo: string, number: number) {
   return useReference<PullRequestChipData>(pullRequestUrl(repo, number), optionsFor(repo, number))
     .value;
+}
+
+/** Each PR's live chip metadata, in order, sharing the same single-poll cache as inline chips. */
+export function usePullRequestChips(
+  pullRequests: ReadonlyArray<{ readonly repo: string; readonly number: number }>,
+): ReadonlyArray<PullRequestChipData | null> {
+  useSyncExternalStore(
+    (listener) => {
+      const stops = pullRequests.map((pr) =>
+        subscribeReference(
+          pullRequestUrl(pr.repo, pr.number),
+          optionsFor(pr.repo, pr.number),
+          listener,
+        ),
+      );
+      return () => {
+        for (const stop of stops) stop();
+      };
+    },
+    () =>
+      pullRequests
+        .map((pr) => referenceSnapshotVersion(pullRequestUrl(pr.repo, pr.number)))
+        .join(","),
+  );
+  return pullRequests.map(
+    (pr) =>
+      (referenceSnapshot(pullRequestUrl(pr.repo, pr.number))?.value ??
+        null) as PullRequestChipData | null,
+  );
 }
 
 /** Each PR's phase, in order, read through the same polls as their chips. */

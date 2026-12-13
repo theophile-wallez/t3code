@@ -22,8 +22,10 @@ import { openOutside, useReferenceThread } from "../references/ReferenceCards";
 import {
   CHIP_CLASS_NAME,
   COMPACT_CHIP_CLASS_NAME,
+  MICRO_PR_CHIP_CLASS_NAME,
   LinearIssueChipFace,
   PullRequestChipFace,
+  PullRequestMicroChipFace,
   ReferenceChipFace,
   ReferenceHoverCard,
   pullRequestChipLabel,
@@ -42,10 +44,22 @@ import {
 /** The repo a chat's bare `#123`s belong to, from the PR links it has. */
 export const DotRepoContext = createContext<string | null>(null);
 
-export function DotText(props: { readonly text: string; readonly compact?: boolean }) {
+export function DotText(props: {
+  readonly text: string;
+  readonly compact?: boolean;
+  /** Renders PR links as compact `#123` micro-pills when a PR batch card sits below the bubble. */
+  readonly compactPullRequests?: boolean;
+}) {
   const compact = props.compact === true;
+  const compactPullRequests = props.compactPullRequests === true;
   const repo = useContext(DotRepoContext);
-  return <DotSegmentsView segments={dotSegments(props.text, repo)} compact={compact} />;
+  return (
+    <DotSegmentsView
+      segments={dotSegments(props.text, repo)}
+      compact={compact}
+      compactPullRequests={compactPullRequests}
+    />
+  );
 }
 
 function toCompareImageInput(segment: DotImageSegment): CompareImageInput {
@@ -61,15 +75,21 @@ function toCompareImageInput(segment: DotImageSegment): CompareImageInput {
 export function DotBubbleContent(props: {
   readonly blocks: ReadonlyArray<DotBubbleBlock>;
   readonly cwd?: string | undefined;
+  readonly compactPullRequests?: boolean;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const compareEnabled = useForkFeature("imageCompareSlider");
   const thread = useReferenceThread();
+  const compactPullRequests = props.compactPullRequests === true;
   if (props.blocks.length === 0) return null;
   if (props.blocks.length === 1 && props.blocks[0]?.kind === "text") {
     return (
       <p className="leading-relaxed">
-        <DotSegmentsView segments={props.blocks[0].segments} compact={false} />
+        <DotSegmentsView
+          segments={props.blocks[0].segments}
+          compact={false}
+          compactPullRequests={compactPullRequests}
+        />
       </p>
     );
   }
@@ -80,7 +100,11 @@ export function DotBubbleContent(props: {
           return (
             // oxlint-disable-next-line react/no-array-index-key -- ordered static segments within one bubble
             <p key={`text:${index}`} className="leading-relaxed">
-              <DotSegmentsView segments={block.segments} compact={false} />
+              <DotSegmentsView
+                segments={block.segments}
+                compact={false}
+                compactPullRequests={compactPullRequests}
+              />
             </p>
           );
         }
@@ -131,11 +155,17 @@ export function DotBubbleContent(props: {
 function DotSegmentsView(props: {
   readonly segments: ReadonlyArray<DotSegment>;
   readonly compact: boolean;
+  readonly compactPullRequests: boolean;
 }) {
   return (
     <span className={props.compact ? undefined : "whitespace-pre-wrap break-words"}>
       {keyed(props.segments).map(({ key, segment }) => (
-        <DotSegmentView key={key} segment={segment} compact={props.compact} />
+        <DotSegmentView
+          key={key}
+          segment={segment}
+          compact={props.compact}
+          compactPullRequests={props.compactPullRequests}
+        />
       ))}
     </span>
   );
@@ -158,7 +188,11 @@ function keyed<T extends DotSegment>(segments: ReadonlyArray<T>) {
   });
 }
 
-function DotSegmentView(props: { readonly segment: DotSegment; readonly compact: boolean }) {
+function DotSegmentView(props: {
+  readonly segment: DotSegment;
+  readonly compact: boolean;
+  readonly compactPullRequests: boolean;
+}) {
   const { segment } = props;
   if (segment.kind === "text") return segment.text;
   if (segment.kind === "image") {
@@ -169,7 +203,13 @@ function DotSegmentView(props: { readonly segment: DotSegment; readonly compact:
     );
   }
   if (segment.kind === "pr")
-    return <DotPullRequestChip segment={segment} compact={props.compact} />;
+    return (
+      <DotPullRequestChip
+        segment={segment}
+        compact={props.compact}
+        micro={props.compactPullRequests}
+      />
+    );
   if (segment.kind === "linear") return <DotLinearChip segment={segment} compact={props.compact} />;
   if (segment.kind === "thread") return <DotThreadChip segment={segment} compact={props.compact} />;
   if (segment.kind === "context") {
@@ -313,10 +353,11 @@ function DotThreadChip(props: {
   );
 }
 
-/** A pill in a bubble; in a one-line quote, just its ring and bold title, so nothing gets clipped. */
+/** A pill in a bubble; a micro `#123` pill when a batch card sits below; plain text+ring in a quote. */
 function DotPullRequestChip(props: {
   readonly segment: Extract<DotSegment, { kind: "pr" }>;
   readonly compact: boolean;
+  readonly micro: boolean;
 }) {
   const { repo, number, url } = props.segment;
   const chip = usePullRequestChip(repo, number);
@@ -324,10 +365,21 @@ function DotPullRequestChip(props: {
     <button
       type="button"
       onClick={() => openOutside(url)}
+      data-reference-chip={props.micro && !props.compact ? "micro" : ""}
       aria-label={`${pullRequestChipLabel(chip, repo, number)}. Open in the browser.`}
-      className={props.compact ? COMPACT_CHIP_CLASS_NAME : CHIP_CLASS_NAME}
+      className={
+        props.compact
+          ? COMPACT_CHIP_CLASS_NAME
+          : props.micro
+            ? MICRO_PR_CHIP_CLASS_NAME
+            : CHIP_CLASS_NAME
+      }
     >
-      <PullRequestChipFace repo={repo} number={number} />
+      {props.micro && !props.compact ? (
+        <PullRequestMicroChipFace repo={repo} number={number} />
+      ) : (
+        <PullRequestChipFace repo={repo} number={number} />
+      )}
     </button>
   );
   return props.compact ? (

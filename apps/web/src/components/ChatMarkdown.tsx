@@ -249,6 +249,8 @@ import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import {
   CHIP_CLASS_NAME,
   LinearIssueAutolink,
+  MICRO_PR_CHIP_CLASS_NAME,
+  PullRequestMicroChipFace,
   ReferenceChipFace,
   ReferenceHoverCard,
 } from "./references/ReferenceChips";
@@ -309,6 +311,8 @@ interface ChatMarkdownProps {
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
   headingLevelOffset?: number | undefined;
+  /** Fork: renders inline PR chips as compact `#123` micro-pills when a PR batch card sits below. */
+  compactPullRequestChips?: boolean | undefined;
 }
 
 export interface ChatMarkdownContextReference {
@@ -778,6 +782,7 @@ function useChatMarkdownState(
     onImageExpand,
     renderContextReference,
     headingLevelOffset = 0,
+    compactPullRequestChips = false,
     sourceControlMedia = false,
     sourceControlMediaRepository,
   }: ChatMarkdownProps,
@@ -1393,6 +1398,7 @@ function useChatMarkdownState(
     renderContextReference,
     headingLevelOffset,
     homeDirectory,
+    compactPullRequestChips,
     imageBaseDir,
     mediaSizes,
     workspaceMutationId,
@@ -1711,6 +1717,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const {
       canOperateHost,
       canOperatePreview,
+      compactPullRequestChips,
       cwd,
       environmentId,
       homeDirectory,
@@ -1825,6 +1832,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         referenceChips && href && !isPullRequestAutolink ? parseReferenceLink(href) : null;
       const referenceChip =
         reference !== null && hasText && labelIsReference(plainHastText(node) ?? "", reference);
+      const microPrChip = referenceChip && reference.kind === "pr" && compactPullRequestChips;
       const confirmBeforeOpen = pullRequestAutolink === "reference";
       const pullRequestCandidateUrl =
         confirmBeforeOpen && href
@@ -1881,10 +1889,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
           className={cn(
             props.className,
             pullRequestAutolink === "commit" && "font-mono",
-            referenceChip && CHIP_CLASS_NAME,
+            microPrChip ? MICRO_PR_CHIP_CLASS_NAME : referenceChip && CHIP_CLASS_NAME,
           )}
           data-markdown-copy={pullRequestCopy ?? (referenceChip ? href : undefined)}
-          data-reference-chip={referenceChip ? "" : undefined}
+          data-reference-chip={microPrChip ? "micro" : referenceChip ? "" : undefined}
           data-markdown-image-link={!hasText || undefined}
           href={href}
           target={isSameDocumentLink ? undefined : "_blank"}
@@ -2046,7 +2054,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
             });
           }}
         >
-          {referenceChip ? (
+          {microPrChip ? (
+            <PullRequestMicroChipFace repo={reference.repo} number={reference.number} />
+          ) : referenceChip ? (
             <ReferenceChipFace reference={reference} />
           ) : faviconHost && hasText && !isPullRequestAutolink ? (
             <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>

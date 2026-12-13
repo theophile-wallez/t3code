@@ -128,8 +128,9 @@ export const FORK_FEATURES = [
   {
     id: "chatPullRequestRollup",
     group: "chat",
-    title: "PR roll-up",
-    description: "A summary of the pull requests a message lists, under the message.",
+    title: "PR batch and stack cards",
+    description:
+      "Keeps multi-PR mentions compact inline and renders a structured PR batch or stack card under the message in Pip and thread chat.",
   },
   {
     id: "imageCompareSlider",
