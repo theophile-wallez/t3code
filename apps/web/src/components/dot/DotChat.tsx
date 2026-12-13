@@ -515,10 +515,13 @@ function ChatItem(props: {
       const moreText = item.more ? plainText(item.more) : null;
       const moreHasBatch =
         moreText !== null && pullRequestRollup && isPullRequestBatch(moreText, repo);
-      const moreHasCompare =
-        item.more !== null &&
-        compareEnabled &&
-        hasCompareImagePair(dotBubbleBlocks(dotSegments(item.more, repo, props.cwd)));
+      const moreBlocks =
+        item.more !== null ? dotBubbleBlocks(dotSegments(item.more, repo, props.cwd)) : [];
+      const moreHasCompare = compareEnabled && hasCompareImagePair(moreBlocks);
+      const moreMediaOnly =
+        !moreHasBatch &&
+        moreBlocks.length > 0 &&
+        moreBlocks.every((block) => block.kind === "images");
       return (
         <div className="grid gap-0.5" data-image-gallery>
           {item.source ? (
@@ -566,29 +569,39 @@ function ChatItem(props: {
           })}
           {moreText !== null ? (
             showMore ? (
-              <DotRow
-                dot={dot}
-                wide={moreHasCompare ? "full" : moreHasBatch ? "batch" : undefined}
-              >
-                <Bubble ping={false} fullWidth={moreHasBatch || moreHasCompare}>
-                  <div className="[&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
-                    <ChatMarkdown
-                      text={moreText}
-                      cwd={props.cwd}
-                      threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
-                      compactPullRequestChips={moreHasBatch}
-                      onImageExpand={props.onImageExpand}
-                    />
+              <DotRow dot={dot} wide={moreHasCompare ? "full" : moreHasBatch ? "batch" : undefined}>
+                {moreMediaOnly ? (
+                  <div className={cn("max-w-full", moreHasCompare ? "w-full" : "w-fit")}>
+                    <div className="[&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
+                      <ChatMarkdown
+                        text={moreText}
+                        cwd={props.cwd}
+                        threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
+                        onImageExpand={props.onImageExpand}
+                      />
+                    </div>
                   </div>
-                  {moreHasBatch ? (
-                    <PullRequestRollup
-                      text={moreText}
-                      repo={repo}
-                      variant="bubble"
-                      className="mt-2.5"
-                    />
-                  ) : null}
-                </Bubble>
+                ) : (
+                  <Bubble ping={false} fullWidth={moreHasBatch || moreHasCompare}>
+                    <div className="[&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
+                      <ChatMarkdown
+                        text={moreText}
+                        cwd={props.cwd}
+                        threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
+                        compactPullRequestChips={moreHasBatch}
+                        onImageExpand={props.onImageExpand}
+                      />
+                    </div>
+                    {moreHasBatch ? (
+                      <PullRequestRollup
+                        text={moreText}
+                        repo={repo}
+                        variant="bubble"
+                        className="mt-2.5"
+                      />
+                    ) : null}
+                  </Bubble>
+                )}
               </DotRow>
             ) : (
               <button
@@ -730,12 +743,23 @@ function DotBubble(props: {
     !props.hasPrBatch &&
     props.blocks.length > 0 &&
     props.blocks.every((block) => block.kind === "images");
+  // Standalone media/compare cards already carry their own rounded frame; avoid box-in-a-box.
+  if (mediaOnly) {
+    return (
+      <div
+        data-dot-frameless-media=""
+        className={cn("max-w-full", props.hasCompare ? "w-full" : "w-fit")}
+      >
+        <DotBubbleContent
+          blocks={props.blocks}
+          cwd={props.cwd}
+          onImageExpand={props.onImageExpand}
+        />
+      </div>
+    );
+  }
   return (
-    <Bubble
-      ping={props.ping}
-      mediaOnly={mediaOnly}
-      fullWidth={props.hasPrBatch || props.hasCompare}
-    >
+    <Bubble ping={props.ping} fullWidth={props.hasPrBatch || props.hasCompare}>
       <DotBubbleContent
         blocks={props.blocks}
         cwd={props.cwd}
@@ -751,7 +775,6 @@ function DotBubble(props: {
 
 function Bubble(props: {
   readonly ping: boolean;
-  readonly mediaOnly?: boolean;
   readonly fullWidth?: boolean;
   readonly children: React.ReactNode;
 }) {
@@ -759,12 +782,7 @@ function Bubble(props: {
     <div
       className={cn(
         "max-w-full rounded-3xl rounded-bl-lg bg-foreground/8 text-sm [&_p]:my-0",
-        props.fullWidth ? "w-full" : "w-fit",
-        props.mediaOnly
-          ? "rounded-2xl rounded-bl-lg p-1.5"
-          : props.fullWidth
-            ? "px-3.5 py-2.5"
-            : "px-3.5 py-2",
+        props.fullWidth ? "w-full px-3.5 py-2.5" : "w-fit px-3.5 py-2",
         props.ping && "bg-warning/14",
       )}
     >
