@@ -47,6 +47,7 @@ import { ReferenceThreadContext } from "../references/ReferenceCards";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
 import { isPullRequestBatch } from "../references/pullRequestBatch.logic";
 import { PullRequestRollup } from "../references/ReferenceSummary";
+import { pairBeforeAfterImages } from "../media/imageCompare.logic";
 import { DotBubbleContent, DotRepoContext, DotText } from "./DotText";
 import {
   buildDotChat,
@@ -448,6 +449,7 @@ function ChatItem(props: {
   const [showMore, setShowMore] = useState(false);
   const repo = useContext(DotRepoContext);
   const pullRequestRollup = useForkFeature("chatPullRequestRollup");
+  const compareEnabled = useForkFeature("imageCompareSlider");
   switch (item.kind) {
     case "you": {
       const { quote, text } = splitReply(item.text);
@@ -513,6 +515,10 @@ function ChatItem(props: {
       const moreText = item.more ? plainText(item.more) : null;
       const moreHasBatch =
         moreText !== null && pullRequestRollup && isPullRequestBatch(moreText, repo);
+      const moreHasCompare =
+        item.more !== null &&
+        compareEnabled &&
+        hasCompareImagePair(dotBubbleBlocks(dotSegments(item.more, repo, props.cwd)));
       return (
         <div className="grid gap-0.5" data-image-gallery>
           {item.source ? (
@@ -532,11 +538,13 @@ function ChatItem(props: {
           ) : null}
           {item.bubbles.map((bubble, index) => {
             const hasPrBatch = pullRequestRollup && isPullRequestBatch(bubble, repo);
+            const blocks = dotBubbleBlocks(dotSegments(bubble, repo, props.cwd));
+            const hasCompare = compareEnabled && hasCompareImagePair(blocks);
             return (
               <DotRow
                 key={bubble}
                 dot={dot}
-                wide={hasPrBatch}
+                wide={hasCompare ? "full" : hasPrBatch ? "batch" : undefined}
                 avatar={index === item.bubbles.length - 1 && !(item.more && showMore)}
                 onReply={
                   item.response === null || !props.onReply
@@ -546,8 +554,10 @@ function ChatItem(props: {
               >
                 <DotBubble
                   text={bubble}
+                  blocks={blocks}
                   ping={item.level === "ping"}
                   hasPrBatch={hasPrBatch}
+                  hasCompare={hasCompare}
                   cwd={props.cwd}
                   onImageExpand={props.onImageExpand}
                 />
@@ -556,8 +566,11 @@ function ChatItem(props: {
           })}
           {moreText !== null ? (
             showMore ? (
-              <DotRow dot={dot} wide={moreHasBatch}>
-                <Bubble ping={false} fullWidth={moreHasBatch}>
+              <DotRow
+                dot={dot}
+                wide={moreHasCompare ? "full" : moreHasBatch ? "batch" : undefined}
+              >
+                <Bubble ping={false} fullWidth={moreHasBatch || moreHasCompare}>
                   <div className="[&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
                     <ChatMarkdown
                       text={moreText}
@@ -655,10 +668,20 @@ function DotAttachments(props: {
   );
 }
 
+function hasCompareImagePair(blocks: ReturnType<typeof dotBubbleBlocks>) {
+  return blocks.some(
+    (block) =>
+      block.kind === "images" &&
+      pairBeforeAfterImages(block.images, (image) => image.alt).some(
+        (entry) => entry.kind === "compare",
+      ),
+  );
+}
+
 function DotRow(props: {
   readonly dot: DotIdentity;
   readonly avatar?: boolean;
-  readonly wide?: boolean;
+  readonly wide?: "batch" | "full" | undefined;
   readonly onReply?: (() => void) | undefined;
   readonly children: React.ReactNode;
 }) {
@@ -667,7 +690,16 @@ function DotRow(props: {
       <span className="flex w-8 shrink-0 justify-center">
         {props.avatar === false ? null : <DotAvatar hue={props.dot.hue} mood="happy" size={26} />}
       </span>
-      <div className={cn("min-w-0", props.wide ? "w-full max-w-[min(88%,42rem)]" : "max-w-[82%]")}>
+      <div
+        className={cn(
+          "min-w-0",
+          props.wide === "full"
+            ? "flex-1"
+            : props.wide === "batch"
+              ? "w-full max-w-[min(88%,42rem)]"
+              : "max-w-[82%]",
+        )}
+      >
         {props.children}
       </div>
       {props.onReply ? (
@@ -686,19 +718,26 @@ function DotRow(props: {
 
 function DotBubble(props: {
   readonly text: string;
+  readonly blocks: ReturnType<typeof dotBubbleBlocks>;
   readonly ping: boolean;
   readonly hasPrBatch: boolean;
+  readonly hasCompare: boolean;
   readonly cwd: string | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const repo = useContext(DotRepoContext);
-  const blocks = dotBubbleBlocks(dotSegments(props.text, repo, props.cwd));
   const mediaOnly =
-    !props.hasPrBatch && blocks.length > 0 && blocks.every((block) => block.kind === "images");
+    !props.hasPrBatch &&
+    props.blocks.length > 0 &&
+    props.blocks.every((block) => block.kind === "images");
   return (
-    <Bubble ping={props.ping} mediaOnly={mediaOnly} fullWidth={props.hasPrBatch}>
+    <Bubble
+      ping={props.ping}
+      mediaOnly={mediaOnly}
+      fullWidth={props.hasPrBatch || props.hasCompare}
+    >
       <DotBubbleContent
-        blocks={blocks}
+        blocks={props.blocks}
         cwd={props.cwd}
         compactPullRequests={props.hasPrBatch}
         onImageExpand={props.onImageExpand}
