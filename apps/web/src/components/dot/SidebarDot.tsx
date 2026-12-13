@@ -66,7 +66,7 @@ export function SidebarDot() {
           className={cn(
             "flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-2xs font-semibold tabular-nums",
             unread.some((report) => report.level === "ping")
-              ? "bg-warning text-warning-foreground"
+              ? "bg-warning text-black"
               : "bg-primary text-primary-foreground",
           )}
         >
