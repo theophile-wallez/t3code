@@ -45,6 +45,8 @@ export interface PanelLayoutControlsProps {
   /** Fork: the prompt to-do shares the thread details card; set where a thread has one. */
   promptTodoOpen?: boolean;
   onTogglePromptTodo?: () => void;
+  /** Fork: optional page action (e.g. Pip settings) placed inline before the panel toggles. */
+  leadingControl?: ReactNode;
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
@@ -67,6 +69,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleRightPanel,
   promptTodoOpen = false,
   onTogglePromptTodo,
+  leadingControl,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
@@ -144,6 +147,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       className="flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
       data-panel-layout-controls
     >
+      {showThreadPanelControl ? leadingControl : null}
       {showThreadPanelControl ? promptTodoControl : null}
       {showThreadPanelControl ? threadPanelControl : null}
       {showTerminalControl ? (

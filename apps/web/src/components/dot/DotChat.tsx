@@ -10,12 +10,13 @@ import {
   ReplyIcon,
   SettingsIcon,
 } from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useContext, useEffect, useRef, useState } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { isElectron } from "../../env";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useClientSettings } from "../../hooks/useSettings";
 import {
   captureAssistantMessageOpening,
   createAssistantTextSelector,
@@ -34,12 +35,14 @@ import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { ComposerDictationOff, FollowUpBehaviorOverride } from "../chat/followUpBehaviorOverride";
 import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
 import { DotAvatar } from "./DotAvatar";
 import { DOT_SETTINGS_PATH } from "./DotCoordinator";
 import { useDotWatches } from "./DotAutonomy";
 import { DotDraftCard, useDotDrafts } from "./DotDraftCard";
 import { DotHatch } from "./DotHatch";
+import { DotLiveWorkers } from "./DotLiveWorkers";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
 import { PullRequestRollup } from "../references/ReferenceSummary";
@@ -99,6 +102,12 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   const composer = useRef<ChatComposerHandle | null>(null);
   const replyEnabled = useForkFeature("pipReplyToBubble");
   const dictation = useForkFeature("pipDictation");
+  const liveWorkersEnabled = useForkFeature("pipLiveWorkers");
+  const chatWidth = useClientSettings((settings) => settings.chatWidth);
+  const columnWidthStyle =
+    chatWidth === "comfortable"
+      ? ({ "--chat-content-max-width": "58rem" } as CSSProperties)
+      : undefined;
   const [openedAt] = useState(() => toServerClock(dot.environmentId, Date.now()));
   const [waking, setWaking] = useState(false);
   const items = feed ? buildDotChat(feed, dot.name) : null;
@@ -194,120 +203,141 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
           {typing ? "typing…" : presence(mood, autonomous, watching)}
         </div>
       </div>
+    </div>
+  );
+
+  const settingsButton = (
+    <SharedTooltipTrigger
+      render={<span className="flex shrink-0" />}
+      label={`${dot.name} settings`}
+      side="bottom"
+    >
       <Button
         variant="ghost"
         size="icon-sm"
         aria-label={`${dot.name} settings`}
-        className="[-webkit-app-region:no-drag]"
+        className="shrink-0 [-webkit-app-region:no-drag]"
         onClick={() => void navigate({ to: DOT_SETTINGS_PATH })}
       >
-        <SettingsIcon />
+        <SettingsIcon className="size-4" />
       </Button>
-    </div>
+    </SharedTooltipTrigger>
   );
 
   // The composer floats over the conversation's bottom edge, so the conversation pads for it.
   const conversation = (composerInset: number) => (
-    // Reversed so the view opens, and stays, scrolled to the newest message.
-    <div
-      className="flex min-h-0 flex-1 scrollbar-gutter-both flex-col-reverse overflow-y-auto"
-      style={{ paddingBottom: composerInset }}
-    >
-      <div className="mx-auto grid w-full max-w-3xl gap-1 px-4 pt-6 pb-4">
-        {items === null ? (
-          <div className="mx-auto h-10 w-40 animate-pulse rounded-full bg-muted/60" />
-        ) : items.length === 0 ? (
-          <p className="py-16 text-center text-sm text-muted-foreground">
-            Say hi to {dot.name}. Ask anything, or hand over something to look after.
-          </p>
-        ) : (
-          <ChatItems
-            items={timeline ?? items}
-            dot={dot}
-            onDraftChange={drafts.replace}
-            cwd={project?.workspaceRoot}
-            openedAt={openedAt}
-            onRetry={(text) => void actions.ask(dot, text)}
-            onReply={replyEnabled ? reply : undefined}
-            onImageExpand={expandImage}
-          />
-        )}
+    <>
+      {liveWorkersEnabled ? <DotLiveWorkers dot={dot} /> : null}
+      {/* Reversed so the view opens, and stays, scrolled to the newest message. */}
+      <div
+        className="flex min-h-0 flex-1 scrollbar-gutter-both flex-col-reverse overflow-y-auto"
+        style={{ paddingBottom: composerInset }}
+      >
+        <div className="chat-composer-lane w-full">
+          <div className="mx-auto grid w-full max-w-(--chat-content-max-width) gap-1 pt-6 pb-4">
+            {items === null ? (
+              <div className="mx-auto h-10 w-40 animate-pulse rounded-full bg-muted/60" />
+            ) : items.length === 0 ? (
+              <p className="py-16 text-center text-sm text-muted-foreground">
+                Say hi to {dot.name}. Ask anything, or hand over something to look after.
+              </p>
+            ) : (
+              <ChatItems
+                items={timeline ?? items}
+                dot={dot}
+                onDraftChange={drafts.replace}
+                cwd={project?.workspaceRoot}
+                openedAt={openedAt}
+                onRetry={(text) => void actions.ask(dot, text)}
+                onReply={replyEnabled ? reply : undefined}
+                onImageExpand={expandImage}
+              />
+            )}
 
-        {state.needsInput ? (
-          <SystemCard>
-            <span className="flex-1">{dot.name} needs your OK on something.</span>
-            <Button size="sm" onClick={openThread}>
-              <MessageSquareTextIcon />
-              Take a look
-            </Button>
-          </SystemCard>
-        ) : null}
-        {autonomous || items === null ? null : (
-          <SystemCard>
-            <HeartPulseIcon className="size-4 shrink-0 text-destructive-foreground" />
-            <span className="flex-1">
-              {dot.name} only works when you text it. Let it look after things in the background?
-            </span>
-            <Button size="sm" disabled={waking} onClick={() => void wake()}>
-              {waking ? "Waking up…" : "Yes, wake up"}
-            </Button>
-          </SystemCard>
-        )}
-        {askedSomething ? null : (
-          <div className="mt-4 flex flex-wrap justify-center gap-1.5">
-            {QUICK_ASKS.map((ask) => (
-              <button
-                key={ask}
-                type="button"
-                onClick={() => void actions.ask(dot, ask)}
-                className="cursor-pointer rounded-full border px-3 py-1 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                {ask}
-              </button>
-            ))}
+            {state.needsInput ? (
+              <SystemCard>
+                <span className="flex-1">{dot.name} needs your OK on something.</span>
+                <Button size="sm" onClick={openThread}>
+                  <MessageSquareTextIcon />
+                  Take a look
+                </Button>
+              </SystemCard>
+            ) : null}
+            {autonomous || items === null ? null : (
+              <SystemCard>
+                <HeartPulseIcon className="size-4 shrink-0 text-destructive-foreground" />
+                <span className="flex-1">
+                  {dot.name} only works when you text it. Let it look after things in the
+                  background?
+                </span>
+                <Button size="sm" disabled={waking} onClick={() => void wake()}>
+                  {waking ? "Waking up…" : "Yes, wake up"}
+                </Button>
+              </SystemCard>
+            )}
+            {askedSomething ? null : (
+              <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+                {QUICK_ASKS.map((ask) => (
+                  <button
+                    key={ask}
+                    type="button"
+                    onClick={() => void actions.ask(dot, ask)}
+                    className="cursor-pointer rounded-full border px-3 py-1 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    {ask}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </div>
-    </div>
+    </>
   );
 
   return (
     <DotRepoContext value={repo}>
       <ReferenceThreadContext value={{ environmentId: dot.environmentId, threadId: dot.threadId }}>
-        {state.shell === null ? (
-          <>
-            <WorkspacePageHeader electron={isElectron} className="border-b">
-              {header}
-            </WorkspacePageHeader>
-            {state.homeless ? (
-              <div className="mx-auto w-full max-w-3xl px-4">
-                <SystemCard>
-                  <span className="flex-1">{dot.name} lost its conversation.</span>
-                  <Button size="sm" onClick={() => void actions.rehome(dot, state.jobs, null)}>
-                    Start a new one
-                  </Button>
-                </SystemCard>
-              </div>
-            ) : (
-              <div className="mx-auto mt-10 h-10 w-40 animate-pulse rounded-full bg-muted/60" />
-            )}
-          </>
-        ) : (
-          <ComposerHandleContext value={composer}>
-            {/* What I add while it works joins the turn it's on, so it answers both at once. */}
-            <FollowUpBehaviorOverride value="steer">
-              <ComposerDictationOff value={!dictation}>
-                <ChatView
-                  environmentId={dot.environmentId}
-                  threadId={dot.threadId}
-                  routeKind="server"
-                  forkHeader={header}
-                  forkTimeline={conversation}
-                />
-              </ComposerDictationOff>
-            </FollowUpBehaviorOverride>
-          </ComposerHandleContext>
-        )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={columnWidthStyle}>
+          {state.shell === null ? (
+            <>
+              <WorkspacePageHeader electron={isElectron} className="border-b">
+                {header}
+                {settingsButton}
+              </WorkspacePageHeader>
+              {state.homeless ? (
+                <div className="chat-composer-lane w-full">
+                  <div className="mx-auto w-full max-w-(--chat-content-max-width)">
+                    <SystemCard>
+                      <span className="flex-1">{dot.name} lost its conversation.</span>
+                      <Button size="sm" onClick={() => void actions.rehome(dot, state.jobs, null)}>
+                        Start a new one
+                      </Button>
+                    </SystemCard>
+                  </div>
+                </div>
+              ) : (
+                <div className="mx-auto mt-10 h-10 w-40 animate-pulse rounded-full bg-muted/60" />
+              )}
+            </>
+          ) : (
+            <ComposerHandleContext value={composer}>
+              {/* What I add while it works joins the turn it's on, so it answers both at once. */}
+              <FollowUpBehaviorOverride value="steer">
+                <ComposerDictationOff value={!dictation}>
+                  <ChatView
+                    environmentId={dot.environmentId}
+                    threadId={dot.threadId}
+                    routeKind="server"
+                    forkHeader={header}
+                    forkHeaderActions={settingsButton}
+                    forkTimeline={conversation}
+                  />
+                </ComposerDictationOff>
+              </FollowUpBehaviorOverride>
+            </ComposerHandleContext>
+          )}
+        </div>
       </ReferenceThreadContext>
     </DotRepoContext>
   );
@@ -429,7 +459,7 @@ function ChatItem(props: {
                 <ReplyIcon className="size-3" />
                 You replied to {dot.name}
               </p>
-              <div className="max-w-[60%] rounded-2xl bg-foreground/5 px-3 py-1.5 text-xs text-muted-foreground">
+              <div className="max-w-[68%] rounded-2xl bg-foreground/5 px-3 py-1.5 text-xs text-muted-foreground">
                 <div className="line-clamp-2">
                   <DotText text={quote} compact />
                 </div>
@@ -440,7 +470,7 @@ function ChatItem(props: {
           {text ? (
             <p
               className={cn(
-                "max-w-[70%] rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap text-primary-foreground [&_a]:text-primary-foreground [&_a]:underline",
+                "max-w-[75%] rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap text-primary-foreground [&_a]:text-primary-foreground [&_a]:underline",
                 item.queued && "opacity-60",
               )}
             >
@@ -586,7 +616,7 @@ function DotAttachments(props: {
   const urls = useAssetUrls(props.environmentId, resources);
   if (resources.length === 0) return null;
   return (
-    <div className="flex max-w-[70%] flex-wrap justify-end gap-1">
+    <div className="flex max-w-[80%] flex-wrap justify-end gap-1">
       {resources.map((resource, index) => {
         const url = urls[index];
         return url ? (
@@ -615,7 +645,7 @@ function DotRow(props: {
       <span className="flex w-8 shrink-0 justify-center">
         {props.avatar === false ? null : <DotAvatar hue={props.dot.hue} mood="happy" size={26} />}
       </span>
-      <div className="min-w-0 max-w-[70%]">{props.children}</div>
+      <div className="min-w-0 max-w-[82%]">{props.children}</div>
       {props.onReply ? (
         <button
           type="button"

@@ -527,6 +527,8 @@ type ChatViewProps =
       draftId?: never;
       /** Fork: Pip's page keeps T3's composer and draws its own header and conversation. */
       forkHeader?: ReactNode;
+      /** Fork: right-side header actions placed inside the titlebar controls group to avoid overlap. */
+      forkHeaderActions?: ReactNode;
       /** Fork: replaces the timeline; gets the height the composer covers at the bottom. */
       forkTimeline?: (composerInset: number) => ReactNode;
     }
@@ -540,6 +542,7 @@ type ChatViewProps =
       routeKind: "draft";
       draftId: DraftId;
       forkHeader?: never;
+      forkHeaderActions?: never;
       forkTimeline?: never;
     };
 
@@ -4075,6 +4078,7 @@ export default function ChatView(props: ChatViewProps) {
     threadPanelOpen: threadPanelOpen && threadCardView === "details",
     promptTodoOpen: threadPanelOpen && threadCardView === "todo",
     ...(promptTodoEnabled ? { onTogglePromptTodo: togglePromptTodoStable } : {}),
+    ...(props.forkHeaderActions ? { leadingControl: props.forkHeaderActions } : {}),
     threadPanelPresentation,
     threadPanelPopoverHandle,
     threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
@@ -4168,12 +4172,24 @@ export default function ChatView(props: ChatViewProps) {
             {isElectron && rightPanelControlsAtRoot ? (
               <span
                 aria-hidden
-                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+                className={cn(
+                  "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] [-webkit-app-region:no-drag]",
+                  props.forkHeaderActions ? "w-44" : "w-28",
+                )}
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
-            {props.forkHeader ?? (
+            {props.forkHeader ? (
+              <div
+                className={cn(
+                  "flex min-w-0 flex-1 items-center",
+                  !rightPanelControlsInPanel && (inlineRightPanelOwnsTitleBar ? "pr-28" : "pr-44"),
+                )}
+              >
+                {props.forkHeader}
+              </div>
+            ) : (
               <ChatHeader
                 activeThreadEnvironmentId={activeThread.environmentId}
                 activeThreadId={activeThread.id}
