@@ -1,11 +1,16 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ScheduledTaskId, ThreadId, type ScheduledTask } from "@t3tools/contracts";
+import type { CSSProperties } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "../../index.css";
 import { useForkFeatureStore } from "../../forkFeatures/forkFeatureStore";
+import { ChatCanvas } from "../chat/ChatCanvas";
+import { createChatCanvasStore } from "../chat/canvasStore";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
+import { DotConversationScroll } from "./DotChat";
+import { DotLookingAfter } from "./DotLookingAfter";
 import { DotBubbleContent, DotText } from "./DotText";
 import { dotBubbleBlocks, dotSegments } from "./dot.logic";
 
@@ -250,5 +255,200 @@ describe("DotText and DotBubbleContent images", () => {
     expect(userBubble.getBoundingClientRect().right).toBeLessThanOrEqual(
       lane.getBoundingClientRect().right + 1,
     );
+  });
+});
+
+describe("DotLookingAfter text wrapping", () => {
+  it("wraps long agenda markdown, code pills, watch notes, and routine titles inside the card without horizontal clipping", async () => {
+    const agendaMarkdown = [
+      "## Agenda",
+      "",
+      "*Updated 2026-12-13 21:14 CET (Sunday evening heartbeat: all quiet across mail, chat, calendar, and review queues; next check tomorrow morning)*",
+      "",
+      "- #1234 share a skill: approved, green, auto-merge on, waiting on a long-path-token `packages/very/long/unbreakable/segment/feature-share-skill-implementation.md`",
+      "- Release batch (#1235 #1236 #1237 #1238): rebased on main with inline commit `79f1a59d3e` and follow-up `d49a7d57d9`, all checks passing across every environment",
+    ].join("\n");
+
+    const watchesPayload = {
+      watches: [
+        {
+          id: "watch-1",
+          kind: "command",
+          note: "New model just appeared on the gateway key! Verify the exact model identifier and run the smoke check script against https://example.com/very/long/unbreakable/endpoint/path/for/verification",
+          status: "active",
+          firedAt: null,
+          result: null,
+        },
+        {
+          id: "watch-2",
+          kind: "pr",
+          repo: "acme/app",
+          number: 1234,
+          until: "review",
+          note: "Batch 1 (#1234 #1235 #1236): a human review landed on #1234. Read every inline comment and prepare a clean follow-up commit.",
+          status: "active",
+          firedAt: null,
+          result: null,
+        },
+      ],
+    };
+
+    const routine = {
+      id: ScheduledTaskId.make("routine-1"),
+      title:
+        "Morning engineering briefing with pull requests, calendar conflicts, and open blockers summary",
+      prompt: "Summarize what needs attention.",
+      enabled: true,
+      schedule: { type: "interval", everySeconds: 3600 },
+      lastRunStatus: "never",
+      lastRunError: null,
+      nextRunAt: null,
+    } as unknown as ScheduledTask;
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/__fork/dot-memory.json")) {
+        return new Response(JSON.stringify({ text: agendaMarkdown, updatedAt: Date.now() }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/__fork/dot-watches.json")) {
+        return new Response(JSON.stringify(watchesPayload), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    });
+
+    try {
+      await using screen = await render(
+        <div className="w-[560px]">
+          <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-10 px-6 pt-8 pb-16">
+            <DotLookingAfter
+              name="Pip"
+              memory="/tmp/pip-memory.md"
+              autonomous
+              routines={[routine]}
+              onAdd={() => undefined}
+              onEdit={() => undefined}
+              onToggle={() => undefined}
+              onRun={() => undefined}
+              onRemove={() => undefined}
+            />
+          </div>
+        </div>,
+      );
+
+      await expect
+        .poll(() => screen.container.textContent?.includes("Updated 2026-12-13"))
+        .toBe(true);
+      await expect
+        .poll(() => screen.container.textContent?.includes("Waiting for a review on #1234"))
+        .toBe(true);
+
+      const card = screen.container.querySelector<HTMLElement>(".rounded-2xl.border.bg-card");
+      expect(card).not.toBeNull();
+      const cardRect = card!.getBoundingClientRect();
+      expect(card!.scrollWidth).toBeLessThanOrEqual(card!.clientWidth + 1);
+
+      const markdown = card!.querySelector<HTMLElement>(".chat-markdown");
+      expect(markdown).not.toBeNull();
+      expect(markdown!.getBoundingClientRect().right).toBeLessThanOrEqual(cardRect.right + 1);
+      expect(markdown!.scrollWidth).toBeLessThanOrEqual(markdown!.clientWidth + 1);
+
+      const watchNotes = [...card!.querySelectorAll<HTMLElement>("span")].filter((el) =>
+        el.textContent?.startsWith("Then: "),
+      );
+      expect(watchNotes).toHaveLength(2);
+      for (const note of watchNotes) {
+        expect(getComputedStyle(note).whiteSpace).not.toBe("nowrap");
+        expect(note.getBoundingClientRect().right).toBeLessThanOrEqual(cardRect.right + 1);
+        expect(note.scrollWidth).toBeLessThanOrEqual(note.clientWidth + 1);
+        expect(note.getBoundingClientRect().height).toBeGreaterThan(24);
+      }
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});
+
+describe("DotChat lane alignment with composer", () => {
+  it("keeps right-aligned user bubbles flush with the composer even when an earlier message has wide unbreakable content", async () => {
+    const store = createChatCanvasStore();
+    await using screen = await render(
+      <div
+        className="flex h-[480px] w-[960px] flex-col"
+        style={{ "--chat-content-max-width": "58rem" } as CSSProperties}
+      >
+        <ChatCanvas
+          store={store}
+          rightPanelOpen={false}
+          threadRef={THREAD}
+          preview={null}
+          composerOverlayElement={null}
+        >
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <DotConversationScroll composerInset={80}>
+              <div className="grid min-w-0 grid-cols-1">
+                <div className="group/row flex min-w-0 items-end gap-2">
+                  <span className="flex w-8 shrink-0 justify-center" />
+                  <div className="min-w-0 max-w-[82%]">
+                    <div className="min-w-0 max-w-full w-fit rounded-3xl rounded-bl-lg bg-foreground/8 px-3.5 py-2 text-sm">
+                      <DotBubbleContent
+                        blocks={dotBubbleBlocks(
+                          dotSegments(
+                            `https://example.com/${"very-long-unbreakable-path-segment/".repeat(25)}`,
+                          ),
+                        )}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="grid min-w-0 grid-cols-1">
+                <div className="flex min-w-0 flex-col items-end gap-0.5 pl-10">
+                  <p
+                    data-testid="user-bubble"
+                    className="max-w-[75%] min-w-0 wrap-anywhere rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap text-primary-foreground"
+                  >
+                    <DotText text="My messages should align with the composer" />
+                  </p>
+                </div>
+              </div>
+            </DotConversationScroll>
+          </div>
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-2">
+            <div className="chat-composer-lane w-full">
+              <div
+                data-testid="composer-box"
+                className="mx-auto h-16 w-full max-w-(--chat-content-max-width) rounded-2xl border"
+              />
+            </div>
+          </div>
+        </ChatCanvas>
+      </div>,
+    );
+
+    const scrollEl = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const columnEl = scrollEl.firstElementChild as HTMLElement;
+    const userBubbleEl = screen.container.querySelector<HTMLElement>(
+      '[data-testid="user-bubble"]',
+    )!;
+    const composerEl = screen.container.querySelector<HTMLElement>('[data-testid="composer-box"]')!;
+
+    await expect
+      .poll(() =>
+        Math.abs(columnEl.getBoundingClientRect().left - composerEl.getBoundingClientRect().left),
+      )
+      .toBeLessThanOrEqual(1);
+
+    const columnRect = columnEl.getBoundingClientRect();
+    const bubbleRect = userBubbleEl.getBoundingClientRect();
+    const composerRect = composerEl.getBoundingClientRect();
+
+    expect(scrollEl.scrollWidth).toBeLessThanOrEqual(scrollEl.clientWidth + 1);
+    expect(Math.abs(columnRect.left - composerRect.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(columnRect.right - composerRect.right)).toBeLessThanOrEqual(1);
+    expect(Math.abs(bubbleRect.right - composerRect.right)).toBeLessThanOrEqual(1);
   });
 });
