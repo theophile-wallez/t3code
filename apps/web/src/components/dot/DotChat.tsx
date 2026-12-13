@@ -111,7 +111,7 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
           : [],
     ),
   );
-  const newest = feed?.[0]?.completedAt ?? 0;
+  const newest = feed?.reduce((max, entry) => Math.max(max, entry.completedAt ?? 0), 0) ?? 0;
   const autonomous = Boolean(dot.heartbeatJobId || dot.eventsJobId);
   const watching = useDotWatches().filter((watch) => watch.status === "active").length;
   const outdated = (dot.charterVersion ?? 1) < CHARTER_VERSION;

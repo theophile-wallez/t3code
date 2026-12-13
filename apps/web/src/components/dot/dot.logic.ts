@@ -445,7 +445,11 @@ export interface DotFeedRun {
   readonly id: string;
   readonly userMessageId: string;
   readonly status: string;
+  /** Execution order in the thread; T3 bumps a queued run's ordinal past newer runs when it starts. */
+  readonly ordinal?: number;
+  readonly queuePosition?: number | null;
   readonly requestedAt: number;
+  readonly startedAt?: number | null;
   readonly completedAt: number | null;
 }
 
@@ -491,6 +495,35 @@ export interface DotFeedEntry {
 
 const WORKING_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
+function runEffectiveAt(run: DotFeedRun) {
+  return run.startedAt == null ? run.requestedAt : Math.max(run.startedAt, run.requestedAt);
+}
+
+/**
+ * Execution order, oldest first. Queued runs wait after every started/finished run even when an
+ * earlier-enqueued job was overtaken by newer turns; once promoted, T3 assigns it a new ordinal.
+ */
+function compareDotRunsOldestFirst(a: DotFeedRun, b: DotFeedRun): number {
+  const aQueued = a.status === "queued";
+  const bQueued = b.status === "queued";
+  if (aQueued !== bQueued) return aQueued ? 1 : -1;
+  if (aQueued && bQueued) {
+    if (a.queuePosition != null && b.queuePosition != null && a.queuePosition !== b.queuePosition) {
+      return a.queuePosition - b.queuePosition;
+    }
+    if (a.ordinal !== undefined && b.ordinal !== undefined && a.ordinal !== b.ordinal) {
+      return a.ordinal - b.ordinal;
+    }
+    return a.requestedAt - b.requestedAt;
+  }
+  if (a.ordinal !== undefined && b.ordinal !== undefined && a.ordinal !== b.ordinal) {
+    return a.ordinal - b.ordinal;
+  }
+  const atDelta = runEffectiveAt(a) - runEffectiveAt(b);
+  if (atDelta !== 0) return atDelta;
+  return a.requestedAt - b.requestedAt;
+}
+
 /** One entry per run of the dot's thread, newest first: what started it and what it said. */
 export function buildDotFeed(input: {
   readonly runs: ReadonlyArray<DotFeedRun>;
@@ -522,7 +555,8 @@ export function buildDotFeed(input: {
       lastReply.set(message.runId, message);
     }
   }
-  const entries = input.runs.flatMap((run, index): Array<DotFeedEntry> => {
+  const sortedRuns = input.runs.toSorted(compareDotRunsOldestFirst);
+  const entries = sortedRuns.flatMap((run, index): Array<DotFeedEntry> => {
     const prompt = byId.get(run.userMessageId);
     const reply = lastReply.get(run.id);
     const working = WORKING_STATUSES.has(run.status);
@@ -531,7 +565,7 @@ export function buildDotFeed(input: {
     return [
       {
         runId: run.id,
-        at: run.requestedAt,
+        at: runEffectiveAt(run),
         completedAt: run.completedAt,
         working,
         queued: run.status === "queued",
@@ -542,6 +576,7 @@ export function buildDotFeed(input: {
             (message) =>
               message.id !== run.userMessageId && (message.text || message.attachments.length > 0),
           )
+          .toSorted((a, b) => a.at - b.at)
           .map(({ at, text, attachments }) => ({ at, text, attachments })),
         reply: reply ? parseDotReply(reply.text) : null,
         response:
@@ -551,7 +586,7 @@ export function buildDotFeed(input: {
       },
     ];
   });
-  return entries.toSorted((a, b) => b.at - a.at);
+  return entries.toReversed();
 }
 
 function isSetup(text: string) {
