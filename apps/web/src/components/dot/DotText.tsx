@@ -133,7 +133,6 @@ export function DotBubbleContent(props: {
                   caption={entry.caption}
                   threadRef={thread}
                   cwd={props.cwd}
-                  maxHeightRem={20}
                   onImageExpand={props.onImageExpand}
                 />
               ) : (
