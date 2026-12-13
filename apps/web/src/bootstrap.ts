@@ -1,5 +1,10 @@
 import { showBootError } from "./lib/bootError";
-import { chunkLoadState, handleChunkLoadErrors } from "./lib/chunkReloadGuard";
+import {
+  chunkLoadState,
+  clearBootModuleRetry,
+  handleChunkLoadErrors,
+  scheduleBootModuleReload,
+} from "./lib/chunkReloadGuard";
 
 handleChunkLoadErrors();
 
@@ -13,6 +18,11 @@ for (const name of ["dispose", "asyncDispose"] as const) {
 // Shared dev chunks need the React refresh preamble first. Catch failures before React mounts.
 export const boot = import("./main")
   .then(({ startup }) => startup)
+  .then(() => {
+    if (!chunkLoadState.reloadScheduled) clearBootModuleRetry();
+  })
   .catch((error: unknown) => {
-    if (!chunkLoadState.reloadScheduled) showBootError(error);
+    if (chunkLoadState.reloadScheduled) return;
+    if (scheduleBootModuleReload(error)) return;
+    showBootError(error);
   });
