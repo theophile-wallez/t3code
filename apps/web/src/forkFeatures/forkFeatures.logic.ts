@@ -76,6 +76,14 @@ export const FORK_FEATURES = [
     description: "Pinned strip at the top of Pip's chat showing active and queued worker sessions.",
   },
   {
+    id: "pipMessageAvatars",
+    group: "pip",
+    parent: "pip",
+    title: "Message avatars",
+    description:
+      "Show Pip's avatar beside its chat messages (or only on your home network from Pip settings). Off hides message avatars everywhere.",
+  },
+  {
     id: "sidebarSlackInbox",
     group: "sidebar",
     title: "Slack inbox",

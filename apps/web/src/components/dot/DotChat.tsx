@@ -35,6 +35,7 @@ import { openExpandedImagePreview } from "../chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { ComposerDictationOff, FollowUpBehaviorOverride } from "../chat/followUpBehaviorOverride";
 import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
+import { usePipMessageAvatars } from "../../forkFeatures/forkNetworkStore";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
@@ -106,6 +107,7 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   const replyEnabled = useForkFeature("pipReplyToBubble");
   const dictation = useForkFeature("pipDictation");
   const liveWorkersEnabled = useForkFeature("pipLiveWorkers");
+  const showMessageAvatars = usePipMessageAvatars();
   const chatWidth = useClientSettings((settings) => settings.chatWidth);
   const columnWidthStyle =
     chatWidth === "comfortable"
@@ -242,6 +244,7 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
           <ChatItems
             items={timeline ?? items}
             dot={dot}
+            showAvatars={showMessageAvatars}
             onDraftChange={drafts.replace}
             cwd={project?.workspaceRoot}
             openedAt={openedAt}
@@ -402,9 +405,10 @@ function dayLabel(at: number, now: number) {
   return DATE.format(at);
 }
 
-function ChatItems(props: {
+export function ChatItems(props: {
   readonly items: ReadonlyArray<DotTimelineItem>;
   readonly dot: DotIdentity;
+  readonly showAvatars: boolean;
   readonly onDraftChange: (draft: DotDraft) => void;
   readonly cwd: string | undefined;
   readonly openedAt: number;
@@ -430,12 +434,14 @@ function ChatItems(props: {
             draft={item.draft}
             environmentId={props.dot.environmentId}
             dotThreadId={props.dot.threadId}
+            avatarGutter={props.showAvatars}
             onChange={props.onDraftChange}
           />
         ) : (
           <ChatItem
             item={item}
             dot={props.dot}
+            showAvatars={props.showAvatars}
             cwd={props.cwd}
             openedAt={props.openedAt}
             onRetry={props.onRetry}
@@ -455,13 +461,14 @@ function side(item: DotTimelineItem) {
 function ChatItem(props: {
   readonly item: DotChatItem;
   readonly dot: DotIdentity;
+  readonly showAvatars: boolean;
   readonly cwd: string | undefined;
   readonly openedAt: number;
   readonly onRetry: (text: string) => void;
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
-  const { item, dot } = props;
+  const { item, dot, showAvatars } = props;
   const [showMore, setShowMore] = useState(false);
   const repo = useContext(DotRepoContext);
   const pullRequestRollup = useForkFeature("chatPullRequestRollup");
@@ -526,7 +533,14 @@ function ChatItem(props: {
         </p>
       );
     case "typing":
-      return <TypingBubble dot={dot} since={item.since} openedAt={props.openedAt} />;
+      return (
+        <TypingBubble
+          dot={dot}
+          showAvatars={showAvatars}
+          since={item.since}
+          openedAt={props.openedAt}
+        />
+      );
     case "dot": {
       const moreText = item.more ? plainText(item.more) : null;
       const moreHasBatch =
@@ -541,12 +555,17 @@ function ChatItem(props: {
       return (
         <div className="flex min-w-0 flex-col gap-0.5" data-image-gallery>
           {item.source ? (
-            <p className="mb-0.5 pl-10 text-2xs text-muted-foreground">
+            <p className={cn("mb-0.5 text-2xs text-muted-foreground", showAvatars && "pl-10")}>
               {routineEmoji(item.source)} {item.source}
             </p>
           ) : null}
           {item.session ? (
-            <p className="mb-0.5 flex items-center gap-1 pl-10 text-2xs text-muted-foreground">
+            <p
+              className={cn(
+                "mb-0.5 flex items-center gap-1 text-2xs text-muted-foreground",
+                showAvatars && "pl-10",
+              )}
+            >
               After a report from
               <MarkdownThreadLink
                 environmentId={dot.environmentId}
@@ -563,6 +582,7 @@ function ChatItem(props: {
               <DotRow
                 key={bubble}
                 dot={dot}
+                showAvatars={showAvatars}
                 wide={hasCompare ? "full" : hasPrBatch ? "batch" : undefined}
                 avatar={index === item.bubbles.length - 1 && !(item.more && showMore)}
                 onReply={
@@ -585,7 +605,11 @@ function ChatItem(props: {
           })}
           {moreText !== null ? (
             showMore ? (
-              <DotRow dot={dot} wide={moreHasCompare ? "full" : moreHasBatch ? "batch" : undefined}>
+              <DotRow
+                dot={dot}
+                showAvatars={showAvatars}
+                wide={moreHasCompare ? "full" : moreHasBatch ? "batch" : undefined}
+              >
                 {moreMediaOnly ? (
                   <div className={cn("min-w-0 max-w-full", moreHasCompare ? "w-full" : "w-fit")}>
                     <div className="min-w-0 max-w-full overflow-x-auto [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
@@ -623,7 +647,10 @@ function ChatItem(props: {
               <button
                 type="button"
                 onClick={() => setShowMore(true)}
-                className="ml-10 w-fit cursor-pointer text-xs font-medium text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground"
+                className={cn(
+                  "w-fit cursor-pointer text-xs font-medium text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground",
+                  showAvatars && "ml-10",
+                )}
               >
                 More
               </button>
@@ -638,6 +665,7 @@ function ChatItem(props: {
 /** A short pause right after sending in this view, and immediate when returning to an active run. */
 function TypingBubble(props: {
   readonly dot: DotIdentity;
+  readonly showAvatars: boolean;
   readonly since: number;
   readonly openedAt: number;
 }) {
@@ -656,7 +684,7 @@ function TypingBubble(props: {
         delayMs > 0 ? { animationDelay: `${delayMs}ms`, animationFillMode: "both" } : undefined
       }
     >
-      <DotRow dot={props.dot}>
+      <DotRow dot={props.dot} showAvatars={props.showAvatars}>
         <span
           aria-label={`${props.dot.name} is typing`}
           className="flex w-fit gap-1 rounded-3xl rounded-bl-lg bg-foreground/8 px-4 py-3.5 motion-safe:animate-pulse"
@@ -716,16 +744,21 @@ function hasCompareImagePair(blocks: ReturnType<typeof dotBubbleBlocks>) {
 function DotRow(props: {
   readonly dot: DotIdentity;
   readonly avatar?: boolean;
+  readonly showAvatars?: boolean;
   readonly wide?: "batch" | "full" | undefined;
   readonly onReply?: (() => void) | undefined;
   readonly children: React.ReactNode;
 }) {
+  const showGutter = props.showAvatars !== false;
   return (
-    <div className="group/row flex min-w-0 items-end gap-2">
-      <span className="flex w-8 shrink-0 justify-center">
-        {props.avatar === false ? null : <DotAvatar hue={props.dot.hue} mood="happy" size={26} />}
-      </span>
+    <div data-slot="dot-row" className="group/row flex min-w-0 items-end gap-2">
+      {showGutter ? (
+        <span data-slot="dot-avatar-gutter" className="flex w-8 shrink-0 justify-center">
+          {props.avatar === false ? null : <DotAvatar hue={props.dot.hue} mood="happy" size={26} />}
+        </span>
+      ) : null}
       <div
+        data-slot="dot-row-content"
         className={cn(
           "min-w-0",
           props.wide === "full"

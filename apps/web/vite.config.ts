@@ -24,6 +24,7 @@ import { forkIntegrationsStatusPlugin } from "./vite/forkConnectorsGateway";
 import { forkDotDraftsPlugin } from "./vite/forkDotDrafts";
 import { forkDotPumpPlugin } from "./vite/forkDotPump";
 import { forkFeaturesPlugin } from "./vite/forkFeatures";
+import { forkNetworkPlugin } from "./vite/forkNetwork";
 import { forkLinearIssuesPlugin } from "./vite/forkLinearIssues";
 import { forkSlackMessagesPlugin } from "./vite/forkSlackMessages";
 import { forkNextMeetingsPlugin } from "./vite/forkNextMeetings";
@@ -432,6 +433,7 @@ export default defineConfig(({ command, mode }) => {
       forkNextMeetingsPlugin(),
       forkIntegrationsStatusPlugin(),
       forkFeaturesPlugin(),
+      forkNetworkPlugin(),
       forkDotPumpPlugin(),
       forkDotDraftsPlugin(),
       chunkCycleGuardPlugin(),
