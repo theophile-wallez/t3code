@@ -165,7 +165,7 @@ export function DotDraftCard(props: {
   return (
     <div
       className={cn(
-        "ml-10 grid max-w-[min(85%,44rem)] gap-2.5 rounded-2xl border bg-card p-3 text-sm",
+        "ml-10 grid min-w-0 max-w-[min(85%,44rem)] grid-cols-[minmax(0,1fr)] gap-2.5 rounded-2xl border bg-card p-3 text-sm",
         status === "discarded" && "opacity-64",
       )}
     >
