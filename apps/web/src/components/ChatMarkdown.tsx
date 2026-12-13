@@ -112,6 +112,8 @@ import {
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
+import { ImageCompareSlider, type CompareImageInput } from "./media/ImageCompareSlider";
+import { comparePairCaption, pairCompareImagesInHast } from "./media/imageCompare.logic";
 import { useFileDownload } from "./files/useFileDownload";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
@@ -1505,6 +1507,87 @@ function MarkdownCode({
   );
 }
 
+function resolveChatMarkdownCompareInput(
+  imgNode: HastElement,
+  state: ChatMarkdownComponentState,
+): CompareImageInput | null {
+  const src = typeof imgNode.properties.src === "string" ? imgNode.properties.src : "";
+  if (parseComposerContextHref(src)) return null;
+  const { authoredSrc: srcString = "", classifiedSrc = "" } =
+    chatMarkdownImageSource(imgNode.properties, state.resolvedTheme) ?? {};
+  const imageSource = classifyMarkdownImageSource(classifiedSrc, state.imageBaseDir ?? state.cwd);
+  if (imageSource._tag === "Blocked") return null;
+  const mediaKind = mediaKindFromPath(classifiedSrc);
+  if (mediaKind === "audio" || mediaKind === "video") return null;
+  if (shouldRenderMarkdownImageAsFileLink(imageSource, mediaKind)) return null;
+  if (
+    state.sourceControlMedia &&
+    state.cwd !== undefined &&
+    state.environmentId !== null &&
+    imageSource._tag === "Direct" &&
+    sourceControlClients.mediaUrl(resolveProtocolRelativeMediaUrl(imageSource.uri)) !== null
+  ) {
+    return null;
+  }
+  const alt = typeof imgNode.properties.alt === "string" ? imgNode.properties.alt : "";
+  const markdownTitle = imgNode.properties.dataMarkdownTitle;
+  const authoredTitle =
+    typeof markdownTitle === "string"
+      ? markdownTitle
+      : typeof imgNode.properties.title === "string"
+        ? imgNode.properties.title
+        : undefined;
+  return {
+    alt,
+    src: srcString,
+    source: imageSource,
+    copyMarkdown: markdownImageCopy(alt, srcString, authoredTitle),
+    srcFragment: markdownImageSourceFragment(classifiedSrc),
+  };
+}
+
+function ChatMarkdownImageCompare({ node }: { readonly node: HastElement }) {
+  const state = use(ChatMarkdownRendererContext);
+  const imageNodes = node.children.filter(
+    (child): child is HastElement => child.type === "element" && child.tagName === "img",
+  );
+  const beforeNode = imageNodes[0];
+  const afterNode = imageNodes[1];
+  const before = beforeNode ? resolveChatMarkdownCompareInput(beforeNode, state) : null;
+  const after = afterNode ? resolveChatMarkdownCompareInput(afterNode, state) : null;
+  if (!before || !after) {
+    const MarkdownImg = CHAT_MARKDOWN_COMPONENTS.img;
+    return (
+      <p>
+        {imageNodes.map((imgNode, index) => (
+          <MarkdownImg
+            // oxlint-disable-next-line react/no-array-index-key -- fixed 2-element fallback pair
+            key={index}
+            node={imgNode}
+            src={typeof imgNode.properties.src === "string" ? imgNode.properties.src : undefined}
+            alt={typeof imgNode.properties.alt === "string" ? imgNode.properties.alt : undefined}
+            title={
+              typeof imgNode.properties.title === "string" ? imgNode.properties.title : undefined
+            }
+          />
+        ))}
+      </p>
+    );
+  }
+  return (
+    <ImageCompareSlider
+      before={before}
+      after={after}
+      caption={comparePairCaption(before.alt, after.alt)}
+      threadRef={state.threadRef}
+      cwd={state.cwd}
+      workspaceMutationId={state.workspaceMutationId}
+      className="my-1.5"
+      onImageExpand={state.expandMedia}
+    />
+  );
+}
+
 const CHAT_MARKDOWN_COMPONENTS = {
   h1: markdownHeadingRenderer(1),
   h2: markdownHeadingRenderer(2),
@@ -1519,6 +1602,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return (
         <CodexArtifactTemplateCard template={artifactTemplate} onUse={onUseArtifactTemplate} />
       );
+    }
+    if (node?.properties?.dataImageCompare !== undefined) {
+      return <ChatMarkdownImageCompare node={node} />;
     }
     return <div {...props}>{children}</div>;
   },
@@ -2507,7 +2593,10 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         case "blockquote":
           return GITHUB_ALERT_PRESENTATIONS[String(node.properties.dataAlert ?? "")] !== undefined;
         case "div":
-          return artifactTemplateFromHastProperties(node.properties) !== null;
+          return (
+            artifactTemplateFromHastProperties(node.properties) !== null ||
+            node.properties.dataImageCompare !== undefined
+          );
         case "input":
           return node.properties.type === "checkbox" && onTaskListChange !== undefined;
         case "code": {
@@ -2577,10 +2666,15 @@ const MarkdownSource = memo(function MarkdownSource({
     if (cache) render.remember(entry);
   }, [render, entry, cache]);
   const islandState = use(ChatMarkdownRendererContext);
+  const imageCompare = useForkFeature("imageCompareSlider");
+  const tree =
+    islandState && imageCompare && !islandState.inline
+      ? pairCompareImagesInHast(entry.tree)
+      : entry.tree;
   return (
     <ChatMarkdownTextContext value={text}>
       {islandState
-        ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
+        ? renderHastWithIslands(tree, markdownIslandOptions(islandState))
         : render.element(entry)}
     </ChatMarkdownTextContext>
   );

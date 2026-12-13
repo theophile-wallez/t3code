@@ -1,5 +1,6 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
 import { linearKeyMatches } from "../references/references.logic";
+import { isBeforeAfterPair } from "../media/imageCompare.logic";
 import {
   classifyMarkdownImageSource,
   normalizeMarkdownLinkDestination,
@@ -829,6 +830,32 @@ export function friendlyTrouble(error: string | null | undefined) {
   return "ran into a problem";
 }
 
+function standaloneImageAlt(paragraph: string): string | null {
+  const segments = dotSegments(paragraph);
+  const nonEmpty = segments.filter(
+    (segment) => segment.kind !== "text" || segment.text.trim().length > 0,
+  );
+  return nonEmpty.length === 1 && nonEmpty[0]?.kind === "image" ? nonEmpty[0].alt : null;
+}
+
+/** Keeps consecutive standalone `Before` / `After` image paragraphs together in one bubble. */
+function mergeBeforeAfterParagraphs(paragraphs: ReadonlyArray<string>): Array<string> {
+  const merged: Array<string> = [];
+  for (let index = 0; index < paragraphs.length; index++) {
+    const current = paragraphs[index]!;
+    const next = paragraphs[index + 1];
+    const beforeAlt = standaloneImageAlt(current);
+    const afterAlt = next !== undefined ? standaloneImageAlt(next) : null;
+    if (beforeAlt !== null && afterAlt !== null && isBeforeAfterPair(beforeAlt, afterAlt)) {
+      merged.push(`${current}\n\n${next}`);
+      index += 1;
+    } else {
+      merged.push(current);
+    }
+  }
+  return merged;
+}
+
 /** A reply as chat bubbles, plus the details the dot put after `---`. */
 export function dotBubbles(reply: DotReply) {
   const lines = reply.body.split("\n");
@@ -841,9 +868,9 @@ export function dotBubbles(reply: DotReply) {
           .slice(rule + 1)
           .join("\n")
           .trim();
-  const paragraphs = [
+  const paragraphs = mergeBeforeAfterParagraphs([
     ...new Set([reply.lead, ...main.split(/\n\s*\n/)].map((each) => each.trim()).filter(Boolean)),
-  ];
+  ]);
   // A chat message is a few short lines: lists and anything past three go behind "More".
   const isList = (paragraph: string) =>
     paragraph.split("\n").filter((line) => /^\s*([-*+•]|\d+[.)])\s/.test(line)).length > 1;
