@@ -84,7 +84,7 @@ const SETTLED_POLL_MS = 60_000;
 const CLOSED_POLL_MS = 10 * 60_000;
 
 export const pullRequestUrl = (repo: string, number: number) =>
-  `/__fork/dot-pr.json?repo=${encodeURIComponent(repo)}&number=${number}`;
+  `/__fork/dot-pr.json?repo=${encodeURIComponent(repo.toLowerCase())}&number=${number}`;
 
 /** Toasts when a PR on screen fails, goes green or merges, so nobody has to keep watching it. */
 function announce(previous: unknown, next: unknown, repo: string, number: number) {
@@ -109,7 +109,8 @@ function announce(previous: unknown, next: unknown, repo: string, number: number
 const pullRequestOptions = new Map<string, StoreOptions>();
 
 function optionsFor(repo: string, number: number) {
-  const key = `${repo}#${number}`;
+  const normalizedRepo = repo.toLowerCase();
+  const key = `${normalizedRepo}#${number}`;
   let options = pullRequestOptions.get(key);
   if (!options) {
     options = {
@@ -121,7 +122,7 @@ function optionsFor(repo: string, number: number) {
             ? CLOSED_POLL_MS
             : SETTLED_POLL_MS;
       },
-      onAnswer: (previous, next) => announce(previous, next, repo, number),
+      onAnswer: (previous, next) => announce(previous, next, normalizedRepo, number),
     };
     pullRequestOptions.set(key, options);
   }
@@ -133,11 +134,33 @@ export function usePullRequestChip(repo: string, number: number) {
     .value;
 }
 
-/** Each PR's live chip metadata, in order, sharing the same single-poll cache as inline chips. */
+export interface PullRequestChipEntry {
+  readonly chip: PullRequestChipData | null;
+  readonly loaded: boolean;
+}
+
+/**
+ * Reads each PR's latest store snapshot. Takes `versionKey` explicitly so React Compiler includes
+ * the external-store revision in its memoization guard instead of caching only on `pullRequests`.
+ */
+function readPullRequestChips(
+  pullRequests: ReadonlyArray<{ readonly repo: string; readonly number: number }>,
+  _versionKey: string,
+): ReadonlyArray<PullRequestChipEntry> {
+  return pullRequests.map((pr) => {
+    const snapshot = referenceSnapshot(pullRequestUrl(pr.repo, pr.number));
+    return {
+      chip: (snapshot?.value ?? null) as PullRequestChipData | null,
+      loaded: snapshot?.loaded ?? false,
+    };
+  });
+}
+
+/** Each PR's live chip metadata and load state, sharing the same single-poll cache as inline chips. */
 export function usePullRequestChips(
   pullRequests: ReadonlyArray<{ readonly repo: string; readonly number: number }>,
-): ReadonlyArray<PullRequestChipData | null> {
-  useSyncExternalStore(
+): ReadonlyArray<PullRequestChipEntry> {
+  const versionKey = useSyncExternalStore(
     (listener) => {
       const stops = pullRequests.map((pr) =>
         subscribeReference(
@@ -155,11 +178,7 @@ export function usePullRequestChips(
         .map((pr) => referenceSnapshotVersion(pullRequestUrl(pr.repo, pr.number)))
         .join(","),
   );
-  return pullRequests.map(
-    (pr) =>
-      (referenceSnapshot(pullRequestUrl(pr.repo, pr.number))?.value ??
-        null) as PullRequestChipData | null,
-  );
+  return readPullRequestChips(pullRequests, versionKey);
 }
 
 /** Each PR's phase, in order, read through the same polls as their chips. */
