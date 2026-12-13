@@ -234,6 +234,268 @@ describe("buildDotFeed", () => {
     });
   });
 
+  it("keeps a message steered into a promoted queued job after earlier turns", () => {
+    const taskTitles = new Map([["news-job", "News ideas"]]);
+    const baseMessages = [
+      {
+        id: "u-hatch",
+        role: "user" as const,
+        text: "You are Pip…",
+        runId: "r-1",
+        streaming: false,
+        at: 1_000,
+      },
+      {
+        id: "m-hatch",
+        role: "assistant" as const,
+        text: "[fyi] Hi!",
+        runId: "r-1",
+        streaming: false,
+        at: 1_100,
+      },
+      {
+        id: "u-job",
+        role: "user" as const,
+        text: "⏰ Job: News ideas\n\nFind ideas",
+        runId: "r-189",
+        scheduledTaskId: "news-job",
+        streaming: false,
+        at: 2_000,
+      },
+      {
+        id: "u-sleep-1",
+        role: "user" as const,
+        text: "Man every time I come back to t3 code",
+        runId: "r-194",
+        streaming: false,
+        at: 50_000,
+      },
+      {
+        id: "u-sleep-2",
+        role: "user" as const,
+        text: "whenever the mac sleep and I unlock",
+        runId: "r-194",
+        streaming: false,
+        at: 50_100,
+      },
+      {
+        id: "m-sleep",
+        role: "assistant" as const,
+        text: "[fyi] Ugh, that's super annoying.",
+        runId: "r-194",
+        streaming: false,
+        at: 51_000,
+      },
+      {
+        id: "u-steered-2",
+        role: "user" as const,
+        text: "second steered follow-up",
+        runId: "r-189",
+        streaming: false,
+        at: 52_500,
+      },
+      {
+        id: "u-steered-1",
+        role: "user" as const,
+        text: "Can you brief me on what's missing?",
+        runId: "r-189",
+        streaming: false,
+        at: 52_000,
+      },
+    ];
+
+    for (const promoted of [
+      { status: "running", startedAt: 51_500 },
+      { status: "starting", startedAt: null },
+    ]) {
+      const feed = buildDotFeed({
+        taskTitles,
+        runs: [
+          {
+            id: "r-1",
+            userMessageId: "u-hatch",
+            status: "completed",
+            ordinal: 1,
+            requestedAt: 1_000,
+            startedAt: 1_010,
+            completedAt: 1_100,
+          },
+          {
+            id: "r-194",
+            userMessageId: "u-sleep-1",
+            status: "completed",
+            ordinal: 194,
+            requestedAt: 50_000,
+            startedAt: 50_010,
+            completedAt: 51_000,
+          },
+          {
+            id: "r-189",
+            userMessageId: "u-job",
+            status: promoted.status,
+            ordinal: 195,
+            requestedAt: 2_000,
+            startedAt: promoted.startedAt,
+            completedAt: null,
+          },
+        ],
+        messages: baseMessages,
+      });
+      const chat = buildDotChat(feed, "Pip");
+      expect(chat.map((item) => (item.kind === "you" ? item.text : item.kind))).toEqual([
+        "note",
+        "dot",
+        "Man every time I come back to t3 code",
+        "whenever the mac sleep and I unlock",
+        "dot",
+        "Can you brief me on what's missing?",
+        "second steered follow-up",
+        "typing",
+      ]);
+      expect(chat.map((item) => item.at)).toEqual([
+        1_010, 1_100, 50_010, 50_100, 51_000, 52_000, 52_500, 52_500,
+      ]);
+      expect(chat.at(-1)).toMatchObject({ kind: "typing", since: 52_000 });
+    }
+  });
+
+  it("keeps overtaken queued runs at the bottom and orders promoted replies by execution", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map([["job-1", "News ideas"]]),
+      runs: [
+        {
+          id: "r-1",
+          userMessageId: "u-1",
+          status: "completed",
+          ordinal: 1,
+          requestedAt: 1_000,
+          startedAt: 1_000,
+          completedAt: 1_100,
+        },
+        {
+          id: "r-queued-old",
+          userMessageId: "u-q1",
+          status: "queued",
+          ordinal: 2,
+          queuePosition: 1,
+          requestedAt: 2_000,
+          startedAt: null,
+          completedAt: null,
+        },
+        {
+          id: "r-3",
+          userMessageId: "u-3",
+          status: "completed",
+          ordinal: 3,
+          requestedAt: 5_000,
+          startedAt: 5_000,
+          completedAt: 5_500,
+        },
+        {
+          id: "r-job",
+          userMessageId: "u-job",
+          status: "completed",
+          ordinal: 4,
+          requestedAt: 1_500,
+          startedAt: 5_600,
+          completedAt: 6_000,
+        },
+        {
+          id: "r-queued-new",
+          userMessageId: "u-q2",
+          status: "queued",
+          ordinal: 5,
+          queuePosition: 2,
+          requestedAt: 6_100,
+          startedAt: null,
+          completedAt: null,
+        },
+      ],
+      messages: [
+        {
+          id: "u-1",
+          role: "user",
+          text: "You are Pip…",
+          runId: "r-1",
+          streaming: false,
+          at: 1_000,
+        },
+        {
+          id: "m-1",
+          role: "assistant",
+          text: "[fyi] Hi!",
+          runId: "r-1",
+          streaming: false,
+          at: 1_100,
+        },
+        {
+          id: "u-3",
+          role: "user",
+          text: "First question",
+          runId: "r-3",
+          streaming: false,
+          at: 5_000,
+        },
+        {
+          id: "m-3",
+          role: "assistant",
+          text: "[fyi] First answer",
+          runId: "r-3",
+          streaming: false,
+          at: 5_500,
+        },
+        {
+          id: "u-job",
+          role: "user",
+          text: "⏰ Job: News ideas",
+          runId: "r-job",
+          scheduledTaskId: "job-1",
+          streaming: false,
+          at: 1_500,
+        },
+        {
+          id: "m-job",
+          role: "assistant",
+          text: "[fyi] Fresh idea",
+          runId: "r-job",
+          streaming: false,
+          at: 6_000,
+        },
+        {
+          id: "u-q1",
+          role: "user",
+          text: "Older queued ask",
+          runId: "r-queued-old",
+          streaming: false,
+          at: 2_000,
+        },
+        {
+          id: "u-q2",
+          role: "user",
+          text: "Newer queued ask",
+          runId: "r-queued-new",
+          streaming: false,
+          at: 6_100,
+        },
+      ],
+    });
+    const chat = buildDotChat(feed, "Pip");
+    expect(
+      chat.map((item) =>
+        item.kind === "you" ? item.text : item.kind === "dot" ? item.bubbles[0] : item.kind,
+      ),
+    ).toEqual([
+      "note",
+      "Hi!",
+      "First question",
+      "First answer",
+      "Fresh idea",
+      "Older queued ask",
+      "Newer queued ask",
+      "typing",
+    ]);
+  });
+
   it("reads a session's report as the session, never as me, even steered into a busy run", () => {
     const session = ThreadId.make("session-1");
     const feed = buildDotFeed({

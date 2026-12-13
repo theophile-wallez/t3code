@@ -75,7 +75,10 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
       id: run.id,
       userMessageId: run.userMessageId,
       status: run.status,
+      ordinal: run.ordinal,
+      queuePosition: run.queuePosition ?? null,
       requestedAt: DateTime.toEpochMillis(run.requestedAt),
+      startedAt: run.startedAt === null ? null : DateTime.toEpochMillis(run.startedAt),
       completedAt: run.completedAt === null ? null : DateTime.toEpochMillis(run.completedAt),
     })),
     messages: thread.projection.messages.map((message) => ({
