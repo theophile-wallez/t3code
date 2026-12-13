@@ -22,7 +22,6 @@ import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "../../lib/utils";
 import {
   assetMediaActionsSource,
-  authoredImageSizeStyle,
   ChatMarkdownImage,
   ChatMarkdownImageFallback,
   WorkspaceMutationIdContext,
@@ -68,6 +67,24 @@ interface ResolvedCompareImage {
   readonly failed: boolean;
   readonly unavailableDetail?: string | undefined;
   readonly actionsSource: MediaActionSource;
+}
+
+const DEFAULT_MAX_HEIGHT_REM = 40;
+
+function compareHeightCap(maxHeightRem: number): string {
+  return `min(${maxHeightRem}rem, 72vh)`;
+}
+
+function compareStageStyle(dimensions: Dimensions, maxHeightRem: number): CSSProperties {
+  const ratio = dimensions.width / dimensions.height;
+  const heightCap = compareHeightCap(maxHeightRem);
+  return {
+    width: dimensions.width,
+    height: "auto",
+    aspectRatio: `${dimensions.width} / ${dimensions.height}`,
+    maxHeight: heightCap,
+    maxWidth: `min(100%, calc(${heightCap} * ${ratio}))`,
+  };
 }
 
 function useResolvedCompareImage(
@@ -181,10 +198,11 @@ function toExpandedItem(resolved: ResolvedCompareImage, fallbackName: string): E
 }
 
 const PILL_CLASS_NAME =
-  "pointer-events-none rounded-full border border-white/15 bg-black/60 px-2 py-0.5 text-2xs font-medium leading-tight tracking-tight text-white/95 shadow-xs backdrop-blur-md";
+  "pointer-events-none rounded-full border border-white/15 bg-black/65 px-2 py-0.5 text-2xs font-medium leading-tight tracking-tight text-white/95 shadow-xs backdrop-blur-md";
 
 export function ImageCompareSlider(props: ImageCompareSliderProps) {
-  const maxHeightRem = props.maxHeightRem ?? 24;
+  const maxHeightRem = props.maxHeightRem ?? DEFAULT_MAX_HEIGHT_REM;
+  const heightCap = compareHeightCap(maxHeightRem);
   const resolveOptions = {
     threadRef: props.threadRef ?? null,
     cwd: props.cwd,
@@ -224,7 +242,7 @@ export function ImageCompareSlider(props: ImageCompareSliderProps) {
         }
       : (afterSize ?? beforeSize);
   const stageSizeStyle = stageDimensions
-    ? authoredImageSizeStyle(stageDimensions.width, stageDimensions.height, maxHeightRem)
+    ? compareStageStyle(stageDimensions, maxHeightRem)
     : undefined;
 
   const applyPositionToDom = (next: number) => {
@@ -340,9 +358,9 @@ export function ImageCompareSlider(props: ImageCompareSliderProps) {
       <figure
         data-image-compare-root=""
         data-markdown-copy={copyMarkdown}
-        className={cn("m-0 flex min-w-0 max-w-full flex-col", props.className)}
+        className={cn("m-0 flex w-full min-w-0 flex-col", props.className)}
       >
-        <div className="grid max-w-[min(100%,30rem)] grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
           {[
             { resolved: before, failed: beforeFailed, label: "Before" },
             { resolved: after, failed: afterFailed, label: "After" },
@@ -362,7 +380,7 @@ export function ImageCompareSlider(props: ImageCompareSliderProps) {
                 alt={resolved.alt}
                 copyMarkdown={resolved.copyMarkdown}
                 standalone
-                className="block max-h-80 max-w-full rounded-xl border border-border/50 bg-card object-contain"
+                className="block max-h-96 max-w-full rounded-xl border border-border/50 bg-card object-contain"
                 actionsSource={resolved.actionsSource}
                 originalUrl={resolved.originalUrl}
                 onImageExpand={props.onImageExpand}
@@ -385,16 +403,19 @@ export function ImageCompareSlider(props: ImageCompareSliderProps) {
       <figure
         data-image-compare-root=""
         data-markdown-copy={copyMarkdown}
-        className={cn("m-0 flex min-w-0 max-w-full flex-col", props.className)}
+        className={cn(
+          "m-0 flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-border/60 bg-card",
+          props.className,
+        )}
       >
         <div
           role="status"
           aria-label="Loading comparison"
-          className="aspect-video w-64 max-w-full rounded-xl border border-border/50 bg-muted/60"
+          className="mx-auto aspect-video w-full bg-muted/60"
           style={stageSizeStyle}
         />
         {caption ? (
-          <figcaption className="mt-1 max-w-full px-1 text-2xs leading-snug text-muted-foreground break-words">
+          <figcaption className="border-t border-border/50 px-3 py-1.5 text-2xs leading-snug text-muted-foreground break-words">
             {caption}
           </figcaption>
         ) : null}
@@ -402,210 +423,214 @@ export function ImageCompareSlider(props: ImageCompareSliderProps) {
     );
   }
 
-  const toolbar = (
-    <div
-      data-image-compare-toolbar=""
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      className="absolute top-2 right-2 z-20 flex items-center gap-0.5 rounded-full border border-white/15 bg-black/60 p-0.5 text-white/95 shadow-sm backdrop-blur-md"
-    >
-      <button
-        type="button"
-        onClick={() => setMode((current) => (current === "slider" ? "side-by-side" : "slider"))}
-        aria-label={mode === "slider" ? "Show side by side" : "Show compare slider"}
-        aria-pressed={mode === "side-by-side"}
-        className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-2xs font-medium leading-none transition-colors hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-inset focus-visible:outline-hidden"
-      >
-        {mode === "slider" ? (
-          <>
-            <Columns2Icon className="size-3 shrink-0" aria-hidden="true" />
-            <span>Side by side</span>
-          </>
-        ) : (
-          <>
-            <SlidersHorizontalIcon className="size-3 shrink-0" aria-hidden="true" />
-            <span>Slider</span>
-          </>
-        )}
-      </button>
-      {props.onImageExpand ? (
-        <button
-          type="button"
-          onClick={() => openLightbox(0)}
-          aria-label="Open full-size comparison"
-          className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-inset focus-visible:outline-hidden"
-        >
-          <Maximize2Icon className="size-3" aria-hidden="true" />
-        </button>
-      ) : null}
-    </div>
-  );
-
   return (
     <figure
       data-image-compare-root=""
       data-image-compare-mode={mode}
       data-markdown-copy={copyMarkdown}
-      className={cn("m-0 flex min-w-0 max-w-full flex-col", props.className)}
+      className={cn(
+        "m-0 flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-border/60 bg-card",
+        props.className,
+      )}
     >
-      {mode === "slider" ? (
-        <div
-          ref={stageRef}
-          data-image-compare-stage=""
-          onPointerDown={onStagePointerDown}
-          onPointerMove={onStagePointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onDoubleClick={() => commitPosition(50)}
-          style={
-            {
-              ...stageSizeStyle,
-              maxHeight: `${maxHeightRem}rem`,
-              "--compare-pos": `${position}%`,
-            } as CSSProperties
-          }
-          className="group/compare relative min-w-44 max-w-[min(100%,30rem)] cursor-ew-resize touch-none overflow-hidden rounded-xl border border-border/50 bg-card select-none"
-        >
-          <img
-            src={after.url}
-            alt={after.alt || "After"}
-            draggable={false}
-            decoding="async"
-            loading="lazy"
-            onLoad={(event) => recordNaturalSize("after", after.url!, event)}
-            onError={() => setAfterErrorUrl(after.url)}
-            className={
-              stageDimensions
-                ? "block size-full object-contain"
-                : "block h-auto max-h-80 w-auto max-w-full object-contain"
-            }
-          />
-          <div
-            data-image-compare-before=""
-            className={cn(
-              "pointer-events-none absolute inset-0 bg-card",
-              dragging
-                ? "will-change-[clip-path]"
-                : "transition-[clip-path] duration-150 ease-out motion-reduce:transition-none",
+      {/* Controls live in a dedicated header bar so they never overlap pixels or collide with the divider. */}
+      <div
+        data-image-compare-toolbar=""
+        className="flex items-center justify-between gap-2 border-b border-border/50 bg-muted/35 px-3 py-1.5"
+      >
+        {caption ? (
+          <figcaption className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+            {caption}
+          </figcaption>
+        ) : (
+          <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+            Before / After
+          </span>
+        )}
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setMode((current) => (current === "slider" ? "side-by-side" : "slider"))}
+            aria-label={mode === "slider" ? "Show side by side" : "Show compare slider"}
+            aria-pressed={mode === "side-by-side"}
+            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-background/80 px-2 text-2xs font-medium leading-none text-foreground transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-hidden"
+          >
+            {mode === "slider" ? (
+              <>
+                <Columns2Icon className="size-3 shrink-0" aria-hidden="true" />
+                <span>Side by side</span>
+              </>
+            ) : (
+              <>
+                <SlidersHorizontalIcon className="size-3 shrink-0" aria-hidden="true" />
+                <span>Slider</span>
+              </>
             )}
-            style={{ clipPath: "inset(0 calc(100% - var(--compare-pos, 50%)) 0 0)" }}
+          </button>
+          {props.onImageExpand ? (
+            <button
+              type="button"
+              onClick={() => openLightbox(0)}
+              aria-label="Open full-size comparison"
+              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-border/60 bg-background/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-hidden"
+            >
+              <Maximize2Icon className="size-3" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {mode === "slider" ? (
+        <div className="flex w-full justify-center bg-muted/20">
+          <div
+            ref={stageRef}
+            data-image-compare-stage=""
+            onPointerDown={onStagePointerDown}
+            onPointerMove={onStagePointerMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onDoubleClick={() => commitPosition(50)}
+            style={
+              {
+                ...stageSizeStyle,
+                maxHeight: heightCap,
+                "--compare-pos": `${position}%`,
+              } as CSSProperties
+            }
+            className="group/compare relative max-w-full cursor-ew-resize touch-none overflow-hidden bg-card select-none"
           >
             <img
-              src={before.url}
-              alt={before.alt || "Before"}
+              src={after.url}
+              alt={after.alt || "After"}
               draggable={false}
               decoding="async"
               loading="lazy"
-              onLoad={(event) => recordNaturalSize("before", before.url!, event)}
-              onError={() => setBeforeErrorUrl(before.url)}
-              className="block size-full object-contain"
+              onLoad={(event) => recordNaturalSize("after", after.url!, event)}
+              onError={() => setAfterErrorUrl(after.url)}
+              style={stageDimensions ? undefined : { maxHeight: heightCap }}
+              className={
+                stageDimensions
+                  ? "block size-full object-contain"
+                  : "block h-auto w-auto max-w-full object-contain"
+              }
             />
-          </div>
-          <div
-            ref={handleRef}
-            role="slider"
-            tabIndex={0}
-            aria-label="Before and after comparison"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(position)}
-            aria-valuetext={`${Math.round(position)}% Before, ${100 - Math.round(position)}% After`}
-            onKeyDown={onSliderKeyDown}
-            className={cn(
-              "absolute inset-y-0 z-10 flex w-0 -translate-x-1/2 items-center justify-center outline-hidden focus-visible:[&>[data-compare-knob]]:ring-2 focus-visible:[&>[data-compare-knob]]:ring-white focus-visible:[&>[data-compare-knob]]:ring-inset",
-              !dragging && "transition-[left] duration-150 ease-out motion-reduce:transition-none",
-            )}
-            style={{ left: "var(--compare-pos, 50%)" }}
-          >
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 w-0.5 bg-white/95 shadow-md ring-1 ring-black/25"
-            />
-            <span
-              data-compare-knob=""
-              aria-hidden="true"
+            <div
+              data-image-compare-before=""
               className={cn(
-                "relative flex size-7 shrink-0 items-center justify-center rounded-full border border-white/75 bg-black/60 text-white shadow-md backdrop-blur-md transition-transform duration-120 ease-out motion-reduce:transition-none",
-                dragging ? "scale-95" : "group-hover/compare:scale-105",
+                "pointer-events-none absolute inset-0 bg-card",
+                dragging
+                  ? "will-change-[clip-path]"
+                  : "transition-[clip-path] duration-150 ease-out motion-reduce:transition-none",
+              )}
+              style={{ clipPath: "inset(0 calc(100% - var(--compare-pos, 50%)) 0 0)" }}
+            >
+              <img
+                src={before.url}
+                alt={before.alt || "Before"}
+                draggable={false}
+                decoding="async"
+                loading="lazy"
+                onLoad={(event) => recordNaturalSize("before", before.url!, event)}
+                onError={() => setBeforeErrorUrl(before.url)}
+                className="block size-full object-contain"
+              />
+            </div>
+            <div
+              ref={handleRef}
+              role="slider"
+              tabIndex={0}
+              aria-label="Before and after comparison"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(position)}
+              aria-valuetext={`${Math.round(position)}% Before, ${100 - Math.round(position)}% After`}
+              onKeyDown={onSliderKeyDown}
+              className={cn(
+                "absolute inset-y-0 z-10 flex w-0 -translate-x-1/2 items-center justify-center outline-hidden focus-visible:[&>[data-compare-knob]]:ring-2 focus-visible:[&>[data-compare-knob]]:ring-white focus-visible:[&>[data-compare-knob]]:ring-inset",
+                !dragging &&
+                  "transition-[left] duration-150 ease-out motion-reduce:transition-none",
+              )}
+              style={{ left: "var(--compare-pos, 50%)" }}
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 w-0.5 bg-white/95 shadow-md ring-1 ring-black/25"
+              />
+              <span
+                data-compare-knob=""
+                aria-hidden="true"
+                className={cn(
+                  "relative flex size-7 shrink-0 items-center justify-center rounded-full border border-white/75 bg-black/65 text-white shadow-md backdrop-blur-md transition-transform duration-120 ease-out motion-reduce:transition-none",
+                  dragging ? "scale-95" : "group-hover/compare:scale-105",
+                )}
+              >
+                <ChevronsLeftRightIcon className="size-3.5" />
+              </span>
+            </div>
+            <span
+              ref={beforePillRef}
+              data-faded={position < 14 ? "true" : "false"}
+              className={cn(
+                PILL_CLASS_NAME,
+                "absolute bottom-2 left-2 z-20 transition-opacity duration-150 motion-reduce:transition-none data-[faded=true]:opacity-0",
               )}
             >
-              <ChevronsLeftRightIcon className="size-3.5" />
+              Before
+            </span>
+            <span
+              ref={afterPillRef}
+              data-faded={position > 86 ? "true" : "false"}
+              className={cn(
+                PILL_CLASS_NAME,
+                "absolute right-2 bottom-2 z-20 transition-opacity duration-150 motion-reduce:transition-none data-[faded=true]:opacity-0",
+              )}
+            >
+              After
             </span>
           </div>
-          <span
-            ref={beforePillRef}
-            data-faded={position < 14 ? "true" : "false"}
-            className={cn(
-              PILL_CLASS_NAME,
-              "absolute bottom-2 left-2 z-10 transition-opacity duration-150 motion-reduce:transition-none data-[faded=true]:opacity-0",
-            )}
-          >
-            Before
-          </span>
-          <span
-            ref={afterPillRef}
-            data-faded={position > 86 ? "true" : "false"}
-            className={cn(
-              PILL_CLASS_NAME,
-              "absolute right-2 bottom-2 z-10 transition-opacity duration-150 motion-reduce:transition-none data-[faded=true]:opacity-0",
-            )}
-          >
-            After
-          </span>
-          {toolbar}
         </div>
       ) : (
         <div
           data-image-compare-side-by-side=""
-          className="relative max-w-[min(100%,30rem)] overflow-hidden rounded-xl border border-border/50 bg-card p-1.5"
+          className="grid w-full grid-cols-1 gap-2 bg-muted/20 p-2 sm:grid-cols-2"
         >
-          <div className="grid grid-cols-2 gap-1.5">
-            {(
-              [
-                { resolved: before, label: "Before", index: 0 as const },
-                { resolved: after, label: "After", index: 1 as const },
-              ] as const
-            ).map(({ resolved, label, index }) => (
-              <MediaActions key={label} source={resolved.actionsSource}>
-                <div className="relative overflow-hidden rounded-lg border border-border/40 bg-background/60">
-                  <img
-                    src={resolved.url!}
-                    alt={resolved.alt || label}
-                    decoding="async"
-                    loading="lazy"
-                    onClick={() => openLightbox(index)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        openLightbox(index);
-                      }
-                    }}
-                    role={props.onImageExpand ? "button" : undefined}
-                    tabIndex={props.onImageExpand ? 0 : undefined}
-                    aria-label={
-                      props.onImageExpand ? `Preview ${resolved.alt || label}` : undefined
+          {(
+            [
+              { resolved: before, label: "Before", index: 0 as const },
+              { resolved: after, label: "After", index: 1 as const },
+            ] as const
+          ).map(({ resolved, label, index }) => (
+            <MediaActions key={label} source={resolved.actionsSource}>
+              <div className="relative flex items-center justify-center overflow-hidden rounded-lg border border-border/50 bg-card">
+                <img
+                  src={resolved.url!}
+                  alt={resolved.alt || label}
+                  decoding="async"
+                  loading="lazy"
+                  onClick={() => openLightbox(index)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      openLightbox(index);
                     }
-                    className={cn(
-                      "block max-h-72 w-full object-contain",
-                      props.onImageExpand && "cursor-zoom-in",
-                    )}
-                  />
-                  <span className={cn(PILL_CLASS_NAME, "absolute bottom-1.5 left-1.5")}>
-                    {label}
-                  </span>
-                </div>
-              </MediaActions>
-            ))}
-          </div>
-          {toolbar}
+                  }}
+                  role={props.onImageExpand ? "button" : undefined}
+                  tabIndex={props.onImageExpand ? 0 : undefined}
+                  aria-label={props.onImageExpand ? `Preview ${resolved.alt || label}` : undefined}
+                  style={{ maxHeight: heightCap }}
+                  className={cn(
+                    "block h-auto w-auto max-w-full object-contain",
+                    props.onImageExpand && "cursor-zoom-in",
+                  )}
+                />
+                <span className={cn(PILL_CLASS_NAME, "absolute bottom-2 left-2 z-10")}>
+                  {label}
+                </span>
+              </div>
+            </MediaActions>
+          ))}
         </div>
       )}
-      {caption ? (
-        <figcaption className="mt-1 max-w-full px-1 text-2xs leading-snug text-muted-foreground break-words">
-          {caption}
-        </figcaption>
-      ) : null}
     </figure>
   );
 }

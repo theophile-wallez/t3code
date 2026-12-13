@@ -65,6 +65,13 @@ describe("ImageCompareSlider", () => {
     expect(slider.getAttribute("aria-valuenow")).toBe("50");
     expect(screen.container.querySelector("figcaption")?.textContent).toBe("dark mode");
 
+    // Controls live in a header bar strictly above the stage so the divider never collides with them.
+    const toolbar = screen.container.querySelector("[data-image-compare-toolbar]") as HTMLElement;
+    const stage = screen.container.querySelector("[data-image-compare-stage]") as HTMLElement;
+    expect(toolbar.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      stage.getBoundingClientRect().top + 1,
+    );
+
     slider.focus();
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
     expect(slider.getAttribute("aria-valuenow")).toBe("60");
@@ -72,7 +79,6 @@ describe("ImageCompareSlider", () => {
     await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
     expect(slider.getAttribute("aria-valuenow")).toBe("59");
 
-    const stage = screen.container.querySelector("[data-image-compare-stage]") as HTMLElement;
     await userEvent.dblClick(stage);
     expect(slider.getAttribute("aria-valuenow")).toBe("50");
 
