@@ -31,8 +31,13 @@ stop its polling, and wrap a page route in `forkFeaturePage(id, Page)`. Backgrou
 
 - Work on the `custom` branch (or a branch from it). It starts from the release tag matching the
   installed app, for example `v0.1.16-nightly.20261210.6004`.
+- `origin` is the public GitHub fork. Whenever you land changes on `custom` (feature, bugfix, or
+  nightly rebase), verify locally (tests, typecheck, lint, build), check that no private,
+  org-specific, or secret strings and no work email addresses slipped into the diff or commit
+  metadata (`git log origin/custom..custom`), then push `custom` to `origin` with
+  `agent-push custom` (or `git push --force-with-lease origin custom` after a rebase).
 - `upstream` is `pingdotgg/t3code`, with pushing turned off. Never push to it, never open PRs
-  against it. Commit fork changes locally on `custom` with a clear message.
+  against it.
 
 ## How the user sees your change (hot reload)
 
@@ -68,8 +73,10 @@ Org-specific and personal integration settings (GitHub org filter, CI/lgtm check
 
 When the desktop app updates (`t3 --version`, or About T3 Code), follow "Keep your fork up to
 date" in `docs/user/custom-frontends.md`: fetch upstream tags, rebase `custom` onto
-`v<installed version>`, run `vp i`, typecheck, then restart the Vite service (`launchctl kickstart -k gui/$UID/com.user.t3code-frontend`). Keep this file and
-the fork's commits; report conflicts you resolved.
+`v<installed version>`, run `vp i`, typecheck, restart the Vite service
+(`launchctl kickstart -k gui/$UID/com.user.t3code-frontend`), then check for private/org/secret
+leaks and push `custom` to `origin` (`agent-push custom`, or `git push --force-with-lease origin custom`).
+Keep this file and the fork's commits; report conflicts you resolved.
 
 ## Recovery
 
