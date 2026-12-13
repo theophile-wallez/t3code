@@ -23,7 +23,7 @@ export function DotAutonomyPicker(props: {
   readonly disabled?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label="Autonomy" className="grid gap-1.5">
+    <div role="radiogroup" aria-label="Autonomy" className="grid min-w-0 grid-cols-1 gap-1.5">
       {LEVELS.map((level) => (
         <button
           key={level}
@@ -33,12 +33,14 @@ export function DotAutonomyPicker(props: {
           disabled={props.disabled}
           onClick={() => props.onChange(level)}
           className={cn(
-            "grid cursor-pointer gap-0.5 rounded-lg border px-3 py-2 text-left outline-hidden transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60",
+            "grid min-w-0 grid-cols-1 cursor-pointer gap-0.5 rounded-lg border px-3 py-2 text-left outline-hidden transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60",
             props.value === level && "border-primary bg-primary/6",
           )}
         >
-          <span className="text-sm font-medium">{DOT_AUTONOMY[level].label}</span>
-          <span className="text-xs text-muted-foreground">{DOT_AUTONOMY[level].summary}</span>
+          <span className="text-sm font-medium wrap-anywhere">{DOT_AUTONOMY[level].label}</span>
+          <span className="text-xs text-muted-foreground wrap-anywhere">
+            {DOT_AUTONOMY[level].summary}
+          </span>
         </button>
       ))}
     </div>
@@ -160,14 +162,14 @@ export function DotAutonomyPanel(props: {
 
   const live = pump?.enabled && pump.configured;
   return (
-    <section className="grid content-start gap-3">
+    <section className="grid min-w-0 grid-cols-1 content-start gap-3">
       <h2 className="text-sm font-semibold">How {props.name} stays awake</h2>
       {props.heartbeat ? (
-        <div className="flex items-center gap-2.5 rounded-xl border bg-card px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5 rounded-xl border bg-card px-3 py-2.5">
           <HeartPulseIcon className="size-4 shrink-0 text-destructive-foreground" />
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-medium">Heartbeat</span>
-            <span className="block truncate text-xs text-muted-foreground">
+            <span className="block text-xs text-muted-foreground wrap-anywhere">
               {scheduleLabel(
                 props.heartbeat.schedule,
                 timestampFormat,
@@ -192,8 +194,8 @@ export function DotAutonomyPanel(props: {
           />
         </div>
       ) : null}
-      <div className="grid gap-2 rounded-xl border bg-card px-3 py-2.5">
-        <div className="flex items-center gap-2.5">
+      <div className="grid min-w-0 grid-cols-1 gap-2 rounded-xl border bg-card px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
           <RadioIcon
             className={cn(
               "size-4 shrink-0",
@@ -202,7 +204,7 @@ export function DotAutonomyPanel(props: {
           />
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-medium">Live events</span>
-            <span className="block truncate text-xs text-muted-foreground">
+            <span className="block text-xs text-muted-foreground wrap-anywhere">
               {!liveEvents
                 ? "Turned off in Settings → Fork features"
                 : pump === null
@@ -260,16 +262,21 @@ export function DotAutonomyPanel(props: {
           </div>
         ) : null}
         {pump?.lastError ? (
-          <p className="text-xs text-warning-foreground">{pump.lastError}</p>
+          <p className="text-xs wrap-anywhere text-warning-foreground">{pump.lastError}</p>
         ) : null}
         {pump && pump.recent.length > 0 ? (
-          <ul className="m-0 grid list-none gap-1 border-t p-0 pt-2">
+          <ul className="m-0 grid min-w-0 list-none grid-cols-1 gap-1 border-t p-0 pt-2">
             {pump.recent.slice(0, 5).map((event) => (
-              <li key={event.id} className="flex gap-2 text-xs">
+              <li key={event.id} className="flex min-w-0 gap-2 text-xs">
                 <span className="shrink-0 tabular-nums text-muted-foreground">
                   {relativeAgo(event.at, now)}
                 </span>
-                <span className={cn("min-w-0", event.delivered ? "" : "text-muted-foreground")}>
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 wrap-anywhere",
+                    event.delivered ? "" : "text-muted-foreground",
+                  )}
+                >
                   <ChatMarkdown text={event.text} cwd={undefined} inline />
                 </span>
               </li>
