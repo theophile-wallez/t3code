@@ -98,7 +98,7 @@ function checkedBody(body: unknown) {
 
 async function editable(dir: string, id: string) {
   const draft = await readDraft(dir, id);
-  if (!draft) throw draftError("No such draft", 404);
+  if (!draft) throw draftError(`No such draft (${id || "missing id"})`, 404);
   if (!isEditable(draft)) throw draftError(`The draft is already ${draft.status}`, 409);
   return draft;
 }
@@ -120,7 +120,7 @@ export async function discardDraft(dir: string, id: string, now: number) {
 
 export async function restoreDraft(dir: string, id: string, now: number) {
   const draft = await readDraft(dir, id);
-  if (!draft) throw draftError("No such draft", 404);
+  if (!draft) throw draftError(`No such draft (${id || "missing id"})`, 404);
   if (draft.status !== "discarded") throw draftError(`The draft is ${draft.status}`, 409);
   const next = { ...draft, status: "draft" as const, updatedAt: now };
   await writeDraft(dir, next);
@@ -330,7 +330,7 @@ export function forkDotDraftsPlugin(): Plugin {
               if (action === "restore") {
                 return send(response, { draft: await restoreDraft(DRAFTS_DIR, id, now) });
               }
-              send(response, { error: "Unknown action" }, 404);
+              send(response, { error: `Unknown draft action: ${action || "(empty)"}` }, 404);
             } catch (error) {
               send(
                 response,

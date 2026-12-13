@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import type { ForkClientConfig } from "../../vite/forkConfig";
+import { forkPost } from "../forkFeatures/forkPost";
 
 // Fork-only: reads browser-safe fork configuration from the Vite dev server (`/__fork/config.json`),
 // cached in localStorage so the board and sidebar open with the right orgs and Linear team keys
@@ -121,14 +122,7 @@ export async function refreshForkConfig(force = false): Promise<void> {
 export async function saveForkConfig(
   patch: Partial<Pick<ForkClientConfig, "github" | "slack" | "linear">>,
 ): Promise<ForkClientConfig> {
-  const response = await fetch(ENDPOINT, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-fork-action": "1",
-    },
-    body: JSON.stringify(patch),
-  });
+  const response = await forkPost(ENDPOINT, patch);
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `Failed to save fork config (${response.status})`);

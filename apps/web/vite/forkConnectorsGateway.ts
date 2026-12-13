@@ -20,8 +20,15 @@ export async function openConnectorSession(connector: "slack" | "linear" | "goog
   if (!gatewayUrl) throw new Error("Connectors gateway is not configured");
   let headers: Record<string, string> = {};
   if (headersHelper) {
-    const { stdout } = await run(expandHome(headersHelper), { timeout: 10_000 });
-    headers = JSON.parse(stdout) as Record<string, string>;
+    try {
+      const { stdout } = await run(expandHome(headersHelper), { timeout: 10_000 });
+      headers = JSON.parse(stdout) as Record<string, string>;
+    } catch (error) {
+      throw new Error(
+        `${connector} gateway headersHelper failed: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
   }
   const url = `${gatewayUrl}/${connector}/mcp`;
   const post = (body: unknown, session?: string) =>
@@ -45,7 +52,12 @@ export async function openConnectorSession(connector: "slack" | "linear" | "goog
       clientInfo: { name: "t3-sidebar", version: "1" },
     },
   });
-  if (!init.ok) throw new Error(`${connector} gateway answered ${init.status}`);
+  if (!init.ok) {
+    const detail = (await init.text().catch(() => "")).trim().slice(0, 200);
+    throw new Error(
+      `${connector} gateway answered ${init.status} on initialize${detail ? `: ${detail}` : ""}`,
+    );
+  }
   const session = init.headers.get("mcp-session-id") ?? undefined;
   await init.text();
   await post({ jsonrpc: "2.0", method: "notifications/initialized" }, session);
@@ -57,6 +69,12 @@ export async function openConnectorSession(connector: "slack" | "linear" | "goog
       { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } },
       session,
     );
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => "")).trim().slice(0, 200);
+      throw new Error(
+        `${connector} gateway answered ${response.status} on ${name}${detail ? `: ${detail}` : ""}`,
+      );
+    }
     const answer = (await response.json()) as {
       result?: { content?: Array<{ text?: string }>; isError?: boolean };
       error?: { message?: string };

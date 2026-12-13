@@ -21,6 +21,7 @@ import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { forkBoardPullRequestsPlugin } from "./vite/forkBoardPullRequests";
 import { forkConfigPlugin } from "./vite/forkConfig";
 import { forkIntegrationsStatusPlugin } from "./vite/forkConnectorsGateway";
+import { forkDesktopActionsPlugin } from "./vite/forkDesktopActions";
 import { forkDotDraftsPlugin } from "./vite/forkDotDrafts";
 import { forkDotPumpPlugin } from "./vite/forkDotPump";
 import { forkFeaturesPlugin } from "./vite/forkFeatures";
@@ -424,6 +425,7 @@ export default defineConfig(({ command, mode }) => {
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       desktopFrontendPlugin(),
+      forkDesktopActionsPlugin(),
       forkConfigPlugin(),
       forkSlackPullRequestsPlugin(),
       forkBoardPullRequestsPlugin(),
