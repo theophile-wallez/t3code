@@ -1,5 +1,11 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
 import { linearKeyMatches } from "../references/references.logic";
+import {
+  classifyMarkdownImageSource,
+  normalizeMarkdownLinkDestination,
+  type MarkdownImageSource,
+} from "@t3tools/shared/markdownLinks";
+import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 import type {
   ChatAttachment,
@@ -49,7 +55,10 @@ function firstSentence(text: string) {
       .split("\n")
       .find((each) => each.trim())
       ?.trim() ?? "";
-  const plain = line.replace(/^[#>*\-\s]+/, "").replace(/[*_`]/g, "");
+  const plain = stripFormatting(line.replace(/^[#>*\-\s]+/, "")).replace(
+    MARKDOWN_IMAGE,
+    (_, alt: string) => dotImageLabel(alt),
+  );
   return plain.length > 120 ? `${plain.slice(0, 117)}...` : plain;
 }
 
@@ -1006,20 +1015,53 @@ export function typingDelayMs(input: {
   return Math.max(0, TYPING_DELAY_MS - elapsed);
 }
 
-/** A dot message as plain text: Markdown links stay, formatting goes, line breaks hold. */
+const MARKDOWN_DESTINATION_BODY = String.raw`(?:<[^>\n]+>|(?:[^\s()\n]|\([^\s()\n]*\))+)`;
+const MARKDOWN_TITLE = String.raw`(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?`;
+const MARKDOWN_DESTINATION = new RegExp(
+  String.raw`\]\(${MARKDOWN_DESTINATION_BODY}${MARKDOWN_TITLE}\)`,
+  "g",
+);
+const MARKDOWN_IMAGE = new RegExp(
+  String.raw`!\[([^\]\n]*)\]\((${MARKDOWN_DESTINATION_BODY})${MARKDOWN_TITLE}\)`,
+  "g",
+);
+
+/** Short plain-text stand-in for a Markdown image in notifications and compact quotes. */
+export function dotImageLabel(alt: string): string {
+  const clean = alt.trim();
+  return clean ? `[${clean}]` : "[image]";
+}
+
+/** A dot message as plain text: Markdown links and image destinations stay intact, formatting goes, line breaks hold. */
 function stripFormatting(text: string) {
-  return text
+  const mark = String.fromCharCode(0xe000);
+  let sentinel = mark;
+  while (text.includes(sentinel)) sentinel += mark;
+  const destinations: Array<string> = [];
+  const masked = text.replace(MARKDOWN_DESTINATION, (match) => {
+    const index = destinations.length;
+    destinations.push(match);
+    return `${sentinel}${index}${sentinel}`;
+  });
+  const unmasked = masked
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^\s*[-*+]\s+/gm, "• ")
     .replace(/(\*\*|__)(.+?)\1/g, "$2")
     .replace(/(^|[\s(])[*_]([^*_\n]+)[*_](?=[\s).,!?:;]|$)/gm, "$1$2")
     .replace(/`([^`\n]+)`/g, "$1");
+  if (destinations.length === 0) return unmasked;
+  const escaped = sentinel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return unmasked.replace(
+    new RegExp(`${escaped}(\\d+)${escaped}`, "g"),
+    (_, index: string) => destinations[Number(index)] ?? "",
+  );
 }
 
-/** For the system's notifications, which show plain text: links read as their labels. */
+/** For the system's notifications, which show plain text: links read as their labels, images as `[caption]`. */
 export function notificationText(text: string) {
   return stripFormatting(text)
-    .replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, "$1")
+    .replace(MARKDOWN_IMAGE, (_, alt: string) => dotImageLabel(alt))
+    .replace(/\[([^\]\n]+)\]\((?:<[^>\n]+>|[^\s)]+)\)/g, "$1")
     .replace(/t3-thread:\/\/\S+/g, "a session")
     .replace(/\s+/g, " ")
     .trim();
@@ -1028,6 +1070,8 @@ export function notificationText(text: string) {
 export function plainText(text: string) {
   return stripFormatting(text).replace(/\n/g, "  \n");
 }
+
+export type DotImageSource = Exclude<MarkdownImageSource, { readonly _tag: "Blocked" }>;
 
 export type DotSegment =
   | { readonly kind: "text"; readonly text: string }
@@ -1040,21 +1084,81 @@ export type DotSegment =
       readonly number: number;
     }
   | { readonly kind: "linear"; readonly id: string; readonly url: string | null }
-  /** A T3 thread; `label` is the link's written text, null for a bare link. */
   /** Something attached from T3's composer: a reply, a file, a terminal selection… */
   | { readonly kind: "context"; readonly label: string; readonly url: string }
+  /** A T3 thread; `label` is the link's written text, null for a bare link. */
   | {
       readonly kind: "thread";
       readonly label: string | null;
       readonly url: string;
       readonly link: ThreadLink;
+    }
+  | {
+      readonly kind: "image";
+      readonly alt: string;
+      readonly src: string;
+      readonly source: DotImageSource;
     };
 
-const LINK =
-  /!?\[([^\]\n]+)\]\(((?:https?|t3-thread|t3-context):\/\/[^\s)]+)\)|((?:https?|t3-thread):\/\/[^\s<>()]*[^\s<>().,!?:;'"])/g;
+export type DotImageSegment = Extract<DotSegment, { readonly kind: "image" }>;
+
+export type DotBubbleBlock =
+  | { readonly kind: "text"; readonly segments: ReadonlyArray<DotSegment> }
+  | { readonly kind: "images"; readonly images: ReadonlyArray<DotImageSegment> };
+
+const TOKEN = new RegExp(
+  [
+    String.raw`!\[([^\]\n]*)\]\((${MARKDOWN_DESTINATION_BODY})${MARKDOWN_TITLE}\)`,
+    String.raw`\[([^\]\n]+)\]\(((?:https?|t3-thread|t3-context):\/\/[^\s)]+)\)`,
+    String.raw`((?:https?|t3-thread):\/\/[^\s<>()]*[^\s<>().,!?:;'"])`,
+  ].join("|"),
+  "g",
+);
 const PULL_REQUEST = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/?#]\S*)?$/;
 const LINEAR_ISSUE =
   /^https:\/\/linear\.app\/[\w-]+\/issue\/([A-Z][A-Z0-9]{1,9}-\d{1,6})(?:[/?#]\S*)?$/;
+
+function dotImageSource(rawDest: string, cwd: string | null): DotImageSource | null {
+  const classified = classifyMarkdownImageSource(rawDest, cwd);
+  if (classified._tag === "WorkspaceFile") {
+    return mediaKindFromPath(classified.path) === "image" ? classified : null;
+  }
+  if (classified._tag === "Direct") {
+    if (!/^https?:\/\//i.test(classified.uri)) return null;
+    if (PULL_REQUEST.test(classified.uri) || LINEAR_ISSUE.test(classified.uri)) return null;
+    const kind = mediaKindFromPath(classified.uri);
+    return kind === null || kind === "image" ? classified : null;
+  }
+  return null;
+}
+
+function pushSegments(target: Array<DotSegment>, incoming: ReadonlyArray<DotSegment>) {
+  for (const segment of incoming) {
+    const previous = target.at(-1);
+    if (segment.kind === "text" && previous?.kind === "text") {
+      target[target.length - 1] = { kind: "text", text: previous.text + segment.text };
+    } else {
+      target.push(segment);
+    }
+  }
+}
+
+function pushLinkSegment(target: Array<DotSegment>, label: string, url: string) {
+  const pull = PULL_REQUEST.exec(url);
+  const issue = LINEAR_ISSUE.exec(url);
+  const thread = parseThreadLinkHref(url);
+  target.push(
+    url.startsWith("t3-context:")
+      ? { kind: "context", label, url }
+      : thread
+        ? { kind: "thread", label: label === url ? null : label, url, link: thread }
+        : pull
+          ? { kind: "pr", label, url, repo: pull[1] ?? "", number: Number(pull[2]) }
+          : issue && (label === url || label === issue[1])
+            ? { kind: "linear", id: issue[1] ?? "", url }
+            : { kind: "link", label, url },
+  );
+}
 
 /** My message answering one of the dot's bubbles: a quote it reads as what I reply to. */
 export function withReply(quote: string | null, text: string) {
@@ -1125,31 +1229,120 @@ export function usualRepo(texts: ReadonlyArray<string>) {
   return [...counts].toSorted((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
-/** A bubble as text and links, so the chat can draw GitHub pull requests as live chips. */
-export function dotSegments(text: string, repo: string | null = null): Array<DotSegment> {
+/** A bubble as text, links, chips and images. */
+export function dotSegments(
+  text: string,
+  repo: string | null = null,
+  cwd: string | null = null,
+): Array<DotSegment> {
   const clean = stripFormatting(text);
   const segments: Array<DotSegment> = [];
   let from = 0;
-  for (const match of clean.matchAll(LINK)) {
-    if (match.index > from) segments.push(...bareReferences(clean.slice(from, match.index), repo));
-    const url = match[2] ?? match[3] ?? "";
-    const label = match[1] ?? url;
-    const pull = PULL_REQUEST.exec(url);
-    const issue = LINEAR_ISSUE.exec(url);
-    const thread = parseThreadLinkHref(url);
-    segments.push(
-      url.startsWith("t3-context:")
-        ? { kind: "context", label, url }
-        : thread
-          ? { kind: "thread", label: label === url ? null : label, url, link: thread }
-          : pull
-            ? { kind: "pr", label, url, repo: pull[1] ?? "", number: Number(pull[2]) }
-            : issue && (label === url || label === issue[1])
-              ? { kind: "linear", id: issue[1] ?? "", url }
-              : { kind: "link", label, url },
-    );
+  for (const match of clean.matchAll(TOKEN)) {
+    if (match.index > from) {
+      pushSegments(segments, bareReferences(clean.slice(from, match.index), repo));
+    }
+    const imageDest = match[2];
+    if (imageDest !== undefined) {
+      const alt = match[1] ?? "";
+      const dest = normalizeMarkdownLinkDestination(imageDest);
+      if (dest.startsWith("t3-context://")) {
+        segments.push({ kind: "context", label: alt || dest, url: dest });
+      } else {
+        const source = dotImageSource(imageDest, cwd);
+        if (source !== null) {
+          segments.push({ kind: "image", alt, src: dest, source });
+        } else if (/^(?:https?|t3-thread):\/\//i.test(dest)) {
+          pushLinkSegment(segments, alt || dest, dest);
+        } else {
+          pushSegments(segments, bareReferences(match[0], repo));
+        }
+      }
+    } else {
+      const url = match[4] ?? match[5] ?? "";
+      const label = match[3] ?? url;
+      pushLinkSegment(segments, label, url);
+    }
     from = match.index + match[0].length;
   }
-  if (from < clean.length) segments.push(...bareReferences(clean.slice(from), repo));
+  if (from < clean.length) pushSegments(segments, bareReferences(clean.slice(from), repo));
   return segments;
+}
+
+function isWhitespaceOnly(segments: ReadonlyArray<DotSegment>) {
+  return segments.every((segment) => segment.kind === "text" && segment.text.trim().length === 0);
+}
+
+function trimTextBlock(segments: ReadonlyArray<DotSegment>, edge: "start" | "end" | "both") {
+  const copy = [...segments];
+  if (edge === "start" || edge === "both") {
+    while (copy.length > 0 && copy[0]?.kind === "text") {
+      const trimmed = copy[0].text.replace(/^\s+/, "");
+      if (trimmed.length === 0) {
+        copy.shift();
+      } else {
+        copy[0] = { kind: "text", text: trimmed };
+        break;
+      }
+    }
+  }
+  if (edge === "end" || edge === "both") {
+    while (copy.length > 0) {
+      const last = copy[copy.length - 1];
+      if (last?.kind !== "text") break;
+      const trimmed = last.text.replace(/\s+$/, "");
+      if (trimmed.length === 0) {
+        copy.pop();
+      } else {
+        copy[copy.length - 1] = { kind: "text", text: trimmed };
+        break;
+      }
+    }
+  }
+  return copy;
+}
+
+/** Splits a bubble's segments into text paragraphs and image groups, trimming whitespace around images. */
+export function dotBubbleBlocks(segments: ReadonlyArray<DotSegment>): Array<DotBubbleBlock> {
+  if (!segments.some((segment) => segment.kind === "image")) {
+    return segments.length > 0 ? [{ kind: "text", segments }] : [];
+  }
+  const blocks: Array<DotBubbleBlock> = [];
+  let pendingText: Array<DotSegment> = [];
+  let pendingImages: Array<DotImageSegment> = [];
+  let seenImage = false;
+
+  const flushText = (edge: "start" | "end" | "both") => {
+    if (pendingText.length === 0) return;
+    const trimmed = trimTextBlock(pendingText, edge);
+    pendingText = [];
+    if (trimmed.length > 0) blocks.push({ kind: "text", segments: trimmed });
+  };
+
+  const flushImages = () => {
+    if (pendingImages.length === 0) return;
+    blocks.push({ kind: "images", images: pendingImages });
+    pendingImages = [];
+  };
+
+  for (const segment of segments) {
+    if (segment.kind === "image") {
+      if (isWhitespaceOnly(pendingText)) {
+        pendingText = [];
+      } else {
+        flushImages();
+        flushText(seenImage ? "both" : "end");
+      }
+      pendingImages.push(segment);
+      seenImage = true;
+    } else if (pendingImages.length > 0 && segment.kind === "text" && segment.text.trim() === "") {
+      pendingText.push(segment);
+    } else {
+      if (pendingImages.length > 0) flushImages();
+      pendingText.push(segment);
+    }
+  }
+  if (pendingImages.length > 0) flushImages();
+  if (!isWhitespaceOnly(pendingText)) flushText(seenImage ? "start" : "both");
+  return blocks;
 }

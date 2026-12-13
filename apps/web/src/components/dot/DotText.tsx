@@ -1,9 +1,20 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only Pip UI, English only */
-import { createContext, useContext } from "react";
+import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
+import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import { createContext, useContext, type ReactNode } from "react";
 
+import {
+  ChatMarkdownAssetImage,
+  ChatMarkdownImage,
+  ChatMarkdownImageFallback,
+  markdownImageCopy,
+} from "../chat/ChatMarkdownMedia";
+import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
 import { MarkdownExternalLinkContent } from "../chat/MarkdownExternalLink";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
+import type { MediaActionSource } from "../media/MediaActions";
+import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 import { openOutside, useReferenceThread } from "../references/ReferenceCards";
 import {
   CHIP_CLASS_NAME,
@@ -16,7 +27,13 @@ import {
 } from "../references/ReferenceChips";
 import { useLinearIssue, usePullRequestChip } from "../references/referenceHooks";
 import { labelIsReference, parseReferenceLink } from "../references/references.logic";
-import { dotSegments, type DotSegment } from "./dot.logic";
+import {
+  dotImageLabel,
+  dotSegments,
+  type DotBubbleBlock,
+  type DotImageSegment,
+  type DotSegment,
+} from "./dot.logic";
 
 /** Pip's words as plain text, with links, and pull requests as chips that show their CI. */
 /** The repo a chat's bare `#123`s belong to, from the PR links it has. */
@@ -25,20 +42,72 @@ export const DotRepoContext = createContext<string | null>(null);
 export function DotText(props: { readonly text: string; readonly compact?: boolean }) {
   const compact = props.compact === true;
   const repo = useContext(DotRepoContext);
+  return <DotSegmentsView segments={dotSegments(props.text, repo)} compact={compact} />;
+}
+
+export function DotBubbleContent(props: {
+  readonly blocks: ReadonlyArray<DotBubbleBlock>;
+  readonly cwd?: string | undefined;
+  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
+}) {
+  if (props.blocks.length === 0) return null;
+  if (props.blocks.length === 1 && props.blocks[0]?.kind === "text") {
+    return (
+      <p className="leading-relaxed">
+        <DotSegmentsView segments={props.blocks[0].segments} compact={false} />
+      </p>
+    );
+  }
   return (
-    <span className={compact ? undefined : "whitespace-pre-wrap break-words"}>
-      {keyed(dotSegments(props.text, repo)).map(({ key, segment }) => (
-        <DotSegmentView key={key} segment={segment} compact={compact} />
+    <div className="flex flex-col gap-2">
+      {props.blocks.map((block, index) =>
+        block.kind === "text" ? (
+          // oxlint-disable-next-line react/no-array-index-key -- ordered static segments within one bubble
+          <p key={`text:${index}`} className="leading-relaxed">
+            <DotSegmentsView segments={block.segments} compact={false} />
+          </p>
+        ) : (
+          // oxlint-disable-next-line react/no-array-index-key -- ordered static image groups within one bubble
+          <div key={`images:${index}`} className="flex flex-col gap-2">
+            {keyed(block.images).map(({ key, segment }) => (
+              <DotBubbleImage
+                key={key}
+                segment={segment}
+                cwd={props.cwd}
+                onImageExpand={props.onImageExpand}
+              />
+            ))}
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
+function DotSegmentsView(props: {
+  readonly segments: ReadonlyArray<DotSegment>;
+  readonly compact: boolean;
+}) {
+  return (
+    <span className={props.compact ? undefined : "whitespace-pre-wrap break-words"}>
+      {keyed(props.segments).map(({ key, segment }) => (
+        <DotSegmentView key={key} segment={segment} compact={props.compact} />
       ))}
     </span>
   );
 }
 
-function keyed(segments: ReadonlyArray<DotSegment>) {
+function keyed<T extends DotSegment>(segments: ReadonlyArray<T>) {
   const seen = new Map<string, number>();
   return segments.map((segment) => {
     const base =
-      segment.kind === "text" ? segment.text : segment.kind === "linear" ? segment.id : segment.url;
+      segment.kind === "text"
+        ? segment.text
+        : segment.kind === "linear"
+          ? segment.id
+          : segment.kind === "image"
+            ? segment.src
+            : segment.url;
     const count = seen.get(base) ?? 0;
     seen.set(base, count + 1);
     return { key: `${base}:${count}`, segment };
@@ -48,6 +117,13 @@ function keyed(segments: ReadonlyArray<DotSegment>) {
 function DotSegmentView(props: { readonly segment: DotSegment; readonly compact: boolean }) {
   const { segment } = props;
   if (segment.kind === "text") return segment.text;
+  if (segment.kind === "image") {
+    return (
+      <span className="rounded-md bg-current/10 px-1.5 py-px font-medium">
+        {dotImageLabel(segment.alt)}
+      </span>
+    );
+  }
   if (segment.kind === "pr")
     return <DotPullRequestChip segment={segment} compact={props.compact} />;
   if (segment.kind === "linear") return <DotLinearChip segment={segment} compact={props.compact} />;
@@ -98,6 +174,81 @@ function DotSegmentView(props: { readonly segment: DotSegment; readonly compact:
         segment.label
       )}
     </a>
+  );
+}
+
+const DOT_IMAGE_CLASS_NAME =
+  "block max-h-80 max-w-full rounded-xl border border-border/50 bg-background/60 object-contain";
+
+function DotBubbleImage(props: {
+  readonly segment: DotImageSegment;
+  readonly cwd?: string | undefined;
+  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
+}) {
+  const { segment } = props;
+  const thread = useReferenceThread();
+  const caption = segment.alt.trim();
+  const copyMarkdown = markdownImageCopy(segment.alt, segment.src, undefined);
+
+  let media: ReactNode;
+  if (segment.source._tag === "Direct") {
+    const mediaSrc = resolveProtocolRelativeMediaUrl(segment.source.uri);
+    const originalUrl =
+      resolveExternalWebLinkHost(segment.source.uri) !== null ? segment.source.uri : undefined;
+    const reference = mediaUrlReference(segment.source.uri);
+    const actionsSource: MediaActionSource = {
+      kind: "image",
+      name: caption || "image",
+      src: mediaSrc,
+      ...(reference ? { reference } : {}),
+    };
+    media = (
+      <ChatMarkdownImage
+        key={mediaSrc}
+        src={mediaSrc}
+        alt={segment.alt}
+        copyMarkdown={copyMarkdown}
+        standalone
+        className={DOT_IMAGE_CLASS_NAME}
+        actionsSource={actionsSource}
+        originalUrl={originalUrl}
+        onImageExpand={props.onImageExpand}
+      />
+    );
+  } else if (thread !== null) {
+    media = (
+      <ChatMarkdownAssetImage
+        environmentId={thread.environmentId}
+        resource={{
+          _tag: "media-file",
+          threadId: thread.threadId,
+          path: segment.source.path,
+          ...(segment.source.relative ? { hostOnly: true as const } : {}),
+        }}
+        alt={segment.alt}
+        copyMarkdown={copyMarkdown}
+        srcFragment={markdownImageSourceFragment(segment.src)}
+        standalone
+        maxHeightRem={20}
+        framed={false}
+        className={DOT_IMAGE_CLASS_NAME}
+        workspaceRoot={props.cwd}
+        onImageExpand={props.onImageExpand}
+      />
+    );
+  } else {
+    media = <ChatMarkdownImageFallback alt={segment.alt} copyMarkdown={copyMarkdown} />;
+  }
+
+  return (
+    <figure className="m-0 flex min-w-0 max-w-full flex-col [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
+      {media}
+      {caption ? (
+        <figcaption className="mt-1 max-w-full px-1 text-2xs leading-snug text-muted-foreground break-words">
+          {caption}
+        </figcaption>
+      ) : null}
+    </figure>
   );
 }
 

@@ -1,6 +1,6 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { MessageId, type ChatAttachment } from "@t3tools/contracts";
 import {
@@ -10,7 +10,7 @@ import {
   ReplyIcon,
   SettingsIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { ComposerHandleContext } from "../../composerHandleContext";
@@ -29,6 +29,8 @@ import ChatMarkdown from "../ChatMarkdown";
 import ChatView from "../ChatView";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
+import { openExpandedImagePreview } from "../chat/ExpandedImageDialog";
+import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { ComposerDictationOff, FollowUpBehaviorOverride } from "../chat/followUpBehaviorOverride";
 import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
 import { Button } from "../ui/button";
@@ -41,10 +43,12 @@ import { DotHatch } from "./DotHatch";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
 import { PullRequestRollup } from "../references/ReferenceSummary";
-import { DotRepoContext, DotText } from "./DotText";
+import { DotBubbleContent, DotRepoContext, DotText } from "./DotText";
 import {
   buildDotChat,
   CHARTER_VERSION,
+  dotBubbleBlocks,
+  dotSegments,
   plainText,
   routineEmoji,
   splitReply,
@@ -135,10 +139,15 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
       void actions.upgrade(dot, state.jobs, state.shell?.modelSelection ?? null);
   }, [outdated, ready, actions, dot, state.jobs, state.shell?.modelSelection]);
 
+  const threadRef = scopeThreadRef(dot.environmentId, dot.threadId);
+  const threadKey = scopedThreadKey(threadRef);
+  const expandImage = (preview: ExpandedImagePreview) =>
+    openExpandedImagePreview(threadKey, preview, true);
+
   const openThread = () =>
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(dot.environmentId, dot.threadId)),
+      params: buildThreadRouteParams(threadRef),
     });
 
   /** Cites the bubble itself, so the dot knows which of its messages I answer. */
@@ -220,6 +229,7 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
             openedAt={openedAt}
             onRetry={(text) => void actions.ask(dot, text)}
             onReply={replyEnabled ? reply : undefined}
+            onImageExpand={expandImage}
           />
         )}
 
@@ -352,6 +362,7 @@ function ChatItems(props: {
   readonly openedAt: number;
   readonly onRetry: (text: string) => void;
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
+  readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
   return props.items.map((item, index) => {
@@ -381,6 +392,7 @@ function ChatItems(props: {
             openedAt={props.openedAt}
             onRetry={props.onRetry}
             onReply={props.onReply}
+            onImageExpand={props.onImageExpand}
           />
         )}
       </div>
@@ -399,6 +411,7 @@ function ChatItem(props: {
   readonly openedAt: number;
   readonly onRetry: (text: string) => void;
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
+  readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const { item, dot } = props;
   const [showMore, setShowMore] = useState(false);
@@ -465,7 +478,7 @@ function ChatItem(props: {
       return <TypingBubble dot={dot} since={item.since} openedAt={props.openedAt} />;
     case "dot":
       return (
-        <div className="grid gap-0.5">
+        <div className="grid gap-0.5" data-image-gallery>
           {item.source ? (
             <p className="mb-0.5 pl-10 text-2xs text-muted-foreground">
               {routineEmoji(item.source)} {item.source}
@@ -492,19 +505,26 @@ function ChatItem(props: {
                   : () => props.onReply?.(bubble, item.response as DotResponse)
               }
             >
-              <Bubble ping={item.level === "ping"}>
-                <p className="leading-relaxed">
-                  <DotText text={bubble} />
-                </p>
-                <PullRequestRollup text={bubble} className="mt-1.5" />
-              </Bubble>
+              <DotBubble
+                text={bubble}
+                ping={item.level === "ping"}
+                cwd={props.cwd}
+                onImageExpand={props.onImageExpand}
+              />
             </DotRow>
           ))}
           {item.more ? (
             showMore ? (
               <DotRow dot={dot}>
                 <Bubble ping={false}>
-                  <ChatMarkdown text={plainText(item.more)} cwd={props.cwd} />
+                  <div className="[&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
+                    <ChatMarkdown
+                      text={plainText(item.more)}
+                      cwd={props.cwd}
+                      threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
+                      onImageExpand={props.onImageExpand}
+                    />
+                  </div>
                 </Bubble>
               </DotRow>
             ) : (
@@ -610,11 +630,33 @@ function DotRow(props: {
   );
 }
 
-function Bubble(props: { readonly ping: boolean; readonly children: React.ReactNode }) {
+function DotBubble(props: {
+  readonly text: string;
+  readonly ping: boolean;
+  readonly cwd: string | undefined;
+  readonly onImageExpand: (preview: ExpandedImagePreview) => void;
+}) {
+  const repo = useContext(DotRepoContext);
+  const blocks = dotBubbleBlocks(dotSegments(props.text, repo, props.cwd));
+  const mediaOnly = blocks.length > 0 && blocks.every((block) => block.kind === "images");
+  return (
+    <Bubble ping={props.ping} mediaOnly={mediaOnly}>
+      <DotBubbleContent blocks={blocks} cwd={props.cwd} onImageExpand={props.onImageExpand} />
+      <PullRequestRollup text={props.text} className="mt-1.5" />
+    </Bubble>
+  );
+}
+
+function Bubble(props: {
+  readonly ping: boolean;
+  readonly mediaOnly?: boolean;
+  readonly children: React.ReactNode;
+}) {
   return (
     <div
       className={cn(
-        "w-fit max-w-full rounded-3xl rounded-bl-lg bg-foreground/8 px-3.5 py-2 text-sm [&_p]:my-0",
+        "w-fit max-w-full rounded-3xl rounded-bl-lg bg-foreground/8 text-sm [&_p]:my-0",
+        props.mediaOnly ? "rounded-2xl rounded-bl-lg p-1.5" : "px-3.5 py-2",
         props.ping && "bg-warning/14",
       )}
     >
