@@ -69,6 +69,13 @@ export const FORK_FEATURES = [
     description: "Pip's toasts show sessions, PRs and Linear issues as chips, not plain text.",
   },
   {
+    id: "pipLiveWorkers",
+    group: "pip",
+    parent: "pip",
+    title: "Live workers strip",
+    description: "Pinned strip at the top of Pip's chat showing active and queued worker sessions.",
+  },
+  {
     id: "sidebarSlackInbox",
     group: "sidebar",
     title: "Slack inbox",
