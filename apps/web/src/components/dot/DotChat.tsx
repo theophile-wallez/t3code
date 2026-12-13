@@ -75,7 +75,7 @@ export function DotPage() {
   const state = useDot();
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 flex-1 flex-col bg-background">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {state.dot ? (
           <DotChat state={state} dot={state.dot} />
         ) : (
@@ -232,11 +232,12 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
       {liveWorkersEnabled ? <DotLiveWorkers dot={dot} /> : null}
       {/* Reversed so the view opens, and stays, scrolled to the newest message. */}
       <div
-        className="flex min-h-0 flex-1 scrollbar-gutter-both flex-col-reverse overflow-y-auto"
+        data-slot="dot-chat-scroll"
+        className="flex min-h-0 min-w-0 flex-1 scrollbar-gutter-both flex-col-reverse overflow-x-hidden overflow-y-auto"
         style={{ paddingBottom: composerInset }}
       >
-        <div className="chat-composer-lane w-full">
-          <div className="mx-auto grid w-full max-w-(--chat-content-max-width) gap-1 pt-6 pb-4">
+        <div className="chat-composer-lane w-full min-w-0">
+          <div className="mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) flex-col gap-1 pt-6 pb-4">
             {items === null ? (
               <div className="mx-auto h-10 w-40 animate-pulse rounded-full bg-muted/60" />
             ) : items.length === 0 ? (
@@ -405,7 +406,7 @@ function ChatItems(props: {
         : null;
     const sameSide = previous !== undefined && side(previous) === side(item) && stamp === null;
     return (
-      <div key={item.id} className={cn("grid", sameSide ? "mt-0.5" : "mt-3")}>
+      <div key={item.id} className={cn("flex min-w-0 flex-col", sameSide ? "mt-0.5" : "mt-3")}>
         {stamp ? (
           <p className="mb-2 text-center text-2xs font-medium text-muted-foreground">{stamp}</p>
         ) : null}
@@ -457,14 +458,14 @@ function ChatItem(props: {
         <DotAttachments environmentId={dot.environmentId} attachments={item.attachments} />
       );
       return (
-        <div className="flex flex-col items-end gap-0.5 pl-10">
+        <div className="flex min-w-0 flex-col items-end gap-0.5 pl-10">
           {quote === null ? null : (
             <>
               <p className="flex items-center gap-1 pr-1 text-2xs text-muted-foreground">
                 <ReplyIcon className="size-3" />
                 You replied to {dot.name}
               </p>
-              <div className="max-w-[68%] rounded-2xl bg-foreground/5 px-3 py-1.5 text-xs text-muted-foreground">
+              <div className="min-w-0 max-w-[68%] rounded-2xl bg-foreground/5 px-3 py-1.5 text-xs text-muted-foreground">
                 <div className="line-clamp-2">
                   <DotText text={quote} compact />
                 </div>
@@ -475,7 +476,7 @@ function ChatItem(props: {
           {text ? (
             <p
               className={cn(
-                "max-w-[75%] rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap text-primary-foreground [&_a]:text-primary-foreground [&_a]:underline",
+                "min-w-0 max-w-[75%] rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-primary-foreground [&_a]:text-primary-foreground [&_a]:underline",
                 item.queued && "opacity-60",
               )}
             >
@@ -523,7 +524,7 @@ function ChatItem(props: {
         moreBlocks.length > 0 &&
         moreBlocks.every((block) => block.kind === "images");
       return (
-        <div className="grid gap-0.5" data-image-gallery>
+        <div className="flex min-w-0 flex-col gap-0.5" data-image-gallery>
           {item.source ? (
             <p className="mb-0.5 pl-10 text-2xs text-muted-foreground">
               {routineEmoji(item.source)} {item.source}
@@ -571,8 +572,8 @@ function ChatItem(props: {
             showMore ? (
               <DotRow dot={dot} wide={moreHasCompare ? "full" : moreHasBatch ? "batch" : undefined}>
                 {moreMediaOnly ? (
-                  <div className={cn("max-w-full", moreHasCompare ? "w-full" : "w-fit")}>
-                    <div className="[&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
+                  <div className={cn("min-w-0 max-w-full", moreHasCompare ? "w-full" : "w-fit")}>
+                    <div className="min-w-0 max-w-full overflow-x-auto [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
                       <ChatMarkdown
                         text={moreText}
                         cwd={props.cwd}
@@ -583,7 +584,7 @@ function ChatItem(props: {
                   </div>
                 ) : (
                   <Bubble ping={false} fullWidth={moreHasBatch || moreHasCompare}>
-                    <div className="[&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
+                    <div className="min-w-0 max-w-full overflow-x-auto [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
                       <ChatMarkdown
                         text={moreText}
                         cwd={props.cwd}
@@ -663,12 +664,18 @@ function DotAttachments(props: {
   const urls = useAssetUrls(props.environmentId, resources);
   if (resources.length === 0) return null;
   return (
-    <div className="flex max-w-[80%] flex-wrap justify-end gap-1">
+    <div className="flex min-w-0 max-w-[80%] flex-wrap justify-end gap-1">
       {resources.map((resource, index) => {
         const url = urls[index];
         return url ? (
-          <a key={resource.attachmentId} href={url} target="_blank" rel="noreferrer">
-            <img src={url} alt="" className="max-h-48 rounded-2xl border object-cover" />
+          <a
+            key={resource.attachmentId}
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            className="min-w-0 max-w-full"
+          >
+            <img src={url} alt="" className="max-h-48 max-w-full rounded-2xl border object-cover" />
           </a>
         ) : (
           <span
@@ -699,7 +706,7 @@ function DotRow(props: {
   readonly children: React.ReactNode;
 }) {
   return (
-    <div className="group/row flex items-end gap-2">
+    <div className="group/row flex min-w-0 items-end gap-2">
       <span className="flex w-8 shrink-0 justify-center">
         {props.avatar === false ? null : <DotAvatar hue={props.dot.hue} mood="happy" size={26} />}
       </span>
@@ -748,7 +755,7 @@ function DotBubble(props: {
     return (
       <div
         data-dot-frameless-media=""
-        className={cn("max-w-full", props.hasCompare ? "w-full" : "w-fit")}
+        className={cn("min-w-0 max-w-full", props.hasCompare ? "w-full" : "w-fit")}
       >
         <DotBubbleContent
           blocks={props.blocks}
@@ -781,7 +788,7 @@ function Bubble(props: {
   return (
     <div
       className={cn(
-        "max-w-full rounded-3xl rounded-bl-lg bg-foreground/8 text-sm [&_p]:my-0",
+        "min-w-0 max-w-full rounded-3xl rounded-bl-lg bg-foreground/8 text-sm [&_p]:my-0",
         props.fullWidth ? "w-full px-3.5 py-2.5" : "w-fit px-3.5 py-2",
         props.ping && "bg-warning/14",
       )}

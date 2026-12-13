@@ -74,14 +74,14 @@ export function DotLiveWorkers(props: { readonly dot: DotIdentity }) {
       aria-hidden={!visible}
       inert={!visible}
       className={cn(
-        "grid shrink-0 transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
+        "grid w-full min-w-0 shrink-0 grid-cols-[minmax(0,1fr)] transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
         visible ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
       )}
     >
-      <div className="min-h-0 overflow-hidden">
-        <div className="border-b border-border/60 bg-background/90 backdrop-blur-xs">
-          <div className="chat-composer-lane w-full">
-            <div className="mx-auto flex min-h-10 w-full max-w-(--chat-content-max-width) items-center gap-2 py-1.5">
+      <div className="min-h-0 min-w-0 overflow-hidden">
+        <div className="min-w-0 overflow-x-hidden border-b border-border/60 bg-background/90 backdrop-blur-xs">
+          <div className="chat-composer-lane w-full min-w-0">
+            <div className="mx-auto flex min-h-10 w-full min-w-0 max-w-(--chat-content-max-width) items-center gap-2 py-1.5">
               {workers.length >= 2 ? (
                 <>
                   <span className="shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
