@@ -94,7 +94,7 @@ export function DotBubbleContent(props: {
     );
   }
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
       {props.blocks.map((block, index) => {
         if (block.kind === "text") {
           return (
@@ -123,7 +123,7 @@ export function DotBubbleContent(props: {
         });
         return (
           // oxlint-disable-next-line react/no-array-index-key -- ordered static image groups within one bubble
-          <div key={`images:${index}`} className="flex flex-col gap-2">
+          <div key={`images:${index}`} className="flex min-w-0 flex-col gap-2">
             {keyedEntries.map(({ key, entry }) =>
               entry.kind === "compare" ? (
                 <ImageCompareSlider
@@ -157,7 +157,11 @@ function DotSegmentsView(props: {
   readonly compactPullRequests: boolean;
 }) {
   return (
-    <span className={props.compact ? undefined : "whitespace-pre-wrap break-words"}>
+    <span
+      className={
+        props.compact ? undefined : "whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+      }
+    >
       {keyed(props.segments).map(({ key, segment }) => (
         <DotSegmentView
           key={key}
