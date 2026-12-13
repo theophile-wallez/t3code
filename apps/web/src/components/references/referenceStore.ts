@@ -14,6 +14,7 @@ interface Entry {
   snapshot: Snapshot;
   /** Bumped on every snapshot replacement so multi-URL hooks can return a primitive key. */
   version: number;
+  inFlight: boolean;
   listeners: Set<() => void>;
   timer: number | null;
   readAt: number;
@@ -33,6 +34,8 @@ function schedule(url: string, entry: Entry) {
 }
 
 function read(url: string, entry: Entry) {
+  if (entry.inFlight) return;
+  entry.inFlight = true;
   entry.readAt = Date.now();
   void fetch(url)
     .then(async (response) => {
@@ -41,6 +44,7 @@ function read(url: string, entry: Entry) {
     })
     .catch(() => null)
     .then((value) => {
+      entry.inFlight = false;
       const previous = entry.snapshot;
       // A failed refresh keeps what was shown; the first failure still counts as loaded.
       entry.snapshot = { value: value ?? previous.value, loaded: true };
@@ -57,6 +61,7 @@ function entryFor(url: string, options: StoreOptions) {
     entry = {
       snapshot: { value: null, loaded: false },
       version: 0,
+      inFlight: false,
       listeners: new Set(),
       timer: null,
       readAt: 0,
@@ -107,6 +112,7 @@ export function seedReferenceSnapshot(url: string, value: unknown) {
     entry = {
       snapshot: { value, loaded: true },
       version: 1,
+      inFlight: false,
       listeners: new Set(),
       timer: null,
       readAt: Date.now(),
@@ -122,12 +128,17 @@ export function seedReferenceSnapshot(url: string, value: unknown) {
   for (const listener of entry.listeners) listener();
 }
 
-/** Reads `url` again now, after an action changed what it shows. */
+/** Reads `url` again now, after an action changed what it shows or a prior read failed. */
 export function refreshReference(url: string) {
   const entry = entries.get(url);
   if (!entry) return;
   if (entry.timer !== null) window.clearTimeout(entry.timer);
   entry.timer = null;
+  if (entry.snapshot.value === null && entry.snapshot.loaded) {
+    entry.snapshot = { value: null, loaded: false };
+    entry.version += 1;
+    for (const listener of entry.listeners) listener();
+  }
   read(url, entry);
 }
 

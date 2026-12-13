@@ -1,5 +1,11 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
-import { AlertTriangleIcon, CheckIcon, ChevronDownIcon, LayersIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  LayersIcon,
+  RotateCwIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -17,7 +23,11 @@ import {
 import { openOutside } from "./ReferenceCards";
 import { pullRequestChipLabel, ReferenceHoverCard } from "./ReferenceChips";
 import { CheckRing } from "./ReferenceIcons";
-import { usePullRequestChips, type PullRequestChipData } from "./referenceHooks";
+import {
+  refreshPullRequest,
+  usePullRequestChips,
+  type PullRequestChipData,
+} from "./referenceHooks";
 
 export type PullRequestBatchVariant = "markdown" | "bubble";
 
@@ -49,11 +59,14 @@ function PullRequestBatchCardInner(props: {
   readonly className: string | undefined;
 }) {
   const pullRequests = extractPullRequests(props.text, props.defaultRepo);
-  const chips = usePullRequestChips(pullRequests);
+  const entries = usePullRequestChips(pullRequests);
   const chipsByKey = new Map<string, PullRequestChipData | null>(
-    pullRequests.map((pr, index) => [pr.key, chips[index] ?? null]),
+    pullRequests.map((pr, index) => [pr.key, entries[index]?.chip ?? null]),
   );
-  const plan = buildPullRequestBatchPlan(props.text, chipsByKey, props.defaultRepo);
+  const loadedByKey = new Map<string, boolean>(
+    pullRequests.map((pr, index) => [pr.key, entries[index]?.loaded ?? false]),
+  );
+  const plan = buildPullRequestBatchPlan(props.text, chipsByKey, props.defaultRepo, loadedByKey);
   const [open, setOpen] = useState(plan.defaultOpen);
   const isBubble = props.variant === "bubble";
   const haloClassName = isBubble ? "bg-background dark:bg-card" : "bg-card";
@@ -212,11 +225,17 @@ function BatchPullRequestRowView(props: {
   const isClosedOrMerged = chip?.state === "MERGED" || chip?.state === "CLOSED";
   const isOpen = chip?.state === "OPEN";
   const shortRepo = props.multiRepo ? (pr.repo.split("/").at(-1) ?? pr.repo) : null;
-  const title = chip?.title ? chipTitle(chip.title) : chip ? `#${pr.number}` : "Loading…";
+  const title = chip?.title
+    ? chipTitle(chip.title)
+    : chip
+      ? `#${pr.number}`
+      : row.unavailable
+        ? "Could not load PR details"
+        : "Loading…";
 
   const trigger = (
     <a
-      role="listitem"
+      role={row.unavailable ? undefined : "listitem"}
       href={pr.url}
       target="_blank"
       rel="noopener noreferrer"
@@ -228,8 +247,8 @@ function BatchPullRequestRowView(props: {
         openOutside(pr.url);
       }}
       className={cn(
-        "group/pr-row flex min-h-8 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-xs no-underline transition-colors hover:bg-accent/50 hover:no-underline focus-visible:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        props.showDivider && "border-t border-border/35",
+        "group/pr-row flex min-h-8 w-full min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-xs no-underline transition-colors hover:bg-accent/50 hover:no-underline focus-visible:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        !row.unavailable && props.showDivider && "border-t border-border/35",
       )}
     >
       {row.inStack ? (
@@ -330,11 +349,31 @@ function BatchPullRequestRowView(props: {
     </a>
   );
 
-  return (
+  const card = (
     <ReferenceHoverCard
       reference={{ kind: "pr", repo: pr.repo, number: pr.number, url: pr.url }}
       trigger={trigger}
     />
+  );
+
+  if (!row.unavailable) return card;
+
+  return (
+    <div
+      role="listitem"
+      className={cn("flex min-w-0 items-center", props.showDivider && "border-t border-border/35")}
+    >
+      {card}
+      <button
+        type="button"
+        onClick={() => refreshPullRequest(pr.repo, pr.number)}
+        aria-label={`Retry loading #${pr.number}`}
+        className="me-2 inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full px-1.5 text-3xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <RotateCwIcon aria-hidden className="size-2.5" />
+        Retry
+      </button>
+    </div>
   );
 }
 
@@ -379,9 +418,13 @@ function SummaryPills(props: {
   readonly className?: string;
 }) {
   const { summary } = props;
-  const loaded = summary.total - summary.loading;
-  if (loaded === 0) {
-    return <span className={cn("text-2xs text-muted-foreground", props.className)}>Loading…</span>;
+  const resolved = summary.total - summary.loading - summary.unavailable;
+  if (resolved === 0) {
+    return (
+      <span className={cn("text-2xs text-muted-foreground", props.className)}>
+        {summary.loading > 0 ? "Loading…" : "Unavailable"}
+      </span>
+    );
   }
   return (
     <span className={cn("flex flex-wrap items-center gap-1", props.className)}>
@@ -442,6 +485,11 @@ function SummaryPills(props: {
         <StatusPill className="bg-success/10 text-success-foreground dark:bg-success/18">
           <CheckIcon aria-hidden className="size-2.5 shrink-0" />
           {summary.approved} approved
+        </StatusPill>
+      ) : null}
+      {summary.unavailable > 0 ? (
+        <StatusPill className="bg-muted text-muted-foreground">
+          {summary.unavailable} unavailable
         </StatusPill>
       ) : null}
     </span>
