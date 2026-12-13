@@ -13,7 +13,9 @@ import {
   buildDotChat,
   notificationText,
   dotAsk,
+  dotBubbleBlocks,
   dotBubbles,
+  dotImageLabel,
   dotSegments,
   parseDotReply,
   plainText,
@@ -744,12 +746,158 @@ describe("the chat", () => {
     ]);
   });
 
-  it("writes links as their labels for system notifications", () => {
+  it("parses local and https markdown images in bubbles without mangling paths", () => {
+    expect(
+      dotSegments(
+        "Look:\n![Dark mode](/tmp/a__b/dark_mode.png)\n![](/Users/alex/pic.WEBP)\n![Chart](https://example.com/chart.svg?v=2)",
+      ),
+    ).toEqual([
+      { kind: "text", text: "Look:\n" },
+      {
+        kind: "image",
+        alt: "Dark mode",
+        src: "/tmp/a__b/dark_mode.png",
+        source: { _tag: "WorkspaceFile", path: "/tmp/a__b/dark_mode.png" },
+      },
+      { kind: "text", text: "\n" },
+      {
+        kind: "image",
+        alt: "",
+        src: "/Users/alex/pic.WEBP",
+        source: { _tag: "WorkspaceFile", path: "/Users/alex/pic.WEBP" },
+      },
+      { kind: "text", text: "\n" },
+      {
+        kind: "image",
+        alt: "Chart",
+        src: "https://example.com/chart.svg?v=2",
+        source: { _tag: "Direct", uri: "https://example.com/chart.svg?v=2" },
+      },
+    ]);
+
+    expect(
+      dotSegments(
+        '![Spaced](</tmp/my__dir/shot (1).jpg> "Preview") ![Uri](file:///tmp/my%20shot.gif)',
+      ),
+    ).toEqual([
+      {
+        kind: "image",
+        alt: "Spaced",
+        src: "/tmp/my__dir/shot (1).jpg",
+        source: { _tag: "WorkspaceFile", path: "/tmp/my__dir/shot (1).jpg" },
+      },
+      { kind: "text", text: " " },
+      {
+        kind: "image",
+        alt: "Uri",
+        src: "file:///tmp/my%20shot.gif",
+        source: { _tag: "WorkspaceFile", path: "/tmp/my shot.gif" },
+      },
+    ]);
+
+    expect(dotSegments("![Relative](shots/after.jpeg)", null, "/workspace/app")).toEqual([
+      {
+        kind: "image",
+        alt: "Relative",
+        src: "shots/after.jpeg",
+        source: { _tag: "WorkspaceFile", path: "/workspace/app/shots/after.jpeg", relative: true },
+      },
+    ]);
+  });
+
+  it("ignores non-image local files and unsafe image schemes", () => {
+    expect(
+      dotSegments(
+        "![Notes](/tmp/notes.md) ![Xss](javascript:alert(1)) ![Data](data:image/svg+xml,<svg/>) ![Net](file://attacker.test/share/a.png)",
+      ),
+    ).toEqual([
+      {
+        kind: "text",
+        text: "![Notes](/tmp/notes.md) ![Xss](javascript:alert(1)) ![Data](data:image/svg+xml,<svg/>) ![Net](file://attacker.test/share/a.png)",
+      },
+    ]);
+    expect(dotSegments("![#42](https://github.com/acme/app/pull/42)")).toEqual([
+      {
+        kind: "pr",
+        label: "#42",
+        url: "https://github.com/acme/app/pull/42",
+        repo: "acme/app",
+        number: 42,
+      },
+    ]);
+  });
+
+  it("groups bubble images cleanly without empty text blocks", () => {
+    const onlyImages = dotBubbleBlocks(
+      dotSegments("![Dark](/tmp/dark.png)\n![Light](/tmp/light.png)"),
+    );
+    expect(onlyImages).toEqual([
+      {
+        kind: "images",
+        images: [
+          {
+            kind: "image",
+            alt: "Dark",
+            src: "/tmp/dark.png",
+            source: { _tag: "WorkspaceFile", path: "/tmp/dark.png" },
+          },
+          {
+            kind: "image",
+            alt: "Light",
+            src: "/tmp/light.png",
+            source: { _tag: "WorkspaceFile", path: "/tmp/light.png" },
+          },
+        ],
+      },
+    ]);
+
+    const mixed = dotBubbleBlocks(
+      dotSegments("Before:\n![Before](/tmp/before.png)\nAfter:\n![After](/tmp/after.png)"),
+    );
+    expect(mixed).toEqual([
+      { kind: "text", segments: [{ kind: "text", text: "Before:" }] },
+      {
+        kind: "images",
+        images: [
+          {
+            kind: "image",
+            alt: "Before",
+            src: "/tmp/before.png",
+            source: { _tag: "WorkspaceFile", path: "/tmp/before.png" },
+          },
+        ],
+      },
+      { kind: "text", segments: [{ kind: "text", text: "After:" }] },
+      {
+        kind: "images",
+        images: [
+          {
+            kind: "image",
+            alt: "After",
+            src: "/tmp/after.png",
+            source: { _tag: "WorkspaceFile", path: "/tmp/after.png" },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("writes links as their labels and images as short labels for notifications", () => {
     expect(
       notificationText(
         "I'm on it with [Build](t3-thread://v2/env-1/thread-1) ✨\n\nsee **t3-thread://v2/env-1/t2** and [#12](https://github.com/a/b/pull/12)",
       ),
     ).toBe("I'm on it with Build ✨ see a session and #12");
+    expect(
+      notificationText(
+        "Here you go: ![Dark mode](/tmp/a__b/dark.png) and ![](/tmp/light.png) plus ![Shot](</tmp/my folder/shot (1).png>)",
+      ),
+    ).toBe("Here you go: [Dark mode] and [image] plus [Shot]");
+    expect(dotImageLabel("  Preview  ")).toBe("[Preview]");
+    expect(dotImageLabel("   ")).toBe("[image]");
+    expect(
+      parseDotReply("[ping]\n![Dark mode](/tmp/very/long/path/a__b/dark_mode.png)").headline,
+    ).toBe("[Dark mode]");
   });
 
   it("reads Linear keys and Linear links as issues, but not look-alikes", () => {
@@ -790,6 +938,13 @@ describe("the chat", () => {
     });
     expect(plainText("### Hi\n- **one** and `two`\n[PR](https://x)")).toBe(
       "Hi  \n• one and two  \n[PR](https://x)",
+    );
+    expect(
+      plainText(
+        "### Details\n- **Dark**: ![Dark mode](/tmp/foo__bar__/dark_mode.png)\n![Shot](</tmp/my folder/shot (1).png>)",
+      ),
+    ).toBe(
+      "Details  \n• Dark: ![Dark mode](/tmp/foo__bar__/dark_mode.png)  \n![Shot](</tmp/my folder/shot (1).png>)",
     );
   });
 
