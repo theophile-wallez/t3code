@@ -4,6 +4,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "../../index.css";
+import { useForkFeatureStore } from "../../forkFeatures/forkFeatureStore";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
 import { DotBubbleContent, DotText } from "./DotText";
 import { dotBubbleBlocks, dotSegments } from "./dot.logic";
@@ -92,5 +93,34 @@ describe("DotText and DotBubbleContent images", () => {
     await expect
       .poll(() => screen.container.querySelector("img")?.getAttribute("alt"))
       .toBe("Dark mode");
+  });
+
+  it("pairs consecutive Before / After images into a compare slider and respects the fork toggle", async () => {
+    const blocks = dotBubbleBlocks(
+      dotSegments(
+        "![Before: dark mode](/tmp/screens/before.png)\n![After: dark mode](/tmp/screens/after.png)",
+      ),
+    );
+    useForkFeatureStore.setState({ values: {} });
+    await using onScreen = await render(
+      <ReferenceThreadContext value={THREAD}>
+        <DotBubbleContent blocks={blocks} />
+      </ReferenceThreadContext>,
+    );
+    expect(onScreen.container.querySelector('[role="slider"]')).not.toBeNull();
+    expect(onScreen.container.querySelector("figcaption")?.textContent).toBe("dark mode");
+
+    useForkFeatureStore.setState({ values: { imageCompareSlider: false } });
+    try {
+      await using offScreen = await render(
+        <ReferenceThreadContext value={THREAD}>
+          <DotBubbleContent blocks={blocks} />
+        </ReferenceThreadContext>,
+      );
+      expect(offScreen.container.querySelector('[role="slider"]')).toBeNull();
+      await expect.poll(() => offScreen.container.querySelectorAll("img").length).toBe(2);
+    } finally {
+      useForkFeatureStore.setState({ values: {} });
+    }
   });
 });

@@ -125,6 +125,13 @@ export const FORK_FEATURES = [
     description: "A summary of the pull requests a message lists, under the message.",
   },
   {
+    id: "imageCompareSlider",
+    group: "chat",
+    title: "Before / After image slider",
+    description:
+      "Consecutive Before and After images in chat become a swipeable comparison slider.",
+  },
+  {
     id: "composerLinearAutocomplete",
     group: "chat",
     title: "Linear autocomplete",

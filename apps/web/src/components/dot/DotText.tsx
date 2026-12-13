@@ -3,6 +3,7 @@ import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-im
 import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { createContext, useContext, type ReactNode } from "react";
 
+import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
 import {
   ChatMarkdownAssetImage,
   ChatMarkdownImage,
@@ -13,6 +14,8 @@ import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
 import { MarkdownExternalLinkContent } from "../chat/MarkdownExternalLink";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
+import { ImageCompareSlider, type CompareImageInput } from "../media/ImageCompareSlider";
+import { pairBeforeAfterImages } from "../media/imageCompare.logic";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 import { openOutside, useReferenceThread } from "../references/ReferenceCards";
@@ -45,11 +48,23 @@ export function DotText(props: { readonly text: string; readonly compact?: boole
   return <DotSegmentsView segments={dotSegments(props.text, repo)} compact={compact} />;
 }
 
+function toCompareImageInput(segment: DotImageSegment): CompareImageInput {
+  return {
+    alt: segment.alt,
+    src: segment.src,
+    source: segment.source,
+    copyMarkdown: markdownImageCopy(segment.alt, segment.src, undefined),
+    srcFragment: markdownImageSourceFragment(segment.src),
+  };
+}
+
 export function DotBubbleContent(props: {
   readonly blocks: ReadonlyArray<DotBubbleBlock>;
   readonly cwd?: string | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
+  const compareEnabled = useForkFeature("imageCompareSlider");
+  const thread = useReferenceThread();
   if (props.blocks.length === 0) return null;
   if (props.blocks.length === 1 && props.blocks[0]?.kind === "text") {
     return (
@@ -60,26 +75,55 @@ export function DotBubbleContent(props: {
   }
   return (
     <div className="flex flex-col gap-2">
-      {props.blocks.map((block, index) =>
-        block.kind === "text" ? (
-          // oxlint-disable-next-line react/no-array-index-key -- ordered static segments within one bubble
-          <p key={`text:${index}`} className="leading-relaxed">
-            <DotSegmentsView segments={block.segments} compact={false} />
-          </p>
-        ) : (
+      {props.blocks.map((block, index) => {
+        if (block.kind === "text") {
+          return (
+            // oxlint-disable-next-line react/no-array-index-key -- ordered static segments within one bubble
+            <p key={`text:${index}`} className="leading-relaxed">
+              <DotSegmentsView segments={block.segments} compact={false} />
+            </p>
+          );
+        }
+        const entries = compareEnabled
+          ? pairBeforeAfterImages(block.images, (image) => image.alt)
+          : block.images.map((item) => ({ kind: "single" as const, item }));
+        const seen = new Map<string, number>();
+        const keyedEntries = entries.map((entry) => {
+          const base =
+            entry.kind === "compare"
+              ? `compare:${entry.before.src}:${entry.after.src}`
+              : `single:${entry.item.src}`;
+          const count = seen.get(base) ?? 0;
+          seen.set(base, count + 1);
+          return { key: `${base}:${count}`, entry };
+        });
+        return (
           // oxlint-disable-next-line react/no-array-index-key -- ordered static image groups within one bubble
           <div key={`images:${index}`} className="flex flex-col gap-2">
-            {keyed(block.images).map(({ key, segment }) => (
-              <DotBubbleImage
-                key={key}
-                segment={segment}
-                cwd={props.cwd}
-                onImageExpand={props.onImageExpand}
-              />
-            ))}
+            {keyedEntries.map(({ key, entry }) =>
+              entry.kind === "compare" ? (
+                <ImageCompareSlider
+                  key={key}
+                  before={toCompareImageInput(entry.before)}
+                  after={toCompareImageInput(entry.after)}
+                  caption={entry.caption}
+                  threadRef={thread}
+                  cwd={props.cwd}
+                  maxHeightRem={20}
+                  onImageExpand={props.onImageExpand}
+                />
+              ) : (
+                <DotBubbleImage
+                  key={key}
+                  segment={entry.item}
+                  cwd={props.cwd}
+                  onImageExpand={props.onImageExpand}
+                />
+              ),
+            )}
           </div>
-        ),
-      )}
+        );
+      })}
     </div>
   );
 }

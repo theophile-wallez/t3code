@@ -936,6 +936,28 @@ describe("the chat", () => {
       bubbles: ["Nothing on fire.", "Your turn: rebase #2."],
       more: "- #1 is green\n- #2 conflicts",
     });
+    expect(
+      dotBubbles(
+        parseDotReply(
+          "[fyi] Fixed contrast!\n\n![Before: dark mode](/tmp/before-dark.png)\n\n![After: dark mode](/tmp/after-dark.png)\n\n![Before: light mode](/tmp/before-light.png)\n\n![After: light mode](/tmp/after-light.png)",
+        ),
+      ),
+    ).toEqual({
+      bubbles: [
+        "Fixed contrast!",
+        "![Before: dark mode](/tmp/before-dark.png)\n\n![After: dark mode](/tmp/after-dark.png)",
+        "![Before: light mode](/tmp/before-light.png)\n\n![After: light mode](/tmp/after-light.png)",
+      ],
+      more: null,
+    });
+    expect(
+      dotBubbles(
+        parseDotReply("[fyi] Two shots:\n\n![Dark](/tmp/dark.png)\n\n![Light](/tmp/light.png)"),
+      ),
+    ).toEqual({
+      bubbles: ["Two shots:", "![Dark](/tmp/dark.png)", "![Light](/tmp/light.png)"],
+      more: null,
+    });
     expect(plainText("### Hi\n- **one** and `two`\n[PR](https://x)")).toBe(
       "Hi  \n• one and two  \n[PR](https://x)",
     );
