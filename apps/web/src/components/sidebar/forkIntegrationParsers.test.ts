@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { toBoardPullRequest } from "../../../vite/forkBoardPullRequests";
 import {
   DEFAULT_FORK_CONFIG,
   sanitizeForkConfig,
@@ -206,5 +207,41 @@ describe("Google Calendar meetings", () => {
     expect(meetings.map((meeting) => [meeting.id, meeting.meetUrl])).toEqual([
       ["keep", "https://meet"],
     ]);
+  });
+});
+
+describe("GitHub board pull requests", () => {
+  it("carries mergeStateStatus and only populates queue when in the merge queue", () => {
+    const base = {
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+      title: "fix: contrast",
+      isDraft: false,
+      state: "OPEN" as const,
+      headRefName: "t/eng-42-contrast",
+      baseRefName: "main",
+      createdAt: "2026-12-10T00:00:00Z",
+      updatedAt: "2026-12-10T01:00:00Z",
+      mergedAt: null,
+      repository: { nameWithOwner: "acme/app" },
+      author: { login: "me" },
+      mergeCommit: null,
+      reviewDecision: "REVIEW_REQUIRED" as const,
+      mergeStateStatus: "BLOCKED" as const,
+      isInMergeQueue: false,
+      mergeQueueEntry: { position: 1, state: "QUEUED" },
+      autoMergeRequest: { enabledAt: "2026-12-10T00:30:00Z" },
+      reviewRequests: { nodes: [] },
+      latestReviews: { nodes: [] },
+      commits: { nodes: [] },
+    };
+    const armed = toBoardPullRequest(base);
+    expect(armed).toMatchObject({
+      autoMerge: true,
+      mergeStateStatus: "BLOCKED",
+      queue: null,
+    });
+    const queued = toBoardPullRequest({ ...base, isInMergeQueue: true });
+    expect(queued.queue).toEqual({ position: 1, state: "QUEUED" });
   });
 });

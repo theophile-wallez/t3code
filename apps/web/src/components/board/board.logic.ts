@@ -16,7 +16,7 @@ export const BOARD_STAGES = [
   "in_review",
   "changes_requested",
   "approved",
-  "merging",
+  "mergeable",
   "merged",
   "done",
 ] as const;
@@ -29,7 +29,7 @@ export const BOARD_STAGE_LABELS: Readonly<Record<BoardStage, string>> = {
   in_review: "In review",
   changes_requested: "Changes requested",
   approved: "Approved",
-  merging: "Merging",
+  mergeable: "Mergeable",
   merged: "Merged",
   done: "Done",
 };
@@ -200,10 +200,24 @@ export function reviewStateOf(
   };
 }
 
+const MERGEABLE_STATES = new Set(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
+
+function isMergeable(pr: BoardPullRequest, review: ReviewState): boolean {
+  if (!MERGEABLE_STATES.has(pr.mergeStateStatus ?? "")) return false;
+  if (review.verdict !== "approved") return false;
+  if (pr.lgtm.state !== "none" && pr.lgtm.state !== "success") return false;
+  if (pr.reviewDecision === "APPROVED") return true;
+  if (pr.reviewDecision !== null) return false;
+  const hasGithubApproval = pr.reviews.some(
+    (entry) => entry.login !== pr.author && entry.state === "APPROVED",
+  );
+  return hasGithubApproval && pr.ci.state !== "failure" && pr.ci.state !== "pending";
+}
+
 export function pullRequestStage(pr: BoardPullRequest, review: ReviewState): BoardStage {
   if (pr.state === "MERGED") return "merged";
-  if (pr.queue !== null || pr.autoMerge) return "merging";
   if (pr.draft) return "in_progress";
+  if (pr.queue !== null || isMergeable(pr, review)) return "mergeable";
   return review.verdict === "requested" ? "review_requested" : review.verdict;
 }
 
@@ -491,7 +505,7 @@ export function cardsByStage(
     in_review: [],
     changes_requested: [],
     approved: [],
-    merging: [],
+    mergeable: [],
     merged: [],
     done: [],
   };
