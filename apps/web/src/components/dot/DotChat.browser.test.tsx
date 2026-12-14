@@ -733,3 +733,77 @@ describe("DotDraftCard collapsible states and transitions", () => {
     expect(card.textContent).toContain("HTTP 422: Validation Failed");
   });
 });
+
+describe("Inline reference chips inside Pip user vs dot bubbles", () => {
+  it("renders translucent on-accent chips in blue user bubbles while leaving Pip dark-bubble chips untouched", async () => {
+    const items: ReadonlyArray<DotTimelineItem> = [
+      {
+        id: "you-chip-1",
+        kind: "you",
+        at: NOW,
+        text: "why https://github.com/acme/app/pull/42 and https://linear.app/acme/issue/ENG-12 and https://acme.slack.com/archives/C0123ABCD/p1700000000000100 are still pending? see https://example.com/docs",
+        attachments: [],
+      },
+      {
+        id: "dot-chip-1",
+        kind: "dot",
+        at: NOW + 1_000,
+        level: "chat",
+        source: null,
+        session: null,
+        bubbles: ["Checking https://github.com/acme/app/pull/42 now."],
+        more: null,
+        response: null,
+      },
+    ];
+
+    await using screen = await render(
+      <ReferenceThreadContext value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}>
+        <div className="w-[640px] px-4">
+          <div className="mx-auto flex w-full min-w-0 flex-col gap-1">
+            <ChatItems
+              items={items}
+              dot={DOT}
+              showAvatars={true}
+              onDraftChange={vi.fn()}
+              cwd="/workspace/app"
+              openedAt={NOW}
+              onRetry={vi.fn()}
+              onReply={undefined}
+              onImageExpand={vi.fn()}
+            />
+          </div>
+        </div>
+      </ReferenceThreadContext>,
+    );
+
+    const userBubble = screen.container.querySelector(
+      '[data-slot="dot-you-bubble"]',
+    ) as HTMLElement;
+    const userChips = [...userBubble.querySelectorAll<HTMLElement>("[data-reference-chip]")];
+    expect(userChips.length).toBe(3);
+    for (const chip of userChips) {
+      expect(chip.dataset.chipTone).toBe("on-accent");
+      expect(chip.className).toContain("bg-primary-foreground/15");
+      expect(chip.className).not.toContain("bg-background/70");
+    }
+
+    // Slack chip anchor should not inherit the plain-link underline inside user bubbles.
+    const slackChip = userBubble.querySelector<HTMLAnchorElement>("a[data-reference-chip]");
+    expect(slackChip).not.toBeNull();
+    expect(getComputedStyle(slackChip!).textDecorationLine).toBe("none");
+
+    // Plain links inside user bubbles remain underlined.
+    const plainLink = userBubble.querySelector<HTMLAnchorElement>("a:not([data-reference-chip])");
+    expect(plainLink).not.toBeNull();
+    expect(getComputedStyle(plainLink!).textDecorationLine).toContain("underline");
+
+    // Pip's own bubble chip keeps the default dark-bubble surface untouched.
+    const dotRow = screen.container.querySelector('[data-slot="dot-row-content"]') as HTMLElement;
+    const dotChip = dotRow.querySelector<HTMLElement>("[data-reference-chip]");
+    expect(dotChip).not.toBeNull();
+    expect(dotChip!.dataset.chipTone).toBe("default");
+    expect(dotChip!.className).toContain("bg-background/70");
+    expect(dotChip!.className).not.toContain("bg-primary-foreground/15");
+  });
+});
