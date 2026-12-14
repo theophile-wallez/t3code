@@ -12,7 +12,11 @@ const TINY_PNG_A =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8AARAwMDAwMABl4BAJ9zL3NAAAAAElFTkSuQmCC";
 const TINY_PNG_B =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR42mNk+M9QzwAEjAwMABmQAQLg4h/MAAAAAElFTkSuQmCC";
+const FIXED_EXPIRES_AT = 4_102_444_800_000;
+const BEFORE_DIMENSIONS = { width: 400, height: 240 } as const;
+const AFTER_DIMENSIONS = { width: 400, height: 200 } as const;
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- stubs asset URL resolution in isolated browser component test, matching upstream markdown browser tests.
 vi.mock(import("../../assets/assetUrls"), async (original) => {
   const actual = await original();
   return {
@@ -25,8 +29,8 @@ vi.mock(import("../../assets/assetUrls"), async (original) => {
       return {
         _tag: "Success" as const,
         url: isBefore ? TINY_PNG_A : TINY_PNG_B,
-        expiresAt: Date.now() + 60_000,
-        imageDimensions: isBefore ? { width: 400, height: 240 } : { width: 400, height: 200 },
+        expiresAt: FIXED_EXPIRES_AT,
+        imageDimensions: isBefore ? BEFORE_DIMENSIONS : AFTER_DIMENSIONS,
       };
     },
   };

@@ -14,8 +14,9 @@ the rest of AGENTS.md.
   `apps/desktop` or provider code: the installed app doesn't run them, so those edits have no
   effect. If a feature needs server or bridge support the installed app lacks, say so instead of
   building it.
-- Only call bridge methods and server APIs that exist at the tag this branch is based on
-  (`git describe --tags --abbrev=0`). Upstream `main` may be ahead of the installed app.
+- Only call bridge methods and server APIs that the installed desktop app supports (guard newer
+  optional bridge methods and capability-gated RPCs whenever `custom` is rebased ahead of the
+  installed app).
 
 ## Every fork feature has a switch
 
@@ -29,8 +30,8 @@ stop its polling, and wrap a page route in `forkFeaturePage(id, Page)`. Backgrou
 
 ## Branches and remotes
 
-- Work on the `custom` branch (or a branch from it). It starts from the release tag matching the
-  installed app, for example `v0.1.16-nightly.20261210.6004`.
+- Work on the `custom` branch (or a branch from it). It starts from an upstream release tag (or
+  `upstream/main` when rebased ahead of the installed app).
 - `origin` is the public GitHub fork. Whenever you land changes on `custom` (feature, bugfix, or
   nightly rebase), verify locally (tests, typecheck, lint, build), check that no private,
   org-specific, or secret strings and no work email addresses slipped into the diff or commit
@@ -62,21 +63,30 @@ stop its polling, and wrap a page route in `forkFeaturePage(id, Page)`. Backgrou
 - Fallback without Vite: `vp build` in `apps/web` writes `apps/web/dist`, which the user can load
   as a build folder instead.
 - Leave `VITE_HTTP_URL` and `VITE_WS_URL` unset, and keep hash routing.
-- Check your change with `vp run --filter @t3tools/web typecheck` and `vp lint <files>`, then
-  commit it on `custom`.
+- Check your change with `vp run check apps/web`, then commit it on `custom`.
 
 ## Local configuration
 
 Org-specific and personal integration settings (GitHub org filter, CI/lgtm check names, team aliases, Slack workspace URL & review channels, Linear workspace slug & team keys, and optional MCP connectors gateway) live outside git in `~/.t3-dots/fork-config.json` (mode `0600`). Copy `fork-config.example.json` to `~/.t3-dots/fork-config.json` and edit it for your setup; when absent, every integration falls back to empty defaults with no errors. The Vite dev server exposes the browser-safe subset at `/__fork/config.json` (connector helper paths stay server-side).
 
-## Keep it in sync with the installed app
+## Keep it in sync with upstream
 
-When the desktop app updates (`t3 --version`, or About T3 Code), follow "Keep your fork up to
-date" in `docs/user/custom-frontends.md`: fetch upstream tags, rebase `custom` onto
-`v<installed version>`, run `vp i`, typecheck, restart the Vite service
-(`launchctl kickstart -k gui/$UID/com.user.t3code-frontend`), then check for private/org/secret
-leaks and push `custom` to `origin` (`agent-push custom`, or `git push --force-with-lease origin custom`).
-Keep this file and the fork's commits; report conflicts you resolved.
+`custom` can be updated onto the latest upstream nightly tag or `upstream/main` whenever the
+desktop app updates — or even before the installed app updates, provided all verification checks
+and wire-contract / desktop-bridge compatibility checks pass against the running app:
+
+1. Fetch upstream (`git fetch upstream --tags`) and rebase `custom` onto the target tag or
+   `upstream/main` in a trial worktree (`git -c rerere.enabled=true rebase <target>`).
+2. Run `vp i`, `vp run check apps/web`, web unit + fork browser tests, `vp build` in `apps/web`,
+   and verify wire contracts / optional desktop-bridge guards and `/__fork/*` routes.
+3. In the main checkout (clean tree), create a backup branch (`git branch custom-backup-<date> custom`),
+   move `custom` to the verified commit, run `vp i`, and restart the Vite service
+   (`launchctl kickstart -k gui/$UID/com.user.t3code-frontend`).
+4. Verify the live frontend log and `/__fork/*` health endpoints; if anything fails, roll `custom`
+   back to the backup branch, re-run `vp i`, and kickstart again.
+5. Audit commits for private/org/secret strings and work emails, then push `custom` to `origin`
+   (`agent-push custom`, or `git push --force-with-lease origin custom` — never push backup
+   branches or to `upstream`). Keep this file and the fork's commits; report conflicts resolved.
 
 ## Recovery
 

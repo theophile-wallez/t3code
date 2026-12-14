@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a dev-server plugin outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- a dev-server plugin outside the Effect runtime.
 import type * as NodeHttp from "node:http";
 import type { Connect, Plugin } from "vite-plus";
 
