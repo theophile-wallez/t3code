@@ -115,7 +115,7 @@ function WorkerPill(props: { readonly worker: LiveWorker<ShellLiveWorkerCandidat
   const { shell } = worker.candidate;
   const project = useProject(scopeProjectRef(shell.environmentId, shell.projectId));
   const ref = scopeThreadRef(shell.environmentId, shell.id);
-  const routeParams = buildThreadRouteParams(resolveThreadOpenRoute(ref, shell));
+  const routeParams = buildThreadRouteParams(resolveThreadOpenRoute(ref, shell, false));
 
   return (
     <div role="listitem" className="shrink-0">

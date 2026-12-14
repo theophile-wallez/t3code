@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a dev-server plugin outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- a dev-server plugin outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 

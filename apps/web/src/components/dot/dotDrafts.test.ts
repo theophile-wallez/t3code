@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- exercises the dev server's file store and the dot's MCP server.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises the dev server's file store and the dot's MCP server.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
