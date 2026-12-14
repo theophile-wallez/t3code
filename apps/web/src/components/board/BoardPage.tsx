@@ -31,7 +31,7 @@ const MIDDLE: ReadonlyArray<BoardStage> = [
   "in_review",
   "changes_requested",
   "approved",
-  "merging",
+  "mergeable",
   "merged",
 ];
 const RAILS_KEY = "t3code:fork:board:open-rails";
