@@ -16,7 +16,10 @@ import { dotBubbleBlocks, dotSegments } from "./dot.logic";
 
 const TINY_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const FIXED_EXPIRES_AT = 4_102_444_800_000;
+const FIXED_IMAGE_DIMENSIONS = { width: 320, height: 180 } as const;
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- stubs asset URL resolution in isolated browser component test, matching upstream markdown browser tests.
 vi.mock(import("../../assets/assetUrls"), async (original) => {
   const actual = await original();
   return {
@@ -27,8 +30,8 @@ vi.mock(import("../../assets/assetUrls"), async (original) => {
         ? {
             _tag: "Success" as const,
             url: `${TINY_PNG}#${encodeURIComponent(resource.path)}`,
-            expiresAt: Date.now() + 60_000,
-            imageDimensions: { width: 320, height: 180 },
+            expiresAt: FIXED_EXPIRES_AT,
+            imageDimensions: FIXED_IMAGE_DIMENSIONS,
           }
         : { _tag: "Loading" as const },
   };
