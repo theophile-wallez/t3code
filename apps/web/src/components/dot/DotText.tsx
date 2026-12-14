@@ -23,6 +23,9 @@ import {
   CHIP_CLASS_NAME,
   COMPACT_CHIP_CLASS_NAME,
   MICRO_PR_CHIP_CLASS_NAME,
+  ON_ACCENT_CHIP_CLASS_NAME,
+  ON_ACCENT_MICRO_PR_CHIP_CLASS_NAME,
+  ON_ACCENT_THREAD_CHIP_CLASS_NAME,
   LinearIssueChipFace,
   PullRequestChipFace,
   PullRequestMicroChipFace,
@@ -44,20 +47,26 @@ import {
 /** The repo a chat's bare `#123`s belong to, from the PR links it has. */
 export const DotRepoContext = createContext<string | null>(null);
 
+export type DotTextTone = "default" | "user";
+
 export function DotText(props: {
   readonly text: string;
   readonly compact?: boolean;
   /** Renders PR links as compact `#123` micro-pills when a PR batch card sits below the bubble. */
   readonly compactPullRequests?: boolean;
+  /** `"user"` renders inline reference chips with translucent on-accent styling for blue user bubbles. */
+  readonly tone?: DotTextTone;
 }) {
   const compact = props.compact === true;
   const compactPullRequests = props.compactPullRequests === true;
+  const onAccent = props.tone === "user";
   const repo = useContext(DotRepoContext);
   return (
     <DotSegmentsView
       segments={dotSegments(props.text, repo)}
       compact={compact}
       compactPullRequests={compactPullRequests}
+      onAccent={onAccent}
     />
   );
 }
@@ -155,7 +164,9 @@ function DotSegmentsView(props: {
   readonly segments: ReadonlyArray<DotSegment>;
   readonly compact: boolean;
   readonly compactPullRequests: boolean;
+  readonly onAccent?: boolean;
 }) {
+  const onAccent = props.onAccent === true;
   return (
     <span
       className={
@@ -168,6 +179,7 @@ function DotSegmentsView(props: {
           segment={segment}
           compact={props.compact}
           compactPullRequests={props.compactPullRequests}
+          onAccent={onAccent}
         />
       ))}
     </span>
@@ -195,8 +207,9 @@ function DotSegmentView(props: {
   readonly segment: DotSegment;
   readonly compact: boolean;
   readonly compactPullRequests: boolean;
+  readonly onAccent: boolean;
 }) {
-  const { segment } = props;
+  const { segment, onAccent } = props;
   if (segment.kind === "text") return segment.text;
   if (segment.kind === "image") {
     return (
@@ -211,10 +224,13 @@ function DotSegmentView(props: {
         segment={segment}
         compact={props.compact}
         micro={props.compactPullRequests}
+        onAccent={onAccent}
       />
     );
-  if (segment.kind === "linear") return <DotLinearChip segment={segment} compact={props.compact} />;
-  if (segment.kind === "thread") return <DotThreadChip segment={segment} compact={props.compact} />;
+  if (segment.kind === "linear")
+    return <DotLinearChip segment={segment} compact={props.compact} onAccent={onAccent} />;
+  if (segment.kind === "thread")
+    return <DotThreadChip segment={segment} compact={props.compact} onAccent={onAccent} />;
   if (segment.kind === "context") {
     return (
       <span className="rounded-md bg-current/12 px-1.5 py-px font-medium">{segment.label}</span>
@@ -222,6 +238,9 @@ function DotSegmentView(props: {
   }
   const reference = parseReferenceLink(segment.url);
   const host = resolveExternalWebLinkHost(segment.url);
+  const linkClassName = onAccent
+    ? "font-medium text-primary-foreground underline underline-offset-2"
+    : "font-medium text-primary underline-offset-2 hover:underline";
   if (reference?.kind === "slack" && !props.compact) {
     const chip = labelIsReference(segment.label, reference);
     return (
@@ -230,15 +249,17 @@ function DotSegmentView(props: {
         trigger={
           <a
             href={segment.url}
+            data-reference-chip={chip ? "" : undefined}
+            data-chip-tone={chip ? (onAccent ? "on-accent" : "default") : undefined}
             onClick={(event) => {
               event.preventDefault();
               openOutside(segment.url);
             }}
             className={
-              chip ? CHIP_CLASS_NAME : "font-medium text-primary underline-offset-2 hover:underline"
+              chip ? (onAccent ? ON_ACCENT_CHIP_CLASS_NAME : CHIP_CLASS_NAME) : linkClassName
             }
           >
-            {chip ? <ReferenceChipFace reference={reference} /> : segment.label}
+            {chip ? <ReferenceChipFace reference={reference} onAccent={onAccent} /> : segment.label}
           </a>
         }
       />
@@ -251,7 +272,7 @@ function DotSegmentView(props: {
         event.preventDefault();
         openOutside(segment.url);
       }}
-      className="font-medium text-primary underline-offset-2 hover:underline"
+      className={linkClassName}
     >
       {host ? (
         <MarkdownExternalLinkContent host={host} plainText={segment.label}>
@@ -343,17 +364,30 @@ function DotBubbleImage(props: {
 function DotThreadChip(props: {
   readonly segment: Extract<DotSegment, { kind: "thread" }>;
   readonly compact: boolean;
+  readonly onAccent: boolean;
 }) {
   const thread = useReferenceThread();
   if (props.compact || thread === null) return props.segment.label ?? "thread";
   // No `threadRef`: Pip's own thread has no side panel to read it in, so it opens in the main view.
-  return (
+  const chip = (
     <MarkdownThreadLink
       environmentId={thread.environmentId}
       link={props.segment.link}
       label={props.segment.label}
     />
   );
+  if (props.onAccent) {
+    return (
+      <span
+        data-reference-chip=""
+        data-chip-tone="on-accent"
+        className={ON_ACCENT_THREAD_CHIP_CLASS_NAME}
+      >
+        {chip}
+      </span>
+    );
+  }
+  return chip;
 }
 
 /** A pill in a bubble; a micro `#123` pill when a batch card sits below; plain text+ring in a quote. */
@@ -361,6 +395,7 @@ function DotPullRequestChip(props: {
   readonly segment: Extract<DotSegment, { kind: "pr" }>;
   readonly compact: boolean;
   readonly micro: boolean;
+  readonly onAccent: boolean;
 }) {
   const { repo, number, url } = props.segment;
   const chip = usePullRequestChip(repo, number);
@@ -369,19 +404,24 @@ function DotPullRequestChip(props: {
       type="button"
       onClick={() => openOutside(url)}
       data-reference-chip={props.micro && !props.compact ? "micro" : ""}
+      data-chip-tone={props.onAccent ? "on-accent" : "default"}
       aria-label={`${pullRequestChipLabel(chip, repo, number)}. Open in the browser.`}
       className={
         props.compact
           ? COMPACT_CHIP_CLASS_NAME
           : props.micro
-            ? MICRO_PR_CHIP_CLASS_NAME
-            : CHIP_CLASS_NAME
+            ? props.onAccent
+              ? ON_ACCENT_MICRO_PR_CHIP_CLASS_NAME
+              : MICRO_PR_CHIP_CLASS_NAME
+            : props.onAccent
+              ? ON_ACCENT_CHIP_CLASS_NAME
+              : CHIP_CLASS_NAME
       }
     >
       {props.micro && !props.compact ? (
-        <PullRequestMicroChipFace repo={repo} number={number} />
+        <PullRequestMicroChipFace repo={repo} number={number} onAccent={props.onAccent} />
       ) : (
-        <PullRequestChipFace repo={repo} number={number} />
+        <PullRequestChipFace repo={repo} number={number} onAccent={props.onAccent} />
       )}
     </button>
   );
@@ -396,6 +436,7 @@ function DotPullRequestChip(props: {
 function DotLinearChip(props: {
   readonly segment: Extract<DotSegment, { kind: "linear" }>;
   readonly compact: boolean;
+  readonly onAccent: boolean;
 }) {
   const { id } = props.segment;
   const { issue } = useLinearIssue(id);
@@ -405,10 +446,18 @@ function DotLinearChip(props: {
     <button
       type="button"
       onClick={() => openOutside(url)}
+      data-reference-chip=""
+      data-chip-tone={props.onAccent ? "on-accent" : "default"}
       aria-label={`${issue ? `${id}, ${issue.title}, ${issue.status}` : id}. Open in the browser.`}
-      className={props.compact ? COMPACT_CHIP_CLASS_NAME : CHIP_CLASS_NAME}
+      className={
+        props.compact
+          ? COMPACT_CHIP_CLASS_NAME
+          : props.onAccent
+            ? ON_ACCENT_CHIP_CLASS_NAME
+            : CHIP_CLASS_NAME
+      }
     >
-      <LinearIssueChipFace id={id} />
+      <LinearIssueChipFace id={id} onAccent={props.onAccent} />
     </button>
   );
   return props.compact ? (

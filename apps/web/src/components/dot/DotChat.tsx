@@ -567,11 +567,11 @@ function ChatItem(props: {
               <p
                 data-slot="dot-you-bubble"
                 className={cn(
-                  "min-w-0 max-w-full rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-primary-foreground [&_a]:text-primary-foreground [&_a]:underline",
+                  "min-w-0 max-w-full rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-primary-foreground [&_a:not([data-reference-chip])]:text-primary-foreground [&_a:not([data-reference-chip])]:underline",
                   item.queued && "opacity-60",
                 )}
               >
-                <DotText text={text} />
+                <DotText text={text} tone="user" />
               </p>
               {reactionPill}
             </div>

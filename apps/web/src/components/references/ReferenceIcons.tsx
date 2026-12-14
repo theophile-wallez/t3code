@@ -5,8 +5,11 @@ import { cn } from "../../lib/utils";
 import type { PullRequestChipData } from "./referenceHooks";
 
 /** A ring that fills as checks finish: amber while running, red once one fails, green when done. */
-export function CheckRing(props: { readonly chip: PullRequestChipData | null }) {
-  const { chip } = props;
+export function CheckRing(props: {
+  readonly chip: PullRequestChipData | null;
+  readonly onAccent?: boolean | undefined;
+}) {
+  const { chip, onAccent } = props;
   if (chip?.state === "MERGED" || chip?.state === "CLOSED") {
     return (
       <svg
@@ -14,9 +17,14 @@ export function CheckRing(props: { readonly chip: PullRequestChipData | null }) 
         className={cn(
           "size-3 shrink-0",
           chip.state === "MERGED"
-            ? // oxlint-disable-next-line shadcn/no-raw-colors -- GitHub's merged purple, as PullRequestThreadDialog uses.
-              "text-violet-600 dark:text-violet-300/90"
-            : "text-muted-foreground",
+            ? onAccent
+              ? // oxlint-disable-next-line shadcn/no-raw-colors -- High-contrast merged lavender over bright primary user bubbles.
+                "text-violet-200"
+              : // oxlint-disable-next-line shadcn/no-raw-colors -- GitHub's merged purple, as PullRequestThreadDialog uses.
+                "text-violet-600 dark:text-violet-300/90"
+            : onAccent
+              ? "text-primary-foreground/75"
+              : "text-muted-foreground",
         )}
         aria-hidden
       >
@@ -28,12 +36,23 @@ export function CheckRing(props: { readonly chip: PullRequestChipData | null }) 
   const share = total === 0 ? 0 : (chip?.checks.done ?? 0) / total;
   const tone =
     total === 0
-      ? "text-muted-foreground"
+      ? onAccent
+        ? "text-primary-foreground/75"
+        : "text-muted-foreground"
       : (chip?.checks.failed ?? 0) > 0
-        ? "text-destructive"
+        ? onAccent
+          ? // oxlint-disable-next-line shadcn/no-raw-colors -- Bright coral-red for legible contrast over primary blue bubbles.
+            "text-rose-200"
+          : "text-destructive"
         : share === 1
-          ? "text-success"
-          : "text-warning";
+          ? onAccent
+            ? // oxlint-disable-next-line shadcn/no-raw-colors -- Bright mint-green for legible contrast over primary blue bubbles.
+              "text-emerald-300"
+            : "text-success"
+          : onAccent
+            ? // oxlint-disable-next-line shadcn/no-raw-colors -- Bright amber for legible contrast over primary blue bubbles.
+              "text-amber-300"
+            : "text-warning";
   return (
     <svg viewBox="0 0 16 16" className={cn("size-3 shrink-0", tone)} aria-hidden>
       <circle
@@ -43,7 +62,7 @@ export function CheckRing(props: { readonly chip: PullRequestChipData | null }) 
         fill="none"
         stroke="currentColor"
         strokeWidth="2.5"
-        opacity="0.2"
+        opacity={onAccent ? "0.35" : "0.2"}
       />
       <circle
         cx="8"
@@ -67,18 +86,29 @@ export function LinearStatusIcon(props: {
   readonly statusType: string;
   /** What shows through the check mark: the surface the icon sits on. */
   readonly cutout?: string;
+  readonly onAccent?: boolean | undefined;
   readonly className?: string;
 }) {
-  const { status, statusType } = props;
+  const { status, statusType, onAccent } = props;
   const inReview = statusType === "started" && /review/i.test(status);
-  const tone =
-    statusType === "completed"
+  const tone = onAccent
+    ? statusType === "completed"
+      ? "text-primary-foreground"
+      : statusType === "started"
+        ? inReview
+          ? // oxlint-disable-next-line shadcn/no-raw-colors -- Bright mint-green for legible contrast over primary blue bubbles.
+            "text-emerald-300"
+          : // oxlint-disable-next-line shadcn/no-raw-colors -- Bright amber for legible contrast over primary blue bubbles.
+            "text-amber-300"
+        : "text-primary-foreground/80"
+    : statusType === "completed"
       ? "text-info-foreground"
       : statusType === "started"
         ? inReview
           ? "text-success-foreground"
           : "text-warning-foreground"
         : "text-muted-foreground";
+  const cutout = props.cutout ?? (onAccent ? "var(--primary)" : "var(--background)");
   return (
     <svg aria-hidden viewBox="0 0 14 14" className={cn("size-3 shrink-0", tone, props.className)}>
       {statusType === "completed" || statusType === "canceled" ? (
@@ -87,7 +117,7 @@ export function LinearStatusIcon(props: {
           <path
             d={statusType === "completed" ? "M4.5 7.2 6.2 8.8 9.5 5.4" : "M5 5l4 4M9 5l-4 4"}
             fill="none"
-            stroke={props.cutout ?? "var(--background)"}
+            stroke={cutout}
             strokeWidth="1.5"
             strokeLinecap="round"
             strokeLinejoin="round"
