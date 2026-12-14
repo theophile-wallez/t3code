@@ -359,9 +359,9 @@ const LOW_BUDGET_GAP_MS = 5 * 60_000;
  * shared with everything else `gh` does for the user, so the pump slows down well before it.
  */
 export function githubNotBefore(rate: GithubRateLimit | null, readAt: number): number {
-  if (!rate || rate.limit <= 0) return readAt;
+  if (!rate || rate.limit <= 0) return 0;
   const share = rate.remaining / rate.limit;
-  if (share >= LOW_BUDGET_SHARE) return readAt;
+  if (share >= LOW_BUDGET_SHARE) return 0;
   const reset = Date.parse(rate.resetAt);
   if (share < EXHAUSTED_SHARE && Number.isFinite(reset)) return Math.max(readAt, reset);
   return readAt + LOW_BUDGET_GAP_MS;
@@ -377,7 +377,8 @@ const github = {
 export function noteGithubRate(rate: GithubRateLimit | null | undefined, at = Date.now()) {
   if (!rate) return;
   github.rate = rate;
-  github.notBefore = Math.max(github.notBefore, githubNotBefore(rate, at));
+  const next = githubNotBefore(rate, at);
+  github.notBefore = next === 0 ? 0 : Math.max(github.notBefore, next);
   github.spent = [
     ...github.spent.filter((each) => at - each.at < 3_600_000),
     { at, cost: rate.cost },

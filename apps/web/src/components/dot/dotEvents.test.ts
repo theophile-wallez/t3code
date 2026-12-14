@@ -5,6 +5,8 @@ import {
   DEFAULT_EVERY_MINUTES,
   evaluatePullRequest,
   githubNotBefore,
+  githubReady,
+  noteGithubRate,
   pullRequestsQuery,
   watchDue,
   withCurrentCadence,
@@ -15,8 +17,12 @@ import {
 } from "../../../vite/forkDotWatches";
 import {
   healPumpConfig,
+  pausePumpForDisabledJob,
+  readGithubWith,
   sanitizeConfig,
   sourceRetryAt,
+  toPullRequestState,
+  type GraphPullRequest,
   type PumpConfig,
 } from "../../../vite/forkDotPump";
 import { agendaOf } from "./dot.logic";
@@ -124,6 +130,116 @@ describe("diffWorld", () => {
     expect(
       diffWorld(before, after, "me", new Set(["m1"])).some((e) => e.source === "calendar"),
     ).toBe(false);
+  });
+
+  it("fires distinct events for repeated COMMENTED reviews from the same reviewer", () => {
+    const base = world({
+      pullRequests: {
+        [pr().url]: pr({ reviewEvents: [], comments: [] }),
+      },
+    });
+    const firstReview = {
+      id: "PRR_1",
+      author: "alex",
+      state: "COMMENTED",
+      submittedAt: "2026-12-10T10:05:00Z",
+    };
+    const afterFirst = world({
+      at: Date.parse("2026-12-10T10:06:00Z"),
+      pullRequests: {
+        [pr().url]: pr({
+          reviews: { alex: "COMMENTED" },
+          reviewEvents: [firstReview],
+          comments: [],
+        }),
+      },
+    });
+    const events1 = diffWorld(base, afterFirst, "me", new Set());
+    expect(events1).toHaveLength(1);
+    expect(events1[0]?.id).toBe(`gh:review:${pr().url}:PRR_1`);
+    expect(events1[0]?.text).toContain("alex commented on");
+
+    // Unchanged snapshot does not re-fire.
+    expect(diffWorld(afterFirst, afterFirst, "me", new Set())).toEqual([]);
+
+    // Second COMMENTED review from the same reviewer fires a second distinct event.
+    const secondReview = {
+      id: "PRR_2",
+      author: "alex",
+      state: "COMMENTED",
+      submittedAt: "2026-12-10T12:59:00Z",
+    };
+    const afterSecond = world({
+      at: Date.parse("2026-12-10T13:00:00Z"),
+      pullRequests: {
+        [pr().url]: pr({
+          reviews: { alex: "COMMENTED" },
+          reviewEvents: [
+            firstReview,
+            secondReview,
+            {
+              id: "PRR_bot",
+              author: "ci-bot",
+              state: "COMMENTED",
+              submittedAt: "2026-12-10T12:59:30Z",
+              bot: true,
+            },
+            { id: "PRR_me", author: "me", state: "COMMENTED", submittedAt: "2026-12-10T12:59:45Z" },
+            {
+              id: "PRR_old",
+              author: "sam",
+              state: "COMMENTED",
+              submittedAt: "2026-12-09T09:00:00Z",
+            },
+          ],
+          comments: [],
+        }),
+      },
+    });
+    const events2 = diffWorld(afterFirst, afterSecond, "me", new Set());
+    expect(events2).toHaveLength(1);
+    expect(events2[0]?.id).toBe(`gh:review:${pr().url}:PRR_2`);
+    expect(events2[0]?.text).toContain("alex commented on");
+  });
+
+  it("fires on new human PR comments without re-firing on unchanged snapshots or bot comments", () => {
+    const before = world({
+      pullRequests: {
+        [pr().url]: pr({
+          reviewEvents: [],
+          comments: [{ id: "IC_1", author: "sam", createdAt: "2026-12-10T09:00:00Z" }],
+        }),
+      },
+    });
+    const after = world({
+      at: Date.parse("2026-12-10T10:10:00Z"),
+      pullRequests: {
+        [pr().url]: pr({
+          reviewEvents: [],
+          comments: [
+            { id: "IC_1", author: "sam", createdAt: "2026-12-10T09:00:00Z" },
+            { id: "IC_bot", author: "lgtm-bot", createdAt: "2026-12-10T10:05:00Z", bot: true },
+            { id: "IC_me", author: "me", createdAt: "2026-12-10T10:06:00Z" },
+            { id: "IC_2", author: "alex", createdAt: "2026-12-10T10:07:00Z" },
+          ],
+        }),
+      },
+    });
+    const events = diffWorld(before, after, "me", new Set());
+    expect(events).toHaveLength(1);
+    expect(events[0]?.id).toBe(`gh:comment:${pr().url}:IC_2`);
+    expect(events[0]?.text).toContain("alex commented on");
+
+    // Re-reading the same comment IDs (including edited comments) does not re-fire.
+    expect(diffWorld(after, after, "me", new Set())).toEqual([]);
+
+    // Upgrading from a legacy snapshot without `comments` does not replay historical comments.
+    const legacy = world({
+      at: Date.parse("2026-12-10T10:00:00Z"),
+      pullRequests: { [pr().url]: pr() },
+    });
+    const upgraded = diffWorld(legacy, after, "me", new Set());
+    expect(upgraded.map((event) => event.id)).toEqual([`gh:comment:${pr().url}:IC_2`]);
   });
 });
 
@@ -302,6 +418,130 @@ describe("healPumpConfig", () => {
     expect(healPumpConfig(config({ userDisabled: true }), hook)).toBeNull();
     expect(healPumpConfig(config(), "https://elsewhere.example/api/hooks/a/b")).toBeNull();
   });
+
+  it("pauses an enabled pump when the Live events job is disabled without blocking self-heal", () => {
+    const paused = pausePumpForDisabledJob(config({ enabled: true, hookPath: hook }));
+    expect(paused).toMatchObject({ enabled: false, userDisabled: false, hookPath: hook });
+    expect(pausePumpForDisabledJob(config({ enabled: false, hookPath: hook }))).toBeNull();
+    expect(healPumpConfig(paused!, hook)).toMatchObject({ enabled: true, hookPath: hook });
+  });
+});
+
+describe("readGithubWith", () => {
+  const graphPr = (number: number, patch: Partial<GraphPullRequest> = {}): GraphPullRequest => ({
+    number,
+    title: `feat: change ${number}`,
+    url: `https://github.com/acme/app/pull/${number}`,
+    isDraft: false,
+    mergeable: "MERGEABLE",
+    repository: { nameWithOwner: "acme/app" },
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+    reviews: { nodes: [] },
+    comments: { nodes: [] },
+    ...patch,
+  });
+
+  it("paginates all open PRs past 50 sorted by updated-desc and filters bots", async () => {
+    const page1 = Array.from({ length: 50 }, (_, index) => graphPr(index + 1));
+    const page2 = Array.from({ length: 15 }, (_, index) =>
+      graphPr(index + 51, {
+        reviews: {
+          nodes: [
+            {
+              id: `PRR_bot_${index}`,
+              author: { login: "review-bot", __typename: "Bot" },
+              state: "COMMENTED",
+              submittedAt: "2026-12-10T08:00:00Z",
+            },
+            {
+              id: `PRR_human_${index}`,
+              author: { login: "alex", __typename: "User" },
+              state: "COMMENTED",
+              submittedAt: "2026-12-10T09:00:00Z",
+            },
+            {
+              id: `PRR_pending_${index}`,
+              author: { login: "me", __typename: "User" },
+              state: "PENDING",
+              submittedAt: null,
+            },
+          ],
+        },
+        comments: {
+          nodes: [
+            {
+              id: `IC_bot_${index}`,
+              author: { login: "ci-helper", __typename: "Bot" },
+              createdAt: "2026-12-10T08:30:00Z",
+            },
+            {
+              id: `IC_human_${index}`,
+              author: { login: "sam", __typename: "User" },
+              createdAt: "2026-12-10T09:30:00Z",
+            },
+          ],
+        },
+      }),
+    );
+    const queries: Array<string> = [];
+    const result = await readGithubWith(async <T>(query: string) => {
+      queries.push(query);
+      if (queries.length === 1) {
+        return {
+          viewer: { login: "me" },
+          open: {
+            nodes: page1,
+            pageInfo: { hasNextPage: true, endCursor: "cursor-page-1" },
+          },
+          merged: { nodes: [] },
+          requested: { nodes: [] },
+        } as T;
+      }
+      return {
+        open: {
+          nodes: page2,
+          pageInfo: { hasNextPage: false, endCursor: "cursor-page-2" },
+        },
+      } as T;
+    });
+
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).toContain("sort:updated-desc");
+    expect(queries[1]).toContain('after: "cursor-page-1"');
+    expect(Object.keys(result.pullRequests)).toHaveLength(65);
+    const pr65 = result.pullRequests["https://github.com/acme/app/pull/65"];
+    expect(pr65?.reviewEvents).toEqual([
+      {
+        id: "PRR_human_14",
+        author: "alex",
+        state: "COMMENTED",
+        submittedAt: "2026-12-10T09:00:00Z",
+      },
+    ]);
+    expect(pr65?.comments).toEqual([
+      { id: "IC_human_14", author: "sam", createdAt: "2026-12-10T09:30:00Z" },
+    ]);
+  });
+
+  it("excludes [bot]-suffixed actors even without GraphQL __typename", () => {
+    const state = toPullRequestState(
+      graphPr(9, {
+        comments: {
+          nodes: [
+            { id: "IC_1", author: { login: "dependabot[bot]" }, createdAt: "2026-12-10T09:00:00Z" },
+            {
+              id: "IC_2",
+              author: { login: "alex", __typename: "User" },
+              createdAt: "2026-12-10T09:05:00Z",
+            },
+          ],
+        },
+      }),
+    );
+    expect(state.comments).toEqual([
+      { id: "IC_2", author: "alex", createdAt: "2026-12-10T09:05:00Z" },
+    ]);
+  });
 });
 
 describe("fast live events", () => {
@@ -355,10 +595,15 @@ describe("fast live events", () => {
       resetAt: new Date(40 * minute).toISOString(),
       cost: 1,
     });
-    expect(githubNotBefore(null, 0)).toBe(0);
-    expect(githubNotBefore(rate(4000), 0)).toBe(0);
+    expect(githubNotBefore(null, 10_000)).toBe(0);
+    expect(githubNotBefore(rate(4000), 10_000)).toBe(0);
     expect(githubNotBefore(rate(900), 0)).toBe(5 * minute);
     expect(githubNotBefore(rate(100), 0)).toBe(40 * minute);
+    // A healthy watch read finishing after `at` must not block the pump's GitHub read on the same tick.
+    noteGithubRate(rate(900), 1_000);
+    expect(githubReady(1_000)).toBe(false);
+    noteGithubRate(rate(4000), 1_500);
+    expect(githubReady(1_000)).toBe(true);
   });
 
   it("retries a failing source later after each failure, up to 15 minutes", () => {

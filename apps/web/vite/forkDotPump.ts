@@ -196,11 +196,28 @@ export function healPumpConfig(config: PumpConfig, hookPath: string): PumpConfig
   return { ...config, enabled: true, hookPath };
 }
 
+/** Pauses an enabled pump when the Live events job is disabled, without setting `userDisabled`. */
+export function pausePumpForDisabledJob(config: PumpConfig): PumpConfig | null {
+  if (!config.enabled) return null;
+  return { ...config, enabled: false };
+}
+
+const OPEN_PRS_PER_PAGE = 50;
+const MAX_OPEN_PR_PAGES = 6;
+const REVIEWS_PER_PR = 30;
+const COMMENTS_PER_PR = 20;
+
 const PULL_REQUEST_FIELDS = `number title url isDraft mergeable repository { nameWithOwner }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-  latestReviews(first: 20) { nodes { author { login } state } }`;
+  reviews(last: ${REVIEWS_PER_PR}) { nodes { id author { login __typename } state submittedAt } }
+  comments(last: ${COMMENTS_PER_PR}) { nodes { id author { login __typename } createdAt } }`;
 
-interface GraphPullRequest {
+interface GraphActor {
+  readonly login: string;
+  readonly __typename?: string;
+}
+
+export interface GraphPullRequest {
   number: number;
   title: string;
   url: string;
@@ -209,38 +226,114 @@ interface GraphPullRequest {
   repository: { nameWithOwner: string };
   author?: { login: string } | null;
   commits?: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } }> };
-  latestReviews?: { nodes: Array<{ author: { login: string } | null; state: string }> };
+  reviews?: {
+    nodes: Array<{
+      id: string;
+      author: GraphActor | null;
+      state: string;
+      submittedAt: string | null;
+    }>;
+  };
+  comments?: {
+    nodes: Array<{
+      id: string;
+      author: GraphActor | null;
+      createdAt: string;
+    }>;
+  };
 }
 
-type GraphAnswer = Record<string, { nodes: Array<GraphPullRequest> } | { login: string }>;
+interface GraphSearchPage {
+  nodes: Array<GraphPullRequest>;
+  pageInfo?: { hasNextPage: boolean; endCursor: string | null };
+}
 
-async function readGithub() {
-  const since = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
-  const data = await githubGraphql<GraphAnswer>(`query {
+type GraphAnswer = Record<string, GraphSearchPage | { login: string }>;
+
+const isBotActor = (actor: GraphActor | null | undefined) =>
+  actor?.__typename === "Bot" || Boolean(actor?.login.endsWith("[bot]"));
+
+export function toPullRequestState(pr: GraphPullRequest): PullRequestState {
+  const reviewEvents = (pr.reviews?.nodes ?? []).flatMap((review) => {
+    if (!review.id || !review.author || review.state === "PENDING" || !review.submittedAt) {
+      return [];
+    }
+    if (isBotActor(review.author)) return [];
+    return [
+      {
+        id: review.id,
+        author: review.author.login,
+        state: review.state,
+        submittedAt: review.submittedAt,
+      },
+    ];
+  });
+  const comments = (pr.comments?.nodes ?? []).flatMap((comment) => {
+    if (!comment.id || !comment.author || !comment.createdAt) return [];
+    if (isBotActor(comment.author)) return [];
+    return [
+      {
+        id: comment.id,
+        author: comment.author.login,
+        createdAt: comment.createdAt,
+      },
+    ];
+  });
+  const reviews: Record<string, string> = {};
+  for (const review of reviewEvents) {
+    reviews[review.author] = review.state;
+  }
+  return {
+    url: pr.url,
+    title: pr.title,
+    repo: pr.repository.nameWithOwner,
+    number: pr.number,
+    draft: pr.isDraft,
+    mergeable: pr.mergeable,
+    checks: pr.commits?.nodes[0]?.commit.statusCheckRollup?.state ?? null,
+    reviews,
+    reviewEvents,
+    comments,
+  };
+}
+
+export async function readGithubWith(runQuery: <T>(query: string) => Promise<T>, now = Date.now()) {
+  const since = new Date(now - 3 * 86_400_000).toISOString().slice(0, 10);
+  const data = await runQuery<GraphAnswer>(`query {
     ${RATE_LIMIT_FIELDS}
     viewer { login }
-    open: search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 60) { nodes { ... on PullRequest { ${PULL_REQUEST_FIELDS} } } }
-    merged: search(query: "is:pr is:merged author:@me merged:>=${since}", type: ISSUE, first: 40) { nodes { ... on PullRequest { url } } }
-    requested: search(query: "is:pr is:open review-requested:@me archived:false", type: ISSUE, first: 40) { nodes { ... on PullRequest { url title author { login } } } }
+    open: search(query: "is:pr is:open author:@me archived:false sort:updated-desc", type: ISSUE, first: ${OPEN_PRS_PER_PAGE}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ... on PullRequest { ${PULL_REQUEST_FIELDS} } }
+    }
+    merged: search(query: "is:pr is:merged author:@me merged:>=${since} sort:updated-desc", type: ISSUE, first: 50) { nodes { ... on PullRequest { url } } }
+    requested: search(query: "is:pr is:open review-requested:@me archived:false sort:updated-desc", type: ISSUE, first: 50) { nodes { ... on PullRequest { url title author { login } } } }
   }`);
-  const nodes = (key: string) => (data[key] as { nodes: Array<GraphPullRequest> }).nodes;
+  const openPage = data.open as GraphSearchPage;
+  const openNodes = [...openPage.nodes];
+  let pageInfo = openPage.pageInfo;
+  for (
+    let page = 1;
+    page < MAX_OPEN_PR_PAGES && pageInfo?.hasNextPage && pageInfo.endCursor;
+    page += 1
+  ) {
+    const nextData = await runQuery<Record<string, GraphSearchPage>>(`query {
+      ${RATE_LIMIT_FIELDS}
+      open: search(query: "is:pr is:open author:@me archived:false sort:updated-desc", type: ISSUE, first: ${OPEN_PRS_PER_PAGE}, after: ${JSON.stringify(pageInfo.endCursor)}) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ... on PullRequest { ${PULL_REQUEST_FIELDS} } }
+      }
+    }`);
+    const nextPage = nextData.open;
+    if (!nextPage) break;
+    openNodes.push(...nextPage.nodes);
+    pageInfo = nextPage.pageInfo;
+  }
+  const nodes = (key: string) => (data[key] as GraphSearchPage).nodes;
   const pullRequests: Record<string, PullRequestState> = {};
-  for (const pr of nodes("open")) {
+  for (const pr of openNodes) {
     if (!pr.url) continue;
-    pullRequests[pr.url] = {
-      url: pr.url,
-      title: pr.title,
-      repo: pr.repository.nameWithOwner,
-      number: pr.number,
-      draft: pr.isDraft,
-      mergeable: pr.mergeable,
-      checks: pr.commits?.nodes[0]?.commit.statusCheckRollup?.state ?? null,
-      reviews: Object.fromEntries(
-        (pr.latestReviews?.nodes ?? []).flatMap((review) =>
-          review.author ? [[review.author.login, review.state]] : [],
-        ),
-      ),
-    };
+    pullRequests[pr.url] = toPullRequestState(pr);
   }
   return {
     me: (data.viewer as { login: string }).login,
@@ -251,6 +344,8 @@ async function readGithub() {
     ),
   };
 }
+
+const readGithub = () => readGithubWith(githubGraphql);
 
 let selfOrigin = "http://127.0.0.1:5733";
 
@@ -392,9 +487,11 @@ export function forkDotPumpPlugin(): Plugin {
       throw new Error("The dot's Live events job no longer exists, so the pump stopped");
     }
     if (outcome === "disabled") {
-      // Paused on purpose: what happened meanwhile isn't kept for later.
+      // Paused on purpose: stop polling until the job is enabled again, so watches aren't lost.
+      config = { ...config, enabled: false };
+      await writeJson(CONFIG_FILE, config);
       state.pending = [];
-      return;
+      throw new Error("The dot's Live events job is disabled, so the pump paused");
     }
     if (!response.ok) throw new Error(`The dot's event job refused the delivery: ${outcome}`);
     const sent = new Set(batch.map((event) => event.id));
@@ -458,8 +555,8 @@ export function forkDotPumpPlugin(): Plugin {
         return null;
       }
     };
-    // A low GitHub budget skips this read; the snapshot keeps the last one meanwhile.
-    const github = await attempt("GitHub", config.sources.github && githubReady(at), readGithub);
+    // A low GitHub budget skips this read; check current time since runWatches may have updated it.
+    const github = await attempt("GitHub", config.sources.github && githubReady(), readGithub);
     const known = github?.pullRequests ?? state.snapshot?.pullRequests ?? {};
     const [slack, meetings] = await Promise.all([
       attempt("Slack", config.sources.slack, () => readSlack(Object.keys(known))),
@@ -606,8 +703,18 @@ export function forkDotPumpPlugin(): Plugin {
                 pokeNow?: boolean;
                 /** The dot's enabled Live events job: heal the pump towards it. */
                 ensureHookPath?: string;
+                /** The dot's Live events job is disabled: pause without marking userDisabled. */
+                pauseForDisabledJob?: boolean;
               };
               config = sanitizeConfig(await readJson(CONFIG_FILE, DEFAULT_CONFIG));
+              if (patch.pauseForDisabledJob === true) {
+                const paused = pausePumpForDisabledJob(config);
+                if (paused) {
+                  config = paused;
+                  await writeJson(CONFIG_FILE, config);
+                }
+                return send(response, status());
+              }
               if (typeof patch.ensureHookPath === "string") {
                 const healed = healPumpConfig(config, patch.ensureHookPath);
                 if (healed) {
