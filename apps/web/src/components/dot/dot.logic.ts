@@ -594,11 +594,24 @@ export function buildDotFeed(input: {
   }
   const sortedRuns = input.runs.toSorted(compareDotRunsOldestFirst);
   const entries = sortedRuns.flatMap((run, index): Array<DotFeedEntry> => {
-    const prompt = byId.get(run.userMessageId);
+    const promptCandidate = byId.get(run.userMessageId);
+    // Promoting a queued/deferred-steer run moves its message onto the target run (`message.runId !== run.id`).
+    const prompt =
+      promptCandidate && (promptCandidate.runId === null || promptCandidate.runId === run.id)
+        ? promptCandidate
+        : undefined;
     const reply = lastReply.get(run.id);
     const working = WORKING_STATUSES.has(run.status);
+    const runSteered = (steered.get(run.id) ?? []).filter(
+      (message) =>
+        message.id !== run.userMessageId && (message.text || message.attachments.length > 0),
+    );
+    // Queued runs cancelled before starting (promoted to steer or discarded) never executed.
+    if (run.status === "cancelled" && run.startedAt === null && !reply && runSteered.length === 0) {
+      return [];
+    }
     // Long threads page old messages out while keeping their runs; those have nothing to show.
-    if (!prompt && !reply && !working) return [];
+    if (!prompt && !reply && !working && runSteered.length === 0) return [];
     return [
       {
         runId: run.id,
@@ -609,11 +622,7 @@ export function buildDotFeed(input: {
         failed: run.status === "failed",
         ack: dotRunAck(run.status),
         trigger: triggerOf(prompt, index === 0, input.taskTitles),
-        steered: (steered.get(run.id) ?? [])
-          .filter(
-            (message) =>
-              message.id !== run.userMessageId && (message.text || message.attachments.length > 0),
-          )
+        steered: runSteered
           .toSorted((a, b) => a.at - b.at)
           .map(({ id, at, text, attachments }) => ({ messageId: id, at, text, attachments })),
         reply: reply ? parseDotReply(reply.text) : null,
