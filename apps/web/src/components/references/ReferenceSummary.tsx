@@ -3,6 +3,7 @@ import {
   AlertTriangleIcon,
   CheckIcon,
   ChevronDownIcon,
+  GitBranchIcon,
   LayersIcon,
   RotateCwIcon,
 } from "lucide-react";
@@ -69,7 +70,6 @@ function PullRequestBatchCardInner(props: {
   const plan = buildPullRequestBatchPlan(props.text, chipsByKey, props.defaultRepo, loadedByKey);
   const [open, setOpen] = useState(plan.defaultOpen);
   const isBubble = props.variant === "bubble";
-  const haloClassName = isBubble ? "bg-background dark:bg-card" : "bg-card";
 
   return (
     <div
@@ -99,8 +99,11 @@ function PullRequestBatchCardInner(props: {
           <span className="shrink-0 text-xs font-semibold tabular-nums text-foreground">
             {plan.summary.total} PR{plan.summary.total === 1 ? "" : "s"}
           </span>
-          {plan.singleStackBase ? (
-            <span className="hidden max-w-32 shrink-0 truncate font-mono text-2xs text-muted-foreground sm:inline">
+          {!open && plan.singleStackBase ? (
+            <span
+              data-pr-batch-header-base={plan.singleStackBase}
+              className="hidden max-w-32 shrink-0 truncate font-mono text-2xs text-muted-foreground sm:inline"
+            >
               ↳ {plan.singleStackBase}
             </span>
           ) : null}
@@ -122,7 +125,6 @@ function PullRequestBatchCardInner(props: {
                 section={section}
                 first={index === 0}
                 multiRepo={plan.multiRepo}
-                haloClassName={haloClassName}
               />
             ))}
           </div>
@@ -136,7 +138,6 @@ function BatchSectionView(props: {
   readonly section: PullRequestBatchSection;
   readonly first: boolean;
   readonly multiRepo: boolean;
-  readonly haloClassName: string;
 }) {
   const { section } = props;
   const [open, setOpen] = useState(section.defaultOpen);
@@ -146,8 +147,8 @@ function BatchSectionView(props: {
       <div className={cn(!props.first && "border-t border-border/60")}>
         <BatchRowList
           rows={section.rows}
+          baseBranch={section.baseBranch}
           multiRepo={props.multiRepo}
-          haloClassName={props.haloClassName}
         />
       </div>
     );
@@ -173,8 +174,11 @@ function BatchSectionView(props: {
           <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
             · {section.summary.total}
           </span>
-          {section.baseBranch ? (
-            <span className="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground/80 sm:inline">
+          {!open && section.baseBranch ? (
+            <span
+              data-pr-section-header-base={section.baseBranch}
+              className="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground/80 sm:inline"
+            >
               ↳ {section.baseBranch}
             </span>
           ) : null}
@@ -184,8 +188,8 @@ function BatchSectionView(props: {
           <div className="border-t border-border/40">
             <BatchRowList
               rows={section.rows}
+              baseBranch={section.baseBranch}
               multiRepo={props.multiRepo}
-              haloClassName={props.haloClassName}
             />
           </div>
         </CollapsiblePanel>
@@ -196,29 +200,73 @@ function BatchSectionView(props: {
 
 function BatchRowList(props: {
   readonly rows: ReadonlyArray<PullRequestBatchRow>;
+  readonly baseBranch: string | null;
   readonly multiRepo: boolean;
-  readonly haloClassName: string;
 }) {
+  const showBaseRow =
+    props.baseBranch !== null && props.rows.length > 0 && props.rows[0]?.inStack === true;
   return (
-    <div role="list" className="py-0.5">
-      {props.rows.map((row, index) => (
-        <BatchPullRequestRowView
-          key={row.pr.key}
-          row={row}
-          showDivider={index > 0 && !row.railTop}
-          multiRepo={props.multiRepo}
-          haloClassName={props.haloClassName}
-        />
-      ))}
+    <div className="py-0.5">
+      {showBaseRow && props.baseBranch ? (
+        <StackBaseBranchRow baseBranch={props.baseBranch} />
+      ) : null}
+      <div role="list">
+        {props.rows.map((row, index) => (
+          <BatchPullRequestRowView
+            key={row.pr.key}
+            row={row}
+            showUpArrow={row.inStack && (row.railTop || (index === 0 && showBaseRow))}
+            showDivider={index > 0 && !row.railTop}
+            multiRepo={props.multiRepo}
+          />
+        ))}
+      </div>
     </div>
+  );
+}
+
+function StackBaseBranchRow(props: { readonly baseBranch: string }) {
+  return (
+    <div
+      data-pr-stack-base={props.baseBranch}
+      aria-label={`Base branch ${props.baseBranch}`}
+      className="flex min-h-7 w-full min-w-0 items-center gap-2 px-3 py-1 text-left text-xs text-muted-foreground"
+    >
+      <span aria-hidden className="flex w-4 shrink-0 items-center justify-center">
+        <GitBranchIcon className="size-3 shrink-0 text-muted-foreground/75" />
+      </span>
+      <span className="min-w-0 truncate font-mono text-2xs font-medium text-muted-foreground">
+        {props.baseBranch}
+      </span>
+    </div>
+  );
+}
+
+function StackUpArrow() {
+  return (
+    <svg
+      aria-hidden
+      data-pr-stack-arrow=""
+      viewBox="0 0 9 16"
+      className="pointer-events-none absolute top-0 left-1/2 z-10 h-4 w-2.25 -translate-x-1/2 -translate-y-1/2 text-muted-foreground/70"
+    >
+      <path
+        d="M4.5 13.5V2.5M2 5 4.5 2.5 7 5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 
 function BatchPullRequestRowView(props: {
   readonly row: PullRequestBatchRow;
+  readonly showUpArrow: boolean;
   readonly showDivider: boolean;
   readonly multiRepo: boolean;
-  readonly haloClassName: string;
 }) {
   const { row } = props;
   const { pr, chip } = row;
@@ -257,20 +305,8 @@ function BatchPullRequestRowView(props: {
           className="relative -my-1.5 flex w-4 shrink-0 self-stretch items-center justify-center"
           style={row.forkDepth > 0 ? { marginLeft: row.forkDepth * 12 } : undefined}
         >
-          {row.railTop ? (
-            <span className="pointer-events-none absolute top-0 bottom-1/2 left-1/2 w-px -translate-x-1/2 bg-foreground/22" />
-          ) : null}
-          {row.railBottom ? (
-            <span className="pointer-events-none absolute top-1/2 bottom-0 left-1/2 w-px -translate-x-1/2 bg-foreground/22" />
-          ) : null}
-          <span
-            className={cn(
-              "relative z-10 flex items-center justify-center rounded-full p-0.5",
-              props.haloClassName,
-            )}
-          >
-            <CheckRing chip={chip} />
-          </span>
+          {props.showUpArrow ? <StackUpArrow /> : null}
+          <CheckRing chip={chip} />
         </span>
       ) : (
         <span aria-hidden className="flex w-4 shrink-0 items-center justify-center">

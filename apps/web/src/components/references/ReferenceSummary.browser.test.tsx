@@ -108,13 +108,150 @@ describe("PullRequestBatchCard & compact inline chips", () => {
     );
     expect(rows).toEqual(["acme/app#501", "acme/app#502", "acme/app#503"]);
 
-    // Header button collapses the card.
+    // Base branch renders as the top stack row, omitted from the expanded header,
+    // with one upward arrow connector per stacked PR pointing to its parent row above.
+    const baseRow = screen.container.querySelector<HTMLElement>('[data-pr-stack-base="main"]');
+    expect(baseRow).not.toBeNull();
+    expect(baseRow?.textContent).toBe("main");
+    expect(screen.container.querySelector("[data-pr-batch-header-base]")).toBeNull();
+
+    const arrows = Array.from(
+      screen.container.querySelectorAll<SVGSVGElement>("[data-pr-stack-arrow]"),
+    );
+    expect(arrows).toHaveLength(3);
+
+    // Every arrow sits on the exact same vertical rail as the base branch icon and PR rings
+    // and stays strictly between adjacent rows without clipping.
+    const baseIcon = baseRow!.querySelector<SVGSVGElement>("svg")!;
+    const baseIconRect = baseIcon.getBoundingClientRect();
+    const baseCenterX = baseIconRect.left + baseIconRect.width / 2;
+    const firstArrowRect = arrows[0]!.getBoundingClientRect();
+    expect(Math.round(firstArrowRect.width)).toBe(9);
+    expect(Math.round(firstArrowRect.height)).toBe(16);
+    expect(Math.abs(firstArrowRect.left + firstArrowRect.width / 2 - baseCenterX)).toBeLessThan(1);
+    expect(firstArrowRect.top).toBeGreaterThanOrEqual(baseIconRect.bottom);
+
+    const rowEls = Array.from(
+      screen.container.querySelectorAll<HTMLElement>("[data-pr-batch-row]"),
+    );
+    for (const [index, arrow] of arrows.entries()) {
+      const arrowRect = arrow.getBoundingClientRect();
+      const rowRect = rowEls[index]!.getBoundingClientRect();
+      const ringRect =
+        rowEls[index]!.querySelectorAll<SVGSVGElement>("svg")[1]!.getBoundingClientRect();
+      expect(Math.abs(arrowRect.left + arrowRect.width / 2 - baseCenterX)).toBeLessThan(1);
+      expect(arrowRect.top).toBeLessThan(rowRect.top);
+      expect(arrowRect.bottom).toBeGreaterThan(rowRect.top);
+      expect(arrowRect.bottom).toBeLessThanOrEqual(ringRect.top);
+    }
+
+    // Header button collapses the card and surfaces `↳ main` in the header.
     const trigger = screen.container.querySelector<HTMLButtonElement>(
       '[data-slot="collapsible-trigger"]',
     );
     expect(trigger?.getAttribute("aria-expanded")).toBe("true");
     await userEvent.click(trigger!);
     expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    const headerBase = screen.container.querySelector<HTMLElement>(
+      '[data-pr-batch-header-base="main"]',
+    );
+    expect(headerBase?.textContent).toContain("↳ main");
+
+    // Re-expanding hides the redundant header label again.
+    await userEvent.click(trigger!);
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.container.querySelector("[data-pr-batch-header-base]")).toBeNull();
+  });
+
+  it("omits the base-branch row and top arrow when a stack has no base branch", async () => {
+    seedPr(511, {
+      title: "feat(core): step one",
+      head: "stack/no-base-1",
+      base: null,
+    });
+    seedPr(512, {
+      title: "feat(core): step two",
+      head: "stack/no-base-2",
+      base: "stack/no-base-1",
+    });
+    seedPr(513, {
+      title: "feat(core): step three",
+      head: "stack/no-base-3",
+      base: "stack/no-base-2",
+    });
+
+    const text =
+      "Stack: https://github.com/acme/app/pull/511 https://github.com/acme/app/pull/512 https://github.com/acme/app/pull/513";
+
+    await using screen = await render(<PullRequestBatchCard text={text} />);
+    expect(screen.container.querySelector("[data-pr-stack-base]")).toBeNull();
+    expect(screen.container.querySelector("[data-pr-batch-header-base]")).toBeNull();
+
+    const rowEls = Array.from(
+      screen.container.querySelectorAll<HTMLElement>("[data-pr-batch-row]"),
+    );
+    expect(rowEls[0]?.querySelector("[data-pr-stack-arrow]")).toBeNull();
+    expect(rowEls[1]?.querySelector("[data-pr-stack-arrow]")).not.toBeNull();
+    expect(rowEls[2]?.querySelector("[data-pr-stack-arrow]")).not.toBeNull();
+
+    // Collapsing still does not fabricate a header base label.
+    const trigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="collapsible-trigger"]',
+    );
+    await userEvent.click(trigger!);
+    expect(screen.container.querySelector("[data-pr-batch-header-base]")).toBeNull();
+  });
+
+  it("shows section base branch as a row when expanded and in the section header when collapsed", async () => {
+    seedPr(521, {
+      title: "feat(release): base patch",
+      head: "rel/1",
+      base: "release/v2",
+    });
+    seedPr(522, {
+      title: "feat(release): follow-up patch",
+      head: "rel/2",
+      base: "rel/1",
+    });
+    seedPr(523, {
+      title: "chore(docs): unrelated readme tweak",
+      head: "docs/readme",
+      base: "main",
+    });
+
+    const text =
+      "Updates: https://github.com/acme/app/pull/521 https://github.com/acme/app/pull/522 https://github.com/acme/app/pull/523";
+
+    await using screen = await render(<PullRequestBatchCard text={text} />);
+    // Stack section is open by default: base row rendered, section header omits redundant `↳`.
+    expect(screen.container.querySelector('[data-pr-stack-base="release/v2"]')).not.toBeNull();
+    expect(screen.container.querySelector("[data-pr-section-header-base]")).toBeNull();
+    expect(screen.container.querySelectorAll("[data-pr-stack-arrow]")).toHaveLength(2);
+
+    // Collapsing the Stack section reveals `↳ release/v2` in its section header.
+    const triggers = screen.container.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="collapsible-trigger"]',
+    );
+    const stackSectionTrigger = triggers[1]!;
+    await userEvent.click(stackSectionTrigger);
+    expect(stackSectionTrigger.getAttribute("aria-expanded")).toBe("false");
+    const sectionHeaderBase = screen.container.querySelector<HTMLElement>(
+      '[data-pr-section-header-base="release/v2"]',
+    );
+    expect(sectionHeaderBase?.textContent).toContain("↳ release/v2");
+  });
+
+  it("renders no base-branch row or stack arrows for a flat non-stacked batch", async () => {
+    seedPr(531, { title: "fix(ui): button spacing", head: "fix/a", base: "main" });
+    seedPr(532, { title: "fix(ui): input border", head: "fix/b", base: "main" });
+    seedPr(533, { title: "fix(ui): modal padding", head: "fix/c", base: "main" });
+
+    const text =
+      "Fixes: https://github.com/acme/app/pull/531 https://github.com/acme/app/pull/532 https://github.com/acme/app/pull/533";
+
+    await using screen = await render(<PullRequestBatchCard text={text} />);
+    expect(screen.container.querySelector("[data-pr-stack-base]")).toBeNull();
+    expect(screen.container.querySelector("[data-pr-stack-arrow]")).toBeNull();
   });
 
   it("updates rows and summary when PR snapshots resolve asynchronously after mount", async () => {
