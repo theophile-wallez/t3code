@@ -28,28 +28,35 @@ export function parseSlackMessage(messages: string, ts: string): SlackMessage | 
   const lines: Array<string> = [];
   let replies = 0;
   for (const line of messages.split("\n")) {
-    const from = /^From: (.+?) <[^>]*>/.exec(line) ?? /^=== Message from (.+?) <[^>]*>/.exec(line);
+    const from =
+      /^From: (.+?) <[^>]*>/.exec(line) ??
+      /^=== Message from (.+?) <[^>]*>(?: \([^)]*\))?(?: at (.+?))? ===$/.exec(line);
     if (from) {
       if (current === ts) break;
       author = from[1] ?? "";
+      time = from[2]?.trim() ?? "";
       current = null;
       continue;
     }
     const at = /^Time: (.+)$/.exec(line)?.[1];
-    if (at && current === null) time = at;
+    if (at && current === null) time = at.trim();
     const messageTs = /^Message TS: (\S+)/.exec(line)?.[1];
     if (messageTs) {
       current = messageTs;
       continue;
     }
-    if (current !== ts || !line.startsWith(">")) continue;
-    const count = /^> Thread: (\d+) repl/.exec(line)?.[1];
-    if (count) replies = Number(count);
-    else if (!/^> Reactions:/.test(line)) lines.push(line.replace(/^> ?/, ""));
+    if (current !== ts) continue;
+    const count = /^>? ?Thread: (\d+) repl/.exec(line)?.[1];
+    if (count) {
+      replies = Number(count);
+      continue;
+    }
+    if (!line.startsWith(">")) continue;
+    if (!/^> Reactions:/.test(line)) lines.push(line.replace(/^> ?/, ""));
   }
   if (current !== ts && lines.length === 0) return null;
   const text = plainSlackText(lines.join("\n"));
-  return { channel, author, time, text: text.slice(0, 500), replies };
+  return { channel, author, time, text: text.slice(0, 800), replies };
 }
 
 export function forkSlackMessagesPlugin(): Plugin {

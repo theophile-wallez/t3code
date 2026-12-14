@@ -48,6 +48,8 @@ import { DotDraftCard, useDotDrafts } from "./DotDraftCard";
 import { DotHatch } from "./DotHatch";
 import { DotLiveWorkers } from "./DotLiveWorkers";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
+import { StandaloneLinkCards } from "../references/StandaloneLinkCard";
+import { parseStandaloneLinks } from "../references/standaloneLink.logic";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
 import { isPullRequestBatch } from "../references/pullRequestBatch.logic";
 import { PullRequestRollup } from "../references/ReferenceSummary";
@@ -515,10 +517,12 @@ function ChatItem(props: {
   const repo = useContext(DotRepoContext);
   const pullRequestRollup = useForkFeature("chatPullRequestRollup");
   const compareEnabled = useForkFeature("imageCompareSlider");
+  const referenceChipsEnabled = useForkFeature("chatReferenceChips");
   switch (item.kind) {
     case "you": {
       const { quote, text } = splitReply(item.text);
       const hasImages = selectMessageImageResources(item.attachments).length > 0;
+      const standaloneLinks = referenceChipsEnabled && text ? parseStandaloneLinks(text) : null;
       const reactionPill =
         props.acksEnabled && props.reaction ? (
           <DotReactionPill
@@ -564,15 +568,28 @@ function ChatItem(props: {
               data-slot="dot-you-bubble-wrap"
               className="relative flex min-w-0 max-w-[75%] justify-end"
             >
-              <p
-                data-slot="dot-you-bubble"
-                className={cn(
-                  "min-w-0 max-w-full rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-primary-foreground [&_a:not([data-reference-chip])]:text-primary-foreground [&_a:not([data-reference-chip])]:underline",
-                  item.queued && "opacity-60",
-                )}
-              >
-                <DotText text={text} tone="user" />
-              </p>
+              {standaloneLinks ? (
+                <div
+                  data-slot="dot-you-bubble"
+                  className={cn("min-w-0 max-w-full", item.queued && "opacity-60")}
+                >
+                  <StandaloneLinkCards
+                    items={standaloneLinks}
+                    thread={{ environmentId: dot.environmentId, threadId: dot.threadId }}
+                    groupedWithPrevious={hasImages || quote !== null}
+                  />
+                </div>
+              ) : (
+                <p
+                  data-slot="dot-you-bubble"
+                  className={cn(
+                    "min-w-0 max-w-full rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-primary-foreground [&_a:not([data-reference-chip])]:text-primary-foreground [&_a:not([data-reference-chip])]:underline",
+                    item.queued && "opacity-60",
+                  )}
+                >
+                  <DotText text={text} tone="user" />
+                </p>
+              )}
               {reactionPill}
             </div>
           ) : null}

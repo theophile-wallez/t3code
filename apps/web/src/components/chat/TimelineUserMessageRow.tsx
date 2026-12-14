@@ -112,6 +112,10 @@ import {
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
+import { useOpenLink } from "../../browser/useOpenLink";
+import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
+import { StandaloneLinkCards } from "../references/StandaloneLinkCard";
+import { parseStandaloneLinks } from "../references/standaloneLink.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
@@ -647,6 +651,8 @@ function UserTimelineRow({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
+  const referenceChipsEnabled = useForkFeature("chatReferenceChips");
+  const openLink = useOpenLink(ctx.threadRef);
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   // A linked environment's agent sent it from a thread there.
@@ -804,6 +810,21 @@ function UserTimelineRow({
     !fileCardsOnly &&
     !audioOnly &&
     otherUserFiles.length > 0;
+  // Messages containing only link(s) render as standalone link cards without outer bubble chrome.
+  const standaloneLinks =
+    referenceChipsEnabled &&
+    !folded &&
+    userMessage.attribution !== "guest" &&
+    !mediaOnly &&
+    !fileCardsOnly &&
+    !audioOnly &&
+    body.quotes.length === 0 &&
+    userAudio.length === 0 &&
+    unchippedFiles.length === 0 &&
+    unknownAttachments.length === 0
+      ? parseStandaloneLinks(body.text)
+      : null;
+  const linkCardsOnly = standaloneLinks !== null;
   const fileCopyMarkdown = (file: ChatFileAttachment) =>
     attachmentReferences.find((reference) => reference.attachmentId === file.id)?.source;
   const plainText = replaceComposerContextReferences(
@@ -1188,8 +1209,8 @@ function UserTimelineRow({
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
-            : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
+            : !mediaOnly && !fileCardsOnly && !audioOnly && !linkCardsOnly && "bg-message",
+          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && !linkCardsOnly && "p-3",
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""
@@ -1347,7 +1368,27 @@ function UserTimelineRow({
                   ))}
                 </div>
               ) : null}
-              {fileCardsOnly || audioOnly ? null : (
+              {fileCardsOnly || audioOnly ? null : linkCardsOnly ? (
+                <div onCopyCapture={onBodyCopyCapture} data-thread-find-text="true">
+                  <StandaloneLinkCards
+                    items={standaloneLinks}
+                    thread={
+                      ctx.threadRef
+                        ? {
+                            environmentId: ctx.threadRef.environmentId,
+                            threadId: ctx.threadRef.threadId,
+                          }
+                        : null
+                    }
+                    onOpen={(url, event) => {
+                      event.preventDefault();
+                      void openLink(url, { event }).catch(() => undefined);
+                    }}
+                    groupedWithPrevious={mediaAboveText || filesAboveText || row.groupedWithPrevious}
+                    groupedWithNext={row.groupedWithNext}
+                  />
+                </div>
+              ) : (
                 <div onCopyCapture={onBodyCopyCapture}>
                   <CollapsibleUserMessageBody
                     text={body.text}
