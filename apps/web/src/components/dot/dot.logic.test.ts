@@ -587,6 +587,192 @@ describe("buildDotFeed", () => {
     expect(feed[0]).toMatchObject({ trigger: { kind: "session", threadId: session }, steered: [] });
     expect(buildDotChat(feed, "Pip").at(-1)).toMatchObject({ kind: "dot", session });
   });
+
+  it("does not duplicate a mid-turn attachment message promoted from a deferred-steer run", () => {
+    const image = {
+      type: "image" as const,
+      id: "att-1",
+      name: "image.png",
+      mimeType: "image/png",
+      sizeBytes: 1024,
+    };
+    const feed = buildDotFeed({
+      taskTitles: new Map([["job-events", "Live events"]]),
+      runs: [
+        {
+          id: "r-1",
+          userMessageId: "u-hatch",
+          status: "completed",
+          ordinal: 1,
+          requestedAt: 1_000,
+          startedAt: 1_010,
+          completedAt: 1_100,
+        },
+        {
+          id: "r-10",
+          userMessageId: "u-events",
+          status: "running",
+          ordinal: 10,
+          requestedAt: 10_000,
+          startedAt: 10_500,
+          completedAt: null,
+        },
+        // T3 parks a steer sent while the active run is still starting, then cancels this run
+        // and moves the message onto `r-10` once the provider turn is ready.
+        {
+          id: "r-11",
+          userMessageId: "u-msg-a",
+          status: "cancelled",
+          ordinal: 11,
+          requestedAt: 10_700,
+          startedAt: null,
+          completedAt: 11_400,
+        },
+      ],
+      messages: [
+        {
+          id: "u-hatch",
+          role: "user",
+          text: "You are Pip…",
+          runId: "r-1",
+          streaming: false,
+          at: 1_000,
+        },
+        {
+          id: "m-hatch",
+          role: "assistant",
+          text: "[fyi] Hi!",
+          runId: "r-1",
+          streaming: false,
+          at: 1_100,
+        },
+        {
+          id: "u-events",
+          role: "user",
+          text: "⏰ Job: Live events",
+          runId: "r-10",
+          scheduledTaskId: "job-events",
+          streaming: false,
+          at: 10_000,
+        },
+        {
+          id: "u-msg-a",
+          role: "user",
+          text: "Please check this screenshot ![image.png](t3-context://v1/image/img-1)",
+          runId: "r-10",
+          attachments: [image],
+          streaming: false,
+          at: 11_410,
+        },
+        {
+          id: "u-msg-b",
+          role: "user",
+          text: "Any update?",
+          runId: "r-10",
+          streaming: false,
+          at: 20_000,
+        },
+      ],
+    });
+    expect(feed.map((entry) => entry.runId)).toEqual(["r-10", "r-1"]);
+    const chat = buildDotChat(feed, "Pip");
+    const userBubbles = chat.filter((item) => item.kind === "you");
+    expect(userBubbles).toEqual([
+      {
+        kind: "you",
+        id: "r-10:steered:0",
+        messageId: "u-msg-a",
+        at: 11_410,
+        text: "Please check this screenshot ![image.png](t3-context://v1/image/img-1)",
+        attachments: [image],
+        ack: "picked_up",
+      },
+      {
+        kind: "you",
+        id: "r-10:steered:1",
+        messageId: "u-msg-b",
+        at: 20_000,
+        text: "Any update?",
+        attachments: [],
+        ack: "picked_up",
+      },
+    ]);
+  });
+
+  it("drops queued runs cancelled before starting while keeping runs cancelled mid-execution", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [
+        {
+          id: "r-1",
+          userMessageId: "u-1",
+          status: "completed",
+          ordinal: 1,
+          requestedAt: 1_000,
+          startedAt: 1_010,
+          completedAt: 1_100,
+        },
+        {
+          id: "r-started-cancelled",
+          userMessageId: "u-2",
+          status: "cancelled",
+          ordinal: 2,
+          requestedAt: 2_000,
+          startedAt: 2_050,
+          completedAt: 3_000,
+        },
+        {
+          id: "r-discarded-queued",
+          userMessageId: "u-3",
+          status: "cancelled",
+          ordinal: 3,
+          requestedAt: 4_000,
+          startedAt: null,
+          completedAt: 4_100,
+        },
+      ],
+      messages: [
+        {
+          id: "u-1",
+          role: "user",
+          text: "You are Pip…",
+          runId: "r-1",
+          streaming: false,
+          at: 1_000,
+        },
+        {
+          id: "m-1",
+          role: "assistant",
+          text: "[fyi] Hi!",
+          runId: "r-1",
+          streaming: false,
+          at: 1_100,
+        },
+        {
+          id: "u-2",
+          role: "user",
+          text: "Stopped after starting",
+          runId: "r-started-cancelled",
+          streaming: false,
+          at: 2_000,
+        },
+        {
+          id: "u-3",
+          role: "user",
+          text: "Cancelled while queued",
+          runId: "r-discarded-queued",
+          streaming: false,
+          at: 4_000,
+        },
+      ],
+    });
+    expect(feed.map((entry) => entry.runId)).toEqual(["r-started-cancelled", "r-1"]);
+    expect(
+      buildDotChat(feed, "Pip")
+        .filter((item) => item.kind === "you")
+        .map((item) => item.text),
+    ).toEqual(["Stopped after starting"]);
+  });
 });
 
 describe("buildDotFeed paging", () => {
