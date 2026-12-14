@@ -2,6 +2,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   CheckIcon,
+  ChevronDownIcon,
   ExternalLinkIcon,
   GithubIcon,
   RotateCcwIcon,
@@ -23,9 +24,15 @@ import { useForkConfig } from "../forkConfig";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
 import { openOutside } from "../references/ReferenceCards";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Kbd } from "../ui/kbd";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
+import {
+  draftBodyPreview,
+  isDraftCollapsedByDefault,
+  nextDraftCollapsedState,
+} from "./dotDrafts.logic";
 
 const POLL_MS = 4_000;
 const SAVE_AFTER_MS = 800;
@@ -103,8 +110,11 @@ export function DotDraftCard(props: {
   readonly onChange: (draft: DotDraft) => void;
 }) {
   const { draft, onChange } = props;
+  const { config } = useForkConfig();
   const [text, setText] = useState(draft.body);
   const [seenBody, setSeenBody] = useState(draft.body);
+  const [seenStatus, setSeenStatus] = useState(draft.status);
+  const [collapsed, setCollapsed] = useState(() => isDraftCollapsedByDefault(draft.status));
   const [busy, setBusy] = useState<"send" | "discard" | "restore" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const pendingSave = useRef<{ timer: number; body: string } | null>(null);
@@ -112,6 +122,10 @@ export function DotDraftCard(props: {
   if (draft.body !== seenBody) {
     setSeenBody(draft.body);
     if (text === seenBody) setText(draft.body);
+  }
+  if (draft.status !== seenStatus) {
+    setSeenStatus(draft.status);
+    setCollapsed(nextDraftCollapsedState(seenStatus, draft.status, collapsed));
   }
 
   const flushSave = () => {
@@ -137,6 +151,11 @@ export function DotDraftCard(props: {
     pendingSave.current = { timer: window.setTimeout(flushSave, SAVE_AFTER_MS), body: value };
   };
 
+  const handleOpenChange = (open: boolean) => {
+    if (!open) flushSave();
+    setCollapsed(!open);
+  };
+
   const act = async (action: "send" | "discard" | "restore") => {
     if (busy) return;
     if (pendingSave.current) {
@@ -153,7 +172,10 @@ export function DotDraftCard(props: {
         setSeenBody(next.body);
         onChange(next);
       },
-      (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)),
+      (error: unknown) => {
+        setProblem(error instanceof Error ? error.message : String(error));
+        setCollapsed(false);
+      },
     );
     setBusy(null);
   };
@@ -162,7 +184,9 @@ export function DotDraftCard(props: {
   const editable = isEditable(draft) && busy !== "send";
   const canSend = editable && text.trim().length > 0 && busy === null;
   const { action, name } = destinationLabel(draft.destination);
-  const link = draftLink(draft.destination, useForkConfig().config.slack.workspaceUrl);
+  const title = draft.destination.kind === "github" ? draft.destination.title : null;
+  const preview = draftBodyPreview(editable || status === "sending" ? text : draft.body);
+  const link = draftLink(draft.destination, config.slack.workspaceUrl);
   const Icon = draft.destination.kind === "slack" ? SlackIcon : GithubIcon;
   const error = problem ?? (draft.status === "failed" ? draft.error : null);
   const fromElsewhere = draft.threadId !== null && draft.threadId !== props.dotThreadId;
@@ -170,117 +194,157 @@ export function DotDraftCard(props: {
   return (
     <div
       data-slot="dot-draft-card"
+      data-status={status}
+      data-collapsed={collapsed ? "true" : "false"}
       className={cn(
-        "grid min-w-0 max-w-[min(85%,44rem)] grid-cols-[minmax(0,1fr)] gap-2.5 rounded-2xl border bg-card p-3 text-sm",
+        "min-w-0 max-w-[min(85%,44rem)] overflow-hidden rounded-xl border text-sm transition-[opacity,background-color,border-color] duration-200 motion-reduce:transition-none",
+        status === "sent"
+          ? "border-border/60 bg-card/65"
+          : status === "discarded"
+            ? "border-border/50 bg-card/45 opacity-64"
+            : "border-border bg-card",
         props.avatarGutter !== false && "ml-10",
-        status === "discarded" && "opacity-64",
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <Icon className="size-4 shrink-0 text-muted-foreground" />
-        <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {action}{" "}
-          <a
-            href={link}
-            onClick={(event) => {
-              event.preventDefault();
-              openOutside(link);
-            }}
-            className="font-medium text-foreground underline-offset-2 hover:underline"
-          >
-            {name}
-          </a>
-          {draft.destination.kind === "github" && draft.destination.title ? (
-            <span> · {draft.destination.title}</span>
-          ) : null}
-        </p>
-        <DraftStatus status={status} />
-      </div>
-      {fromElsewhere ? (
-        <p className="-mt-1.5 flex items-center gap-1 text-2xs text-muted-foreground">
-          Drafted in
-          <MarkdownThreadLink
-            environmentId={props.environmentId}
-            link={{ environmentId: props.environmentId, threadId: draft.threadId as ThreadId }}
-            label={null}
-          />
-        </p>
-      ) : null}
-
-      {editable ? (
-        <Textarea
-          aria-label="Draft message"
-          value={text}
-          size="sm"
-          onChange={(event) => edit(event.target.value)}
-          onBlur={flushSave}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              event.stopPropagation();
-              if (canSend) void act("send");
-            }
-          }}
-        />
-      ) : (
-        <p
-          className={cn(
-            "rounded-lg bg-foreground/4 px-3 py-2 whitespace-pre-wrap break-words",
-            status === "discarded" && "line-through decoration-muted-foreground/40",
-          )}
-        >
-          {status === "sending" ? text : draft.body}
-        </p>
-      )}
-
-      {error ? (
-        <p className="flex items-start gap-1.5 text-xs text-destructive-foreground">
-          <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
-          <span className="min-w-0 break-words">{error}</span>
-        </p>
-      ) : null}
-
-      {status === "sent" ? (
-        <div className="flex items-center justify-end">
-          <Button size="sm" variant="outline" onClick={() => openOutside(draft.sentUrl ?? link)}>
-            <ExternalLinkIcon />
-            View message
-          </Button>
-        </div>
-      ) : status === "discarded" ? (
-        <div className="flex items-center justify-end">
-          <Button
-            size="sm"
-            variant="ghost-muted"
-            disabled={busy !== null}
-            onClick={() => void act("restore")}
-          >
-            <RotateCcwIcon />
-            Restore
-          </Button>
-        </div>
-      ) : (
-        <div className="flex items-center justify-end gap-1.5">
-          {editable ? (
-            <span className="mr-auto flex items-center gap-1 text-2xs text-muted-foreground">
-              <Kbd>{isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl ↵"}</Kbd>
-              to send
+      <Collapsible open={!collapsed} onOpenChange={handleOpenChange}>
+        <div className="flex min-h-8.5 min-w-0 items-center gap-1.5 px-2.5 py-1.5 transition-colors hover:bg-accent/30">
+          <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground">
+              {action} <span className="font-medium text-foreground">{name}</span>
+              {title ? <span> · {title}</span> : null}
+              {collapsed && preview ? (
+                <span className="text-muted-foreground/70"> · {preview}</span>
+              ) : null}
             </span>
+            <DraftStatus status={status} />
+          </CollapsibleTrigger>
+          {status === "sent" ? (
+            <Button
+              size="micro"
+              variant="outline"
+              aria-label="View message"
+              onClick={() => openOutside(draft.sentUrl ?? link)}
+            >
+              <ExternalLinkIcon />
+              View
+            </Button>
+          ) : !collapsed ? (
+            <Button
+              size="icon-micro"
+              variant="ghost-muted"
+              aria-label={`Open ${name}`}
+              title={`Open ${name}`}
+              onClick={() => openOutside(link)}
+            >
+              <ExternalLinkIcon />
+            </Button>
           ) : null}
           <Button
-            size="sm"
+            size="icon-micro"
             variant="ghost-muted"
-            disabled={!editable || busy !== null}
-            onClick={() => void act("discard")}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand draft" : "Collapse draft"}
+            onClick={() => handleOpenChange(collapsed)}
           >
-            Discard
-          </Button>
-          <Button size="sm" disabled={!canSend} onClick={() => void act("send")}>
-            {status === "sending" ? <Spinner /> : <SendIcon />}
-            {status === "sending" ? "Sending…" : draft.status === "failed" ? "Retry" : "Send"}
+            <ChevronDownIcon
+              className={cn(
+                "size-3.5 transition-transform duration-200 motion-reduce:transition-none",
+                collapsed && "-rotate-90",
+              )}
+            />
           </Button>
         </div>
-      )}
+
+        <CollapsiblePanel>
+          <div
+            data-slot="dot-draft-body"
+            className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-border/40 px-3 pt-2.5 pb-3"
+          >
+            {fromElsewhere ? (
+              <p className="flex min-w-0 flex-wrap items-center gap-1 text-2xs text-muted-foreground">
+                Drafted in
+                <MarkdownThreadLink
+                  environmentId={props.environmentId}
+                  link={{
+                    environmentId: props.environmentId,
+                    threadId: draft.threadId as ThreadId,
+                  }}
+                  label={null}
+                />
+              </p>
+            ) : null}
+
+            {editable ? (
+              <Textarea
+                aria-label="Draft message"
+                value={text}
+                size="sm"
+                onChange={(event) => edit(event.target.value)}
+                onBlur={flushSave}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (canSend) void act("send");
+                  }
+                }}
+              />
+            ) : (
+              <p
+                className={cn(
+                  "min-w-0 rounded-lg bg-foreground/4 px-3 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]",
+                  status === "discarded" && "line-through decoration-muted-foreground/40",
+                )}
+              >
+                {status === "sending" ? text : draft.body}
+              </p>
+            )}
+
+            {error ? (
+              <p className="flex items-start gap-1.5 text-xs text-destructive-foreground">
+                <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">{error}</span>
+              </p>
+            ) : null}
+
+            {status === "sent" ? null : status === "discarded" ? (
+              <div className="flex items-center justify-end">
+                <Button
+                  size="sm"
+                  variant="ghost-muted"
+                  disabled={busy !== null}
+                  onClick={() => void act("restore")}
+                >
+                  <RotateCcwIcon />
+                  Restore
+                </Button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-end gap-1.5">
+                {editable ? (
+                  <span className="mr-auto flex items-center gap-1 text-2xs text-muted-foreground">
+                    <Kbd>{isMacPlatform(navigator.platform) ? "⌘↵" : "Ctrl ↵"}</Kbd>
+                    to send
+                  </span>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost-muted"
+                  disabled={!editable || busy !== null}
+                  onClick={() => void act("discard")}
+                >
+                  Discard
+                </Button>
+                <Button size="sm" disabled={!canSend} onClick={() => void act("send")}>
+                  {status === "sending" ? <Spinner /> : <SendIcon />}
+                  {status === "sending" ? "Sending…" : draft.status === "failed" ? "Retry" : "Send"}
+                </Button>
+              </div>
+            )}
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
     </div>
   );
 }

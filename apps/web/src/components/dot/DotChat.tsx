@@ -446,6 +446,7 @@ export function ChatItems(props: {
         ? `${dayLabel(item.at, now)} ${TIME.format(item.at)}`
         : null;
     const sameSide = previous !== undefined && side(previous) === side(item) && stamp === null;
+    const consecutiveDraft = previous?.kind === "draft" && item.kind === "draft" && stamp === null;
     const nextIsSameUserGroup =
       item.kind === "you" &&
       next?.kind === "you" &&
@@ -454,7 +455,13 @@ export function ChatItems(props: {
     const showAck = acksEnabled && item.kind === "you" && !nextIsSameUserGroup;
     const reaction = item.kind === "you" ? (resolvedReactions?.get(item.id) ?? null) : null;
     return (
-      <div key={item.id} className={cn("flex min-w-0 flex-col", sameSide ? "mt-0.5" : "mt-3")}>
+      <div
+        key={item.id}
+        className={cn(
+          "flex min-w-0 flex-col",
+          consecutiveDraft ? "mt-0" : sameSide ? "mt-0.5" : "mt-3",
+        )}
+      >
         {stamp ? (
           <p className="mb-2 text-center text-2xs font-medium text-muted-foreground">{stamp}</p>
         ) : null}

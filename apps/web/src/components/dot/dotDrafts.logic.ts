@@ -1,4 +1,4 @@
-import type { DotDraft } from "../../../vite/dotDraftsModel";
+import type { DotDraft, DraftStatus } from "../../../vite/dotDraftsModel";
 import type { DotChatItem } from "./dot.logic";
 
 export interface DotDraftItem {
@@ -9,6 +9,32 @@ export interface DotDraftItem {
 }
 
 export type DotTimelineItem = DotChatItem | DotDraftItem;
+
+/** Finished drafts start collapsed so sent and discarded cards stay compact in the timeline. */
+export function isDraftCollapsedByDefault(status: DraftStatus): boolean {
+  return status === "sent" || status === "discarded";
+}
+
+/** Auto-collapse when a draft finishes (sent/discarded); auto-expand on restore or failure. */
+export function nextDraftCollapsedState(
+  previousStatus: DraftStatus,
+  nextStatus: DraftStatus,
+  currentCollapsed: boolean,
+): boolean {
+  if (previousStatus === nextStatus) return currentCollapsed;
+  if (nextStatus === "sent" || nextStatus === "discarded") return true;
+  if (nextStatus === "draft" || nextStatus === "failed") return false;
+  return currentCollapsed;
+}
+
+/** Single-line preview of the first non-empty line for collapsed draft rows. */
+export function draftBodyPreview(body: string): string | null {
+  for (const rawLine of body.split("\n")) {
+    const line = rawLine.replace(/\s+/g, " ").trim();
+    if (line.length > 0) return line;
+  }
+  return null;
+}
 
 /** A reply finishing this soon after a draft was written is the one that introduces it. */
 const INTRODUCED_WITHIN_MS = 10 * 60_000;

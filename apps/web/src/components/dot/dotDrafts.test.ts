@@ -44,7 +44,12 @@ import {
   resolveForkPostUrl,
 } from "../../forkFeatures/forkPost";
 import type { DotChatItem } from "./dot.logic";
-import { withDrafts } from "./dotDrafts.logic";
+import {
+  draftBodyPreview,
+  isDraftCollapsedByDefault,
+  nextDraftCollapsedState,
+  withDrafts,
+} from "./dotDrafts.logic";
 
 const MCP_SERVER = NodeURL.fileURLToPath(
   new URL("../../../vite/pipDraftsMcp.mjs", import.meta.url),
@@ -274,6 +279,28 @@ describe("drafts in the chat", () => {
       "draft:d_quiet1",
       "typing",
     ]);
+  });
+
+  it("defaults finished drafts to collapsed and transitions collapse state cleanly", () => {
+    expect(isDraftCollapsedByDefault("sent")).toBe(true);
+    expect(isDraftCollapsedByDefault("discarded")).toBe(true);
+    expect(isDraftCollapsedByDefault("draft")).toBe(false);
+    expect(isDraftCollapsedByDefault("sending")).toBe(false);
+    expect(isDraftCollapsedByDefault("failed")).toBe(false);
+
+    expect(nextDraftCollapsedState("draft", "sent", false)).toBe(true);
+    expect(nextDraftCollapsedState("sending", "sent", false)).toBe(true);
+    expect(nextDraftCollapsedState("failed", "sent", false)).toBe(true);
+    expect(nextDraftCollapsedState("draft", "discarded", false)).toBe(true);
+    expect(nextDraftCollapsedState("failed", "discarded", false)).toBe(true);
+    expect(nextDraftCollapsedState("discarded", "draft", true)).toBe(false);
+    expect(nextDraftCollapsedState("sending", "failed", true)).toBe(false);
+    expect(nextDraftCollapsedState("draft", "sending", true)).toBe(true);
+    expect(nextDraftCollapsedState("sent", "sent", false)).toBe(false);
+    expect(nextDraftCollapsedState("draft", "draft", true)).toBe(true);
+
+    expect(draftBodyPreview("\n  First   line  \nSecond line")).toBe("First line");
+    expect(draftBodyPreview("   \n\t  ")).toBeNull();
   });
 });
 
