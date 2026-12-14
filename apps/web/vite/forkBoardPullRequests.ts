@@ -18,6 +18,16 @@ const run = NodeUtil.promisify(NodeChildProcess.execFile);
 
 export type BoardCheckState = "success" | "failure" | "pending" | "none";
 
+export type BoardMergeStateStatus =
+  | "BEHIND"
+  | "BLOCKED"
+  | "CLEAN"
+  | "DIRTY"
+  | "DRAFT"
+  | "HAS_HOOKS"
+  | "UNKNOWN"
+  | "UNSTABLE";
+
 export interface BoardPullRequest {
   /** Lowercased `owner/repo#number`, the key the Slack route uses too. */
   readonly key: string;
@@ -35,6 +45,7 @@ export interface BoardPullRequest {
   readonly mergedAt: string | null;
   readonly mergeCommit: string | null;
   readonly reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
+  readonly mergeStateStatus?: BoardMergeStateStatus | null;
   readonly queue: { readonly position: number; readonly state: string } | null;
   readonly autoMerge: boolean;
   /** Logins, and `team:slug` for teams. */
@@ -74,6 +85,8 @@ fragment pr on PullRequest {
   author { login }
   mergeCommit { oid }
   reviewDecision
+  mergeStateStatus
+  isInMergeQueue
   mergeQueueEntry { position state }
   autoMergeRequest { enabledAt }
   reviewRequests(first: 20) { nodes { requestedReviewer {
@@ -115,6 +128,8 @@ interface GraphPullRequest {
   readonly author: { readonly login: string } | null;
   readonly mergeCommit: { readonly oid: string } | null;
   readonly reviewDecision: BoardPullRequest["reviewDecision"];
+  readonly mergeStateStatus?: BoardMergeStateStatus | null;
+  readonly isInMergeQueue?: boolean;
   readonly mergeQueueEntry: { readonly position: number; readonly state: string } | null;
   readonly autoMergeRequest: { readonly enabledAt: string } | null;
   readonly reviewRequests: {
@@ -197,9 +212,11 @@ export function toBoardPullRequest(
     mergedAt: pr.mergedAt,
     mergeCommit: pr.mergeCommit?.oid ?? null,
     reviewDecision: pr.reviewDecision,
-    queue: pr.mergeQueueEntry
-      ? { position: pr.mergeQueueEntry.position, state: pr.mergeQueueEntry.state }
-      : null,
+    mergeStateStatus: pr.mergeStateStatus ?? null,
+    queue:
+      pr.isInMergeQueue !== false && pr.mergeQueueEntry
+        ? { position: pr.mergeQueueEntry.position, state: pr.mergeQueueEntry.state }
+        : null,
     autoMerge: pr.autoMergeRequest !== null,
     reviewRequests: pr.reviewRequests.nodes.flatMap(({ requestedReviewer: reviewer }) =>
       reviewer?.login ? [reviewer.login] : reviewer?.slug ? [`team:${reviewer.slug}`] : [],

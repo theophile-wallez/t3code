@@ -203,17 +203,144 @@ describe("buildCards stages", () => {
     expect(stageOf(cards, "issue:ENG-10")).toBe("in_progress");
   });
 
-  it("puts a queued or auto-merging PR in Merging, and a merged one in Merged", () => {
+  it("puts a queued or GitHub-mergeable PR in Mergeable, and a merged one in Merged", () => {
     const cards = build({
       prs: [
         pr(11, { queue: { position: 2, state: "QUEUED" } }),
-        pr(12, { autoMerge: true }),
+        pr(12, {
+          reviewDecision: "APPROVED",
+          mergeStateStatus: "CLEAN",
+          lgtm: { state: "success", missing: [] },
+        }),
         pr(13, { state: "MERGED", mergedAt: "2026-12-10T00:00:00Z" }),
+        pr(14, {
+          autoMerge: true,
+          reviewDecision: "APPROVED",
+          mergeStateStatus: "HAS_HOOKS",
+          lgtm: { state: "none", missing: [] },
+        }),
+        pr(15, {
+          reviewDecision: "APPROVED",
+          mergeStateStatus: "UNSTABLE",
+          ci: { state: "failure", url: null },
+          lgtm: { state: "success", missing: [] },
+        }),
       ],
     });
-    expect(stageOf(cards, "issue:ENG-11")).toBe("merging");
-    expect(stageOf(cards, "issue:ENG-12")).toBe("merging");
+    expect(stageOf(cards, "issue:ENG-11")).toBe("mergeable");
+    expect(stageOf(cards, "issue:ENG-12")).toBe("mergeable");
     expect(stageOf(cards, "issue:ENG-13")).toBe("merged");
+    expect(stageOf(cards, "issue:ENG-14")).toBe("mergeable");
+    expect(stageOf(cards, "issue:ENG-15")).toBe("mergeable");
+  });
+
+  it("keeps blocked or unapproved PRs out of Mergeable even when auto-merge is enabled", () => {
+    const inReview = pr(101, {
+      autoMerge: true,
+      reviewDecision: "REVIEW_REQUIRED",
+      mergeStateStatus: "BLOCKED",
+      lgtm: { state: "pending", missing: ["team-a"] },
+    });
+    const changesRequested = pr(102, {
+      autoMerge: true,
+      reviewDecision: "APPROVED",
+      mergeStateStatus: "CLEAN",
+      lgtm: { state: "success", missing: [] },
+    });
+    const slackOnly = pr(103, {
+      autoMerge: true,
+      reviewDecision: "REVIEW_REQUIRED",
+      mergeStateStatus: "BLOCKED",
+      lgtm: { state: "none", missing: [] },
+    });
+    const cards = build({
+      prs: [
+        pr(100, {
+          autoMerge: true,
+          reviewDecision: "REVIEW_REQUIRED",
+          mergeStateStatus: "BLOCKED",
+          lgtm: { state: "pending", missing: ["team-a"] },
+        }),
+        inReview,
+        changesRequested,
+        slackOnly,
+        pr(104, {
+          autoMerge: true,
+          reviewDecision: "APPROVED",
+          mergeStateStatus: "BLOCKED",
+          lgtm: { state: "pending", missing: ["team-b"] },
+        }),
+        pr(105, {
+          autoMerge: true,
+          reviewDecision: "APPROVED",
+          mergeStateStatus: "CLEAN",
+          lgtm: { state: "pending", missing: ["team-b"] },
+        }),
+        pr(106, {
+          autoMerge: true,
+          draft: true,
+          reviewDecision: "APPROVED",
+          mergeStateStatus: "CLEAN",
+          lgtm: { state: "success", missing: [] },
+        }),
+        pr(107, {
+          autoMerge: true,
+          reviewDecision: "APPROVED",
+          mergeStateStatus: "BLOCKED",
+          ci: { state: "pending", url: null },
+          lgtm: { state: "success", missing: [] },
+        }),
+        pr(108, {
+          autoMerge: true,
+          reviewDecision: "APPROVED",
+          mergeStateStatus: "DIRTY",
+          lgtm: { state: "success", missing: [] },
+        }),
+        pr(109, {
+          autoMerge: true,
+          reviewDecision: "APPROVED",
+          mergeStateStatus: "BEHIND",
+          lgtm: { state: "success", missing: [] },
+        }),
+        pr(110, {
+          autoMerge: true,
+          reviewDecision: null,
+          mergeStateStatus: "CLEAN",
+          lgtm: { state: "none", missing: [] },
+        }),
+        pr(111, {
+          reviewDecision: null,
+          mergeStateStatus: "UNSTABLE",
+          reviews: [{ login: "alex", state: "APPROVED", submittedAt: "" }],
+          ci: { state: "failure", url: null },
+          lgtm: { state: "none", missing: [] },
+        }),
+        pr(112, {
+          reviewDecision: null,
+          mergeStateStatus: "CLEAN",
+          reviews: [{ login: "alex", state: "APPROVED", submittedAt: "" }],
+          lgtm: { state: "none", missing: [] },
+        }),
+      ],
+      posts: {
+        [inReview.key]: post([["eyes", ["Alex"]]]),
+        [changesRequested.key]: post([["speech_balloon", ["Sam"]]]),
+        [slackOnly.key]: post([["white_check_mark", ["Pat"]]]),
+      },
+    });
+    expect(stageOf(cards, "issue:ENG-100")).toBe("review_requested");
+    expect(stageOf(cards, "issue:ENG-101")).toBe("in_review");
+    expect(stageOf(cards, "issue:ENG-102")).toBe("changes_requested");
+    expect(stageOf(cards, "issue:ENG-103")).toBe("approved");
+    expect(stageOf(cards, "issue:ENG-104")).toBe("approved");
+    expect(stageOf(cards, "issue:ENG-105")).toBe("approved");
+    expect(stageOf(cards, "issue:ENG-106")).toBe("in_progress");
+    expect(stageOf(cards, "issue:ENG-107")).toBe("approved");
+    expect(stageOf(cards, "issue:ENG-108")).toBe("approved");
+    expect(stageOf(cards, "issue:ENG-109")).toBe("approved");
+    expect(stageOf(cards, "issue:ENG-110")).toBe("review_requested");
+    expect(stageOf(cards, "issue:ENG-111")).toBe("approved");
+    expect(stageOf(cards, "issue:ENG-112")).toBe("mergeable");
   });
 
   it("moves merged work to Done once it settles or its issue completes", () => {
