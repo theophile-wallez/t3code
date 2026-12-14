@@ -10,12 +10,19 @@ import * as NodeReadline from "node:readline";
 const DOTS_DIR =
   process.env.T3CODE_FORK_DOTS_DIR?.trim() || NodePath.join(NodeOS.homedir(), ".t3-dots");
 const DRAFTS_DIR = NodePath.join(DOTS_DIR, "drafts");
+const REACTIONS_FILE = NodePath.join(DOTS_DIR, "reactions.json");
 const MAX_LENGTH = 40_000;
 const MAX_OPEN = 30;
+const MAX_REACTIONS = 200;
+const MAX_EMOJI_UTF16 = 16;
+const LATEST_REACTION_PREFIX = "@latest:";
 const DRAFT_ID = /^d_[a-z0-9]{4,24}$/;
+const EXPLICIT_MESSAGE_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const SLACK_CHANNEL = /^[CDGU][A-Z0-9]{6,}$/;
 const SLACK_TS = /^\d{10}\.\d{6}$/;
 const REPO = /^[\w.-]+\/[\w.-]+$/;
+const EMOJI_PATTERN = /\p{Extended_Pictographic}|\u{20E3}|^[\u{1F1E6}-\u{1F1FF}]{2}$/u;
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 class ToolError extends Error {}
 
@@ -55,6 +62,59 @@ function write(draft) {
     mode: 0o600,
   });
   NodeFS.renameSync(`${file}.${process.pid}.tmp`, file);
+}
+
+function readReactions() {
+  try {
+    const raw = JSON.parse(NodeFS.readFileSync(REACTIONS_FILE, "utf8"));
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeReactions(reactions) {
+  const entries = Object.entries(reactions)
+    .filter(
+      ([, entry]) => entry && typeof entry === "object" && typeof entry.updatedAt === "number",
+    )
+    .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_REACTIONS);
+  const pruned = Object.fromEntries(entries);
+  NodeFS.mkdirSync(DOTS_DIR, { recursive: true, mode: 0o700 });
+  const temp = `${REACTIONS_FILE}.${process.pid}.tmp`;
+  NodeFS.writeFileSync(temp, JSON.stringify(pruned, null, 2), { mode: 0o600 });
+  NodeFS.renameSync(temp, REACTIONS_FILE);
+}
+
+function checkedReactionEmoji(value) {
+  if (typeof value !== "string") {
+    throw new ToolError(
+      'emoji must be a single emoji (e.g. 👀, 👍, ✅, 🚀, 🎉, ❤️), or "" to remove it.',
+    );
+  }
+  const trimmed = value.trim();
+  if (trimmed === "") return "";
+  if (trimmed.length > MAX_EMOJI_UTF16) {
+    throw new ToolError(
+      'emoji must be a single emoji (e.g. 👀, 👍, ✅, 🚀, 🎉, ❤️), or "" to remove it.',
+    );
+  }
+  const segments = [...GRAPHEME_SEGMENTER.segment(trimmed)];
+  if (segments.length !== 1 || !EMOJI_PATTERN.test(trimmed)) {
+    throw new ToolError(
+      'emoji must be a single emoji (e.g. 👀, 👍, ✅, 🚀, 🎉, ❤️), or "" to remove it.',
+    );
+  }
+  return trimmed;
+}
+
+function checkedMessageId(value) {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || !EXPLICIT_MESSAGE_ID.test(value.trim())) {
+    throw new ToolError("messageId must be a valid message id.");
+  }
+  return value.trim();
 }
 
 function checkedBody(body) {
@@ -240,18 +300,46 @@ const TOOLS = [
       "Your recent drafts with their status: draft, sending, sent (with its link), failed or discarded.",
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "react_message",
+    description:
+      "React to one of the user's messages in Pip's chat with a single emoji (Tapback pill on their message bubble), e.g. 👀 when picking up a task, 👍 or ✅ when done, 🚀 when shipping, 🎉 to celebrate, ❤️ to appreciate. Omit messageId to react to the user's most recent message in this thread. Pass emoji: \"\" to remove the reaction.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        emoji: {
+          type: "string",
+          description:
+            'A single emoji (e.g. 👀, 👍, ✅, 🚀, 🎉, ❤️), or an empty string "" to remove the reaction.',
+        },
+        messageId: {
+          type: "string",
+          description:
+            "Optional id of the user message to react to. Omit to react to the user's most recent message in Pip's thread.",
+        },
+      },
+      required: ["emoji"],
+    },
+  },
 ];
 
-/** Settings → Fork features can switch draft cards off; then nobody would see a new one. */
-function draftCardsOff() {
+/** Settings → Fork features can switch Pip sub-features off; read them here too. */
+function readFeatures() {
   try {
-    const values = JSON.parse(
-      NodeFS.readFileSync(NodePath.join(DOTS_DIR, "features.json"), "utf8"),
-    );
-    return values.pip === false || values.pipDrafts === false;
+    return JSON.parse(NodeFS.readFileSync(NodePath.join(DOTS_DIR, "features.json"), "utf8"));
   } catch {
-    return false;
+    return {};
   }
+}
+
+function draftCardsOff() {
+  const values = readFeatures();
+  return values.pip === false || values.pipDrafts === false;
+}
+
+function messageAcksOff() {
+  const values = readFeatures();
+  return values.pip === false || values.pipMessageAcks === false;
 }
 
 function callTool(name, args = {}) {
@@ -318,6 +406,40 @@ function callTool(name, args = {}) {
     const drafts = readAll().slice(0, 20);
     return drafts.length === 0 ? "No drafts." : drafts.map(describe).join("\n");
   }
+  if (name === "react_message") {
+    if (messageAcksOff()) {
+      throw new ToolError("Message acknowledgments and reactions are switched off in the app.");
+    }
+    const emoji = checkedReactionEmoji(args.emoji);
+    const messageId = checkedMessageId(args.messageId);
+    const threadId = text(process.env.T3CODE_THREAD_ID);
+    const reactions = readReactions();
+    if (messageId) {
+      if (emoji === "") {
+        delete reactions[messageId];
+        writeReactions(reactions);
+        return `Removed reaction from message ${messageId}.`;
+      }
+      reactions[messageId] = { messageId, emoji, updatedAt: now, threadId };
+      writeReactions(reactions);
+      return `Reacted with ${emoji} to message ${messageId}.`;
+    }
+    // Strictly monotonic timestamp so back-to-back calls within one millisecond keep order.
+    const maxLatest = Object.entries(reactions).reduce(
+      (max, [key, entry]) =>
+        key.startsWith(LATEST_REACTION_PREFIX) && typeof entry?.updatedAt === "number"
+          ? Math.max(max, entry.updatedAt)
+          : max,
+      0,
+    );
+    const timestamp = Math.max(now, maxLatest + 1);
+    const key = `${LATEST_REACTION_PREFIX}${timestamp}`;
+    reactions[key] = { messageId: key, emoji, updatedAt: timestamp, threadId };
+    writeReactions(reactions);
+    return emoji === ""
+      ? "Removed reaction from the user's latest message."
+      : `Reacted with ${emoji} to the user's latest message.`;
+  }
   throw new ToolError(`Unknown tool ${name}.`);
 }
 
@@ -338,7 +460,7 @@ function handle(message) {
         capabilities: { tools: {} },
         serverInfo: { name: "pip", version: "1.0.0" },
         instructions:
-          "Drafts for the user's Slack and GitHub. You write them; only the user sends them, from the card in your chat.",
+          "Pip's chat tools: draft Slack/GitHub messages for the user to approve and send from a card, and react to the user's messages with a single emoji via react_message.",
       },
     });
   }

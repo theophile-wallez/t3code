@@ -4,9 +4,11 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "../../index.css";
+import type { DotReactionsMap } from "../../../vite/dotReactionsModel";
 import { useForkFeatureStore } from "../../forkFeatures/forkFeatureStore";
 import { useForkNetworkStore } from "../../forkFeatures/forkNetworkStore";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ChatItems } from "./DotChat";
 import { DotMessageAvatarSetting } from "./DotSettings";
 import type { DotIdentity } from "./dotStore";
@@ -270,6 +272,180 @@ describe("Pip message avatars layout and settings", () => {
       expect(fetchMock).toHaveBeenCalled();
     } finally {
       fetchMock.mockRestore();
+      resetStores();
+    }
+  });
+});
+
+describe("Pip message acknowledgments and emoji reactions", () => {
+  const renderAckLane = (items: ReadonlyArray<DotTimelineItem>, reactions?: DotReactionsMap) => (
+    <SharedTooltipProvider>
+      <ReferenceThreadContext value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}>
+        <div className="w-[640px] px-4">
+          <div
+            data-testid="ack-lane"
+            className="mx-auto flex w-full min-w-0 flex-col gap-1 overflow-x-hidden"
+          >
+            <ChatItems
+              items={items}
+              dot={DOT}
+              showAvatars={true}
+              reactions={reactions}
+              onDraftChange={vi.fn()}
+              cwd="/workspace/app"
+              openedAt={NOW}
+              onRetry={vi.fn()}
+              onReply={undefined}
+              onImageExpand={vi.fn()}
+            />
+          </div>
+        </div>
+      </ReferenceThreadContext>
+    </SharedTooltipProvider>
+  );
+
+  it("transitions user bubbles from single check (Queued) to double check (Picked up / Handled)", async () => {
+    resetStores();
+    try {
+      const queuedItems: ReadonlyArray<DotTimelineItem> = [
+        {
+          id: "r1:you",
+          messageId: "m1",
+          kind: "you",
+          at: NOW,
+          text: "Can you check my PRs?",
+          attachments: [],
+          queued: true,
+          ack: "queued",
+        },
+      ];
+      await using screen = await render(renderAckLane(queuedItems));
+      const queuedAck = screen.container.querySelector(
+        '[data-slot="dot-message-ack"]',
+      ) as HTMLElement;
+      expect(queuedAck).not.toBeNull();
+      expect(queuedAck.dataset.ack).toBe("queued");
+      expect(queuedAck.querySelector('[aria-label="Queued"]')).not.toBeNull();
+
+      // Upgrade to picked_up (running).
+      const pickedUpItems: ReadonlyArray<DotTimelineItem> = [
+        {
+          id: "r1:you",
+          messageId: "m1",
+          kind: "you",
+          at: NOW,
+          text: "Can you check my PRs?",
+          attachments: [],
+          ack: "picked_up",
+        },
+        { id: "typing", kind: "typing", at: NOW + 1_000, since: NOW },
+      ];
+      await screen.rerender(renderAckLane(pickedUpItems));
+      const pickedUpAck = screen.container.querySelector(
+        '[data-slot="dot-message-ack"]',
+      ) as HTMLElement;
+      expect(pickedUpAck.dataset.ack).toBe("picked_up");
+      expect(pickedUpAck.querySelector('[aria-label="Picked up"]')).not.toBeNull();
+
+      // Upgrade to handled (completed) + consecutive same-state group shows one checkmark at bottom.
+      const handledItems: ReadonlyArray<DotTimelineItem> = [
+        {
+          id: "r1:you",
+          messageId: "m1",
+          kind: "you",
+          at: NOW,
+          text: "Can you check my PRs?",
+          attachments: [],
+          ack: "handled",
+        },
+        {
+          id: "r1:steered:0",
+          messageId: "m2",
+          kind: "you",
+          at: NOW + 500,
+          text: "Especially #42",
+          attachments: [],
+          ack: "handled",
+        },
+      ];
+      await screen.rerender(renderAckLane(handledItems));
+      const acks = screen.container.querySelectorAll('[data-slot="dot-message-ack"]');
+      expect(acks).toHaveLength(1);
+      expect((acks[0] as HTMLElement).dataset.ack).toBe("handled");
+      expect(acks[0]?.querySelector('[aria-label="Handled"]')).not.toBeNull();
+    } finally {
+      resetStores();
+    }
+  });
+
+  it("renders Pip's Tapback reaction pill with zero layout shift, preserved right alignment, no overflow, and tooltip", async () => {
+    resetStores();
+    try {
+      const items: ReadonlyArray<DotTimelineItem> = [
+        {
+          id: "r1:you",
+          messageId: "m1",
+          kind: "you",
+          at: NOW,
+          text: "Please check https://example.com/very/long/unbreakable/path/segment/without/spaces/that/should/wrap/cleanly",
+          attachments: [],
+          ack: "picked_up",
+        },
+      ];
+      await using screen = await render(renderAckLane(items, {}));
+      const lane = screen.container.querySelector('[data-testid="ack-lane"]') as HTMLElement;
+      const bubbleBefore = screen.container.querySelector(
+        '[data-slot="dot-you-bubble"]',
+      ) as HTMLElement;
+      const laneRectBefore = lane.getBoundingClientRect();
+      const rectBefore = bubbleBefore.getBoundingClientRect();
+
+      expect(Math.abs(rectBefore.right - laneRectBefore.right)).toBeLessThanOrEqual(1);
+      expect(screen.container.querySelector('[data-slot="dot-reaction-pill"]')).toBeNull();
+
+      // Reaction arrives mid-turn via omitted-messageId (@latest:*) entry.
+      const reactions: DotReactionsMap = {
+        [`@latest:${NOW + 500}`]: {
+          messageId: `@latest:${NOW + 500}`,
+          emoji: "👀",
+          updatedAt: NOW + 500,
+          threadId: DOT.threadId,
+        },
+      };
+      await screen.rerender(renderAckLane(items, reactions));
+
+      const bubbleAfter = screen.container.querySelector(
+        '[data-slot="dot-you-bubble"]',
+      ) as HTMLElement;
+      const rectAfter = bubbleAfter.getBoundingClientRect();
+      const pill = screen.container.querySelector('[data-slot="dot-reaction-pill"]') as HTMLElement;
+      expect(pill).not.toBeNull();
+      expect(pill.textContent).toBe("👀");
+
+      // Zero layout shift on bubble geometry and preserved flush-right composer alignment.
+      expect(Math.abs(rectAfter.left - rectBefore.left)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(rectAfter.right - rectBefore.right)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(rectAfter.top - rectBefore.top)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(rectAfter.bottom - rectBefore.bottom)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(rectAfter.right - lane.getBoundingClientRect().right)).toBeLessThanOrEqual(1);
+
+      // Pill is tucked onto the bottom-left edge of the bubble and causes zero horizontal overflow.
+      const pillRect = pill.getBoundingClientRect();
+      expect(pillRect.left).toBeLessThan(rectAfter.left + 8);
+      expect(pillRect.left).toBeGreaterThanOrEqual(lane.getBoundingClientRect().left);
+      expect(lane.scrollWidth).toBeLessThanOrEqual(lane.clientWidth);
+
+      // Hovering the pill reveals the "Pip reacted" tooltip.
+      await userEvent.hover(pill);
+      await expect.poll(() => document.body.textContent).toContain("Pip reacted");
+
+      // Turning off pipMessageAcks removes both checkmarks and reaction pills.
+      useForkFeatureStore.getState().set("pipMessageAcks", false);
+      await expect
+        .poll(() => screen.container.querySelector('[data-slot="dot-reaction-pill"]'))
+        .toBeNull();
+      expect(screen.container.querySelector('[data-slot="dot-message-ack"]')).toBeNull();
+    } finally {
       resetStores();
     }
   });
