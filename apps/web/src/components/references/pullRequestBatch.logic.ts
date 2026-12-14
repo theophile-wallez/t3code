@@ -420,7 +420,7 @@ export function organizePullRequestStacks(
       };
     });
     components.push({
-      baseBranch: isStack ? rootChip?.base?.trim() || null : null,
+      baseBranch: isStack && !parentByKey.has(rootKey) ? rootChip?.base?.trim() || null : null,
       rows,
       isStack,
     });

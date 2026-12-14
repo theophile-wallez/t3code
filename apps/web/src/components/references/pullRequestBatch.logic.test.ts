@@ -176,11 +176,15 @@ describe("organizePullRequestStacks", () => {
     ]);
     const components = organizePullRequestStacks(prs, chips);
     expect(
-      components.map((c) => ({ isStack: c.isStack, nums: c.rows.map((r) => r.pr.number) })),
+      components.map((c) => ({
+        isStack: c.isStack,
+        baseBranch: c.baseBranch,
+        nums: c.rows.map((r) => r.pr.number),
+      })),
     ).toEqual([
-      { isStack: false, nums: [1] },
-      { isStack: false, nums: [2] },
-      { isStack: true, nums: [3, 4] },
+      { isStack: false, baseBranch: null, nums: [1] },
+      { isStack: false, baseBranch: null, nums: [2] },
+      { isStack: true, baseBranch: null, nums: [3, 4] },
     ]);
   });
 });
