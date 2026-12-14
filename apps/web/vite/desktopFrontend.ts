@@ -20,20 +20,35 @@ import {
 } from "@t3tools/shared/devProxy";
 
 // Keep the private key outside Vite's served workspace. A new checkout at a reused path
-// must not inherit the trust granted to the previous one.
-function worktreeKey(root: string, directory: string) {
-  const { dev, ino, birthtimeMs } = NodeFS.statSync(root);
+// must not inherit the trust granted to the previous one. Omit `dev`: macOS APFS reassigns
+// synthetic st_dev numbers across reboots, which would otherwise rotate the pinned key.
+export function worktreeKey(
+  root: string,
+  directory: string,
+  stat: Pick<NodeFS.Stats, "dev" | "ino" | "birthtimeMs"> = NodeFS.statSync(root),
+) {
+  const { dev, ino, birthtimeMs } = stat;
   const id = NodeCrypto.createHash("sha256")
-    .update(JSON.stringify([root, dev, ino, birthtimeMs]))
+    .update(JSON.stringify([root, ino, birthtimeMs]))
     .digest("hex");
   const file = NodePath.join(directory, id + ".pem");
   NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (!NodeFS.existsSync(file)) {
-    const { privateKey } = NodeCrypto.generateKeyPairSync(DESKTOP_FRONTEND_KEY_TYPE);
-    NodeFS.writeFileSync(file, privateKey.export({ format: "pem", type: "pkcs8" }), {
-      flag: "wx",
-      mode: 0o600,
-    });
+    const legacyId = NodeCrypto.createHash("sha256")
+      .update(JSON.stringify([root, dev, ino, birthtimeMs]))
+      .digest("hex");
+    const legacyFile = NodePath.join(directory, legacyId + ".pem");
+    const pem = NodeFS.existsSync(legacyFile)
+      ? NodeFS.readFileSync(legacyFile)
+      : NodeCrypto.generateKeyPairSync(DESKTOP_FRONTEND_KEY_TYPE).privateKey.export({
+          format: "pem",
+          type: "pkcs8",
+        });
+    try {
+      NodeFS.writeFileSync(file, pem, { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "EEXIST") throw error;
+    }
   }
   const key = NodeCrypto.createPrivateKey(NodeFS.readFileSync(file));
   const publicKey = NodeCrypto.createPublicKey(key)

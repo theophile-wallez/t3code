@@ -15,7 +15,45 @@ import {
 import { createServer } from "vite-plus";
 import { expect, it, vi } from "vite-plus/test";
 
-import { desktopFrontendPlugin } from "../vite/desktopFrontend";
+import { desktopFrontendPlugin, worktreeKey } from "../vite/desktopFrontend";
+
+it("keeps the same signing key across st_dev changes and migrates legacy dev-hashed keys", async () => {
+  await using temp = await NodeFSP.mkdtempDisposable(
+    NodePath.join(NodeOS.tmpdir(), "t3-frontend-key-"),
+  );
+  const keysDir = NodePath.join(temp.path, "keys");
+  const root = "/tmp/fake-checkout/apps/web";
+  const ino = 123456;
+  const birthtimeMs = 1700000000000;
+
+  // Seed a legacy key hashed with [root, dev, ino, birthtimeMs] before migration.
+  const { privateKey } = NodeCrypto.generateKeyPairSync("ml-dsa-44");
+  const legacyId = NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([root, 16777231, ino, birthtimeMs]))
+    .digest("hex");
+  await NodeFSP.mkdir(keysDir, { recursive: true, mode: 0o700 });
+  await NodeFSP.writeFile(
+    NodePath.join(keysDir, `${legacyId}.pem`),
+    privateKey.export({ format: "pem", type: "pkcs8" }),
+    { mode: 0o600 },
+  );
+
+  const migrated = worktreeKey(root, keysDir, { dev: 16777231, ino, birthtimeMs });
+  const afterReboot = worktreeKey(root, keysDir, { dev: 16777233, ino, birthtimeMs });
+  const recreated = worktreeKey(root, keysDir, {
+    dev: 16777233,
+    ino: ino + 1,
+    birthtimeMs: birthtimeMs + 1000,
+  });
+
+  const expectedPub = NodeCrypto.createPublicKey(privateKey)
+    .export({ format: "der", type: "spki" })
+    .toString("base64url");
+  expect(migrated.publicKey).toBe(expectedPub);
+  expect(afterReboot.publicKey).toBe(expectedPub);
+  expect(afterReboot.fingerprint).toBe(migrated.fingerprint);
+  expect(recreated.publicKey).not.toBe(expectedPub);
+});
 
 it.each([
   { bundledDev: false, clientPath: "/@vite/client" },
