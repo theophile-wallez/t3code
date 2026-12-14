@@ -472,8 +472,19 @@ export function useDotActions() {
     );
 
   const setAll = async (dot: DotIdentity, jobs: ReadonlyArray<ScheduledTask>, enabled: boolean) => {
+    const eventsJob = jobs.find((job) => job.id === dot.eventsJobId);
+    if (!enabled && eventsJob) {
+      await configureDotPump({ enabled: false });
+    }
     for (const job of jobs) {
       if (job.enabled !== enabled) await toggleJob(dot, job.id, enabled);
+    }
+    if (enabled && eventsJob?.webhook) {
+      await configureDotPump({
+        enabled: true,
+        userDisabled: false,
+        hookPath: eventsJob.webhook.path,
+      });
     }
   };
 
