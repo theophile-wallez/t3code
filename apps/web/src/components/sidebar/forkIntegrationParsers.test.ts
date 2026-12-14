@@ -7,6 +7,7 @@ import {
   toForkClientConfig,
 } from "../../../vite/forkConfig";
 import { meetingsFrom } from "../../../vite/forkNextMeetings";
+import { parseSlackMessage } from "../../../vite/forkSlackMessages";
 import { mergeChannelPosts, parseSlackPosts } from "../../../vite/forkSlackPullRequests";
 import {
   parseConversation,
@@ -243,5 +244,48 @@ describe("GitHub board pull requests", () => {
     });
     const queued = toBoardPullRequest({ ...base, isInMergeQueue: true });
     expect(queued.queue).toEqual({ position: 1, state: "QUEUED" });
+  });
+});
+
+describe("Slack single-message parser", () => {
+  it("extracts channel, author, timestamp, reply count, and full preview text across gateway formats", () => {
+    const longBody =
+      "Cancel all stale preview deployments before merging the new auth migration so staging stays clean for QA and reviewers can verify the token rotation flow end to end.";
+    const detailed = [
+      "Channel: #eng-prs",
+      "=== Message from First Person <first@example.com> (U1) at 2026-12-14 09:00:00 CET ===",
+      "Message TS: 1700000000.000050",
+      "> Earlier thread message",
+      "=== Message from Alex Rivera <alex@example.com> (U2) at 2026-12-14 14:22:00 CET ===",
+      "Message TS: 1700000000.000100",
+      `> ${longBody}`,
+      "Thread: 3 replies",
+      "> Reactions: eyes (1)",
+    ].join("\n");
+
+    expect(parseSlackMessage(detailed, "1700000000.000100")).toEqual({
+      channel: "#eng-prs",
+      author: "Alex Rivera",
+      time: "2026-12-14 14:22:00 CET",
+      text: longBody,
+      replies: 3,
+    });
+
+    const fromFormat = [
+      "Channel: #platform",
+      "From: Sam Chen <sam@example.com>",
+      "Time: 2026-12-14 16:05:00 UTC",
+      "Message TS: 1700000000.000200",
+      "> Deploying <https://example.com/release|v2.4> now.",
+      "> Thread: 1 reply",
+    ].join("\n");
+
+    expect(parseSlackMessage(fromFormat, "1700000000.000200")).toEqual({
+      channel: "#platform",
+      author: "Sam Chen",
+      time: "2026-12-14 16:05:00 UTC",
+      text: "Deploying v2.4 now.",
+      replies: 1,
+    });
   });
 });
