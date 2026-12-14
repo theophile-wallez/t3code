@@ -16,6 +16,7 @@ import {
   type GithubDestination,
   type SlackDestination,
 } from "./dotDraftsModel";
+import { parseReactionsStore, type DotMessageReaction } from "./dotReactionsModel";
 import { readForkConfig } from "./forkConfig";
 import { openConnectorSession } from "./forkConnectorsGateway";
 import type { DotEvent } from "./forkDotEvents";
@@ -28,6 +29,7 @@ import { wakeDot } from "./forkDotPump";
 const DOTS_DIR =
   process.env.T3CODE_FORK_DOTS_DIR?.trim() || NodePath.join(NodeOS.homedir(), ".t3-dots");
 const DRAFTS_DIR = NodePath.join(DOTS_DIR, "drafts");
+const REACTIONS_FILE = NodePath.join(DOTS_DIR, "reactions.json");
 const MCP_SOURCE = new URL("./pipDraftsMcp.mjs", import.meta.url);
 const MCP_PATH = NodePath.join(DOTS_DIR, "bin", "pip-drafts-mcp.mjs");
 /** Sent and discarded drafts stay in the chat this long. */
@@ -72,6 +74,14 @@ export async function listDrafts(dir: string, now: number): Promise<Array<DotDra
     drafts.push(draft);
   }
   return drafts.sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export async function readReactions(file: string): Promise<Record<string, DotMessageReaction>> {
+  try {
+    return parseReactionsStore(JSON.parse(await NodeFSP.readFile(file, "utf8")));
+  } catch {
+    return {};
+  }
 }
 
 export interface DraftSenders {
@@ -285,6 +295,15 @@ export function forkDotDraftsPlugin(): Plugin {
           )
           .then((drafts) => send(response, { drafts }))
           .catch(() => send(response, { drafts: [] }));
+      });
+
+      server.middlewares.use("/__fork/dot-reactions.json", (request, response) => {
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          return send(response, { error: "GET only" }, 405);
+        }
+        void readReactions(REACTIONS_FILE)
+          .then((reactions) => send(response, { reactions }))
+          .catch(() => send(response, { reactions: {} }));
       });
 
       server.middlewares.use("/__fork/dot-drafts/", (request, response) => {

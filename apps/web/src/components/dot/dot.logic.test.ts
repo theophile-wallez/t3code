@@ -9,6 +9,7 @@ import {
   dotJobPrompt,
   dotJobTitle,
   dotMood,
+  dotRunAck,
   friendlyCadence,
   buildDotChat,
   notificationText,
@@ -184,8 +185,61 @@ describe("buildDotFeed", () => {
       "typing",
     ]);
     expect(chat.at(-1)).toMatchObject({ kind: "typing", since: 2 });
-    expect(chat.at(-2)).toMatchObject({ kind: "you", queued: true });
+    expect(chat.at(-2)).toMatchObject({
+      kind: "you",
+      messageId: "u-c",
+      queued: true,
+      ack: "queued",
+    });
+    expect(chat.at(-3)).toMatchObject({
+      kind: "you",
+      messageId: "s",
+      ack: "picked_up",
+    });
     expect(chat.at(-3)).not.toHaveProperty("queued");
+    expect(chat.at(-4)).toMatchObject({
+      kind: "you",
+      messageId: "u-b",
+      ack: "picked_up",
+    });
+  });
+
+  it("maps run statuses to user message ack states (queued, picked_up, handled, none)", () => {
+    expect(dotRunAck("queued")).toBe("queued");
+    expect(dotRunAck("preparing")).toBe("queued");
+    expect(dotRunAck("starting")).toBe("queued");
+    expect(dotRunAck("running")).toBe("picked_up");
+    expect(dotRunAck("waiting")).toBe("picked_up");
+    expect(dotRunAck("completed")).toBe("handled");
+    expect(dotRunAck("failed")).toBeNull();
+    expect(dotRunAck("cancelled")).toBeNull();
+    expect(dotRunAck("interrupted")).toBeNull();
+
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [
+        run("a", 1, "completed"),
+        run("b", 2, "completed"),
+        run("c", 3, "preparing"),
+        run("d", 4, "failed"),
+      ],
+      messages: [
+        { id: "u-a", role: "user", text: "You are Pip…", runId: "a", streaming: false },
+        { id: "m-a", role: "assistant", text: "[fyi] Hi!", runId: "a", streaming: false },
+        { id: "u-b", role: "user", text: "First task", runId: "b", streaming: false },
+        { id: "m-b", role: "assistant", text: "[fyi] Done!", runId: "b", streaming: false },
+        { id: "u-c", role: "user", text: "Starting task", runId: "c", streaming: false },
+        { id: "u-d", role: "user", text: "Broken task", runId: "d", streaming: false },
+      ],
+    });
+    const chat = buildDotChat(feed, "Pip");
+    const youItems = chat.filter((item) => item.kind === "you");
+    expect(youItems).toEqual([
+      expect.objectContaining({ messageId: "u-b", text: "First task", ack: "handled" }),
+      expect.objectContaining({ messageId: "u-c", text: "Starting task", ack: "queued" }),
+      expect.objectContaining({ messageId: "u-d", text: "Broken task" }),
+    ]);
+    expect(youItems[2]).not.toHaveProperty("ack");
   });
 
   it("tracks typing start from the steered message when the user interrupts a background job", () => {

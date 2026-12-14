@@ -4,6 +4,8 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { useNavigate } from "@tanstack/react-router";
 import { MessageId, type ChatAttachment } from "@t3tools/contracts";
 import {
+  CheckCheckIcon,
+  CheckIcon,
   ClockIcon,
   HeartPulseIcon,
   MessageSquareTextIcon,
@@ -62,6 +64,7 @@ import {
   typingDelayMs,
   usualRepo,
   type DotChatItem,
+  type DotMessageAck,
   type DotResponse,
   type DotMood,
 } from "./dot.logic";
@@ -69,7 +72,13 @@ import { withDrafts, type DotTimelineItem } from "./dotDrafts.logic";
 import { useDotStore, type DotIdentity } from "./dotStore";
 import { useDot, useDotFeed, useDotMood, type DotState } from "./useDot";
 import { useDotActions } from "./useDotActions";
+import { useDotReactions } from "./useDotReactions";
 import type { DotDraft } from "../../../vite/dotDraftsModel";
+import {
+  resolveDotReactions,
+  type DotMessageReaction,
+  type DotReactionsMap,
+} from "../../../vite/dotReactionsModel";
 
 const QUICK_ASKS = ["Catch me up", "What should I focus on today?", "Anything I'm forgetting?"];
 
@@ -117,9 +126,11 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   const [waking, setWaking] = useState(false);
   const items = feed ? buildDotChat(feed, dot.name) : null;
   const draftsEnabled = useForkFeature("pipDrafts");
+  const acksEnabled = useForkFeature("pipMessageAcks");
   const drafts = useDotDrafts(draftsEnabled);
   const timeline = items && draftsEnabled ? withDrafts(items, drafts.drafts ?? []) : items;
   const typing = items?.at(-1)?.kind === "typing";
+  const reactions = useDotReactions(acksEnabled, state.running || typing);
   const repo = usualRepo(
     (items ?? []).flatMap((item) =>
       item.kind === "dot"
@@ -245,6 +256,8 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
             items={timeline ?? items}
             dot={dot}
             showAvatars={showMessageAvatars}
+            acksEnabled={acksEnabled}
+            reactions={reactions}
             onDraftChange={drafts.replace}
             cwd={project?.workspaceRoot}
             openedAt={openedAt}
@@ -409,6 +422,8 @@ export function ChatItems(props: {
   readonly items: ReadonlyArray<DotTimelineItem>;
   readonly dot: DotIdentity;
   readonly showAvatars: boolean;
+  readonly acksEnabled?: boolean | undefined;
+  readonly reactions?: DotReactionsMap | undefined;
   readonly onDraftChange: (draft: DotDraft) => void;
   readonly cwd: string | undefined;
   readonly openedAt: number;
@@ -417,13 +432,27 @@ export function ChatItems(props: {
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
+  const defaultAcksEnabled = useForkFeature("pipMessageAcks");
+  const acksEnabled = props.acksEnabled ?? defaultAcksEnabled;
+  const resolvedReactions =
+    acksEnabled && props.reactions
+      ? resolveDotReactions(props.items, props.reactions, props.dot.threadId)
+      : null;
   return props.items.map((item, index) => {
     const previous = props.items[index - 1];
+    const next = props.items[index + 1];
     const stamp =
       !previous || item.at - previous.at > GAP_MS
         ? `${dayLabel(item.at, now)} ${TIME.format(item.at)}`
         : null;
     const sameSide = previous !== undefined && side(previous) === side(item) && stamp === null;
+    const nextIsSameUserGroup =
+      item.kind === "you" &&
+      next?.kind === "you" &&
+      next.at - item.at <= GAP_MS &&
+      (next.ack ?? null) === (item.ack ?? null);
+    const showAck = acksEnabled && item.kind === "you" && !nextIsSameUserGroup;
+    const reaction = item.kind === "you" ? (resolvedReactions?.get(item.id) ?? null) : null;
     return (
       <div key={item.id} className={cn("flex min-w-0 flex-col", sameSide ? "mt-0.5" : "mt-3")}>
         {stamp ? (
@@ -442,6 +471,9 @@ export function ChatItems(props: {
             item={item}
             dot={props.dot}
             showAvatars={props.showAvatars}
+            acksEnabled={acksEnabled}
+            showAck={showAck}
+            reaction={reaction}
             cwd={props.cwd}
             openedAt={props.openedAt}
             onRetry={props.onRetry}
@@ -462,6 +494,9 @@ function ChatItem(props: {
   readonly item: DotChatItem;
   readonly dot: DotIdentity;
   readonly showAvatars: boolean;
+  readonly acksEnabled: boolean;
+  readonly showAck: boolean;
+  readonly reaction: DotMessageReaction | null;
   readonly cwd: string | undefined;
   readonly openedAt: number;
   readonly onRetry: (text: string) => void;
@@ -476,11 +511,17 @@ function ChatItem(props: {
   switch (item.kind) {
     case "you": {
       const { quote, text } = splitReply(item.text);
-      const images = (
-        <DotAttachments environmentId={dot.environmentId} attachments={item.attachments} />
-      );
+      const hasImages = selectMessageImageResources(item.attachments).length > 0;
+      const reactionPill =
+        props.acksEnabled && props.reaction ? (
+          <DotReactionPill
+            key={props.reaction.emoji}
+            emoji={props.reaction.emoji}
+            dotName={dot.name}
+          />
+        ) : null;
       return (
-        <div className="flex min-w-0 flex-col items-end gap-0.5 pl-10">
+        <div className="flex min-w-0 flex-col items-end gap-0.5 pb-0.5 pl-10">
           {quote === null ? null : (
             <>
               <p className="flex items-center gap-1 pr-1 text-2xs text-muted-foreground">
@@ -494,18 +535,45 @@ function ChatItem(props: {
               </div>
             </>
           )}
-          {images}
-          {text ? (
-            <p
-              className={cn(
-                "min-w-0 max-w-[75%] rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-primary-foreground [&_a]:text-primary-foreground [&_a]:underline",
-                item.queued && "opacity-60",
-              )}
-            >
-              <DotText text={text} />
-            </p>
+          {hasImages ? (
+            text ? (
+              <DotAttachments environmentId={dot.environmentId} attachments={item.attachments} />
+            ) : (
+              <div
+                data-slot="dot-you-bubble-wrap"
+                className="relative flex min-w-0 max-w-[80%] justify-end"
+              >
+                <DotAttachments
+                  environmentId={dot.environmentId}
+                  attachments={item.attachments}
+                  fullWidth
+                />
+                {reactionPill}
+              </div>
+            )
           ) : null}
-          {item.queued ? (
+          {text ? (
+            <div
+              data-slot="dot-you-bubble-wrap"
+              className="relative flex min-w-0 max-w-[75%] justify-end"
+            >
+              <p
+                data-slot="dot-you-bubble"
+                className={cn(
+                  "min-w-0 max-w-full rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-primary-foreground [&_a]:text-primary-foreground [&_a]:underline",
+                  item.queued && "opacity-60",
+                )}
+              >
+                <DotText text={text} />
+              </p>
+              {reactionPill}
+            </div>
+          ) : null}
+          {props.acksEnabled ? (
+            props.showAck && item.ack ? (
+              <DotMessageAckStatus ack={item.ack} />
+            ) : null
+          ) : item.queued ? (
             <p className="flex items-center gap-1 pr-1 text-2xs text-muted-foreground">
               <ClockIcon className="size-3" />
               Queued
@@ -702,12 +770,18 @@ function TypingBubble(props: {
 function DotAttachments(props: {
   readonly environmentId: DotIdentity["environmentId"];
   readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly fullWidth?: boolean;
 }) {
   const resources = selectMessageImageResources(props.attachments);
   const urls = useAssetUrls(props.environmentId, resources);
   if (resources.length === 0) return null;
   return (
-    <div className="flex min-w-0 max-w-[80%] flex-wrap justify-end gap-1">
+    <div
+      className={cn(
+        "flex min-w-0 flex-wrap justify-end gap-1",
+        props.fullWidth ? "max-w-full" : "max-w-[80%]",
+      )}
+    >
       {resources.map((resource, index) => {
         const url = urls[index];
         return url ? (
@@ -825,6 +899,64 @@ function DotBubble(props: {
         <PullRequestRollup text={props.text} repo={repo} variant="bubble" className="mt-2.5" />
       ) : null}
     </Bubble>
+  );
+}
+
+const ACK_LABELS: Record<DotMessageAck, string> = {
+  queued: "Queued",
+  picked_up: "Picked up",
+  handled: "Handled",
+};
+
+function DotMessageAckStatus(props: { readonly ack: DotMessageAck }) {
+  const label = ACK_LABELS[props.ack];
+  return (
+    <div
+      data-slot="dot-message-ack"
+      data-ack={props.ack}
+      className="flex h-4 items-center justify-end pr-0.5"
+    >
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={label}
+            className={cn(
+              "inline-flex items-center transition-colors duration-150",
+              props.ack === "queued" ? "text-muted-foreground/75" : "text-info-foreground/85",
+            )}
+          />
+        }
+        label={label}
+        side="left"
+      >
+        {props.ack === "queued" ? (
+          <CheckIcon className="size-3" strokeWidth={2.25} />
+        ) : (
+          <CheckCheckIcon className="size-3.5" strokeWidth={2.1} />
+        )}
+      </SharedTooltipTrigger>
+    </div>
+  );
+}
+
+function DotReactionPill(props: { readonly emoji: string; readonly dotName: string }) {
+  const tooltip = `${props.dotName} reacted`;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          data-slot="dot-reaction-pill"
+          role="img"
+          aria-label={`${tooltip} ${props.emoji}`}
+          className="motion-safe:animate-reaction-pop absolute -bottom-1.5 -left-2 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-border/80 bg-card px-1.5 text-xs leading-none shadow-xs ring-2 ring-background select-none"
+        />
+      }
+      label={tooltip}
+      side="bottom"
+    >
+      {props.emoji}
+    </SharedTooltipTrigger>
   );
 }
 
