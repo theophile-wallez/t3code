@@ -134,6 +134,14 @@ export function usePullRequestChip(repo: string, number: number) {
     .value;
 }
 
+export function usePullRequestChipState(repo: string, number: number): PullRequestChipEntry {
+  const { value, loaded } = useReference<PullRequestChipData>(
+    pullRequestUrl(repo, number),
+    optionsFor(repo, number),
+  );
+  return { chip: value, loaded };
+}
+
 export interface PullRequestChipEntry {
   readonly chip: PullRequestChipData | null;
   readonly loaded: boolean;
@@ -242,10 +250,14 @@ export function useLinearStatuses(team: string | null) {
 
 const SLACK_OPTIONS: StoreOptions = { delay: () => 10 * 60_000 };
 
-export function useSlackMessage(channel: string, ts: string, threadTs: string | null) {
+export const slackMessageUrl = (channel: string, ts: string, threadTs: string | null) => {
   const query = new URLSearchParams({ channel, ts, ...(threadTs ? { thread: threadTs } : {}) });
+  return `/__fork/slack-message.json?${query}`;
+};
+
+export function useSlackMessage(channel: string, ts: string, threadTs: string | null) {
   const { value, loaded } = useReference<{ message: SlackMessageData | null }>(
-    `/__fork/slack-message.json?${query}`,
+    slackMessageUrl(channel, ts, threadTs),
     SLACK_OPTIONS,
   );
   return { message: value?.message ?? null, loaded };
