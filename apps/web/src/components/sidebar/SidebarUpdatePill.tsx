@@ -6,7 +6,14 @@ import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import * as Schema from "effect/Schema";
 import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
-import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../../env";
@@ -280,6 +287,8 @@ export function SidebarUpdatePill() {
   return <SidebarUpdateControl />;
 }
 
+const CHECK_ANIMATION_FALLBACK_MS = 1_500;
+
 function SidebarUpdateControl() {
   const state = useDesktopUpdateState();
   const gt = useGT();
@@ -287,6 +296,7 @@ function SidebarUpdateControl() {
   // The desktop updates this machine, whose policy the primary environment reports.
   const updatesDenial = managedUpdatesDenial(usePrimaryManagedPolicy(), messages);
   const [isActionPending, setIsActionPending] = useState(false);
+  const [isManualCheckPending, setIsManualCheckPending] = useState(false);
   const [providerCheck, setProviderCheck] = useState<"button" | "dialog" | null>(null);
   const isCheckingProviders = providerCheck === "button";
   const [isConfirmingEverything, setIsConfirmingEverything] = useState(false);
@@ -297,22 +307,26 @@ function SidebarUpdateControl() {
   const releaseNotesTriggerId = useId();
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 
-  const updateStatus = state?.enabled ? state.status : undefined;
-  const [isCheckAnimationLatched, setIsCheckAnimationLatched] = useState(
-    () => !prefersReducedMotion && updateStatus === "checking",
-  );
-  const [latchInputs, setLatchInputs] = useState({ prefersReducedMotion, updateStatus });
-  if (
-    latchInputs.prefersReducedMotion !== prefersReducedMotion ||
-    latchInputs.updateStatus !== updateStatus
-  ) {
-    setLatchInputs({ prefersReducedMotion, updateStatus });
+  const isChecking = isManualCheckPending || isCheckingProviders;
+  const [isCheckAnimationLatched, setIsCheckAnimationLatched] = useState(false);
+  const [latchInputs, setLatchInputs] = useState({ prefersReducedMotion });
+  if (latchInputs.prefersReducedMotion !== prefersReducedMotion) {
+    setLatchInputs({ prefersReducedMotion });
     if (prefersReducedMotion) {
       setIsCheckAnimationLatched(false);
-    } else if (updateStatus === "checking") {
-      setIsCheckAnimationLatched(true);
     }
   }
+
+  // Fallback for when the spin animation is paused offscreen or in a hidden window, so
+  // `onAnimationIteration` never fires after a manual check settles to up-to-date.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the animation latch if CSS animationiteration never fires after checking ends
+  useEffect(() => {
+    if (!isCheckAnimationLatched || isChecking) return;
+    const timeoutId = window.setTimeout(() => {
+      setIsCheckAnimationLatched(false);
+    }, CHECK_ANIMATION_FALLBACK_MS);
+    return () => window.clearTimeout(timeoutId);
+  }, [isCheckAnimationLatched, isChecking]);
 
   const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
   const isDownloading = state?.status === "downloading";
@@ -337,7 +351,7 @@ function SidebarUpdateControl() {
   const isRunningEverything = run !== null;
   const showCheckIcon = shouldShowDesktopUpdateCheckIcon({
     isAnimationLatched: isCheckAnimationLatched,
-    isChecking: updateStatus === "checking" || isCheckingProviders,
+    isChecking,
     prefersReducedMotion,
   });
   const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({
@@ -419,6 +433,7 @@ function SidebarUpdateControl() {
       setIsCheckAnimationLatched(true);
       setCheckAnimationKey((key) => key + 1);
     }
+    setIsManualCheckPending(true);
     const appCheck = bridge
       .checkForUpdate()
       .then((result) => {
@@ -442,7 +457,8 @@ function SidebarUpdateControl() {
             description: thrownErrorMessage(error, messages) ?? gt`Update check failed.`,
           }),
         );
-      });
+      })
+      .finally(() => setIsManualCheckPending(false));
     setProviderCheck("button");
     const providersChecked = checkProviderUpdates().finally(() => setProviderCheck(null));
     void Promise.allSettled([appCheck, providersChecked]).then(() => setIsActionPending(false));
@@ -485,7 +501,7 @@ function SidebarUpdateControl() {
   const handleCheckAnimationIteration = () => {
     setIsCheckAnimationLatched(
       shouldContinueDesktopUpdateCheckAnimation({
-        isChecking: updateStatus === "checking" || isCheckingProviders,
+        isChecking,
         prefersReducedMotion,
       }),
     );

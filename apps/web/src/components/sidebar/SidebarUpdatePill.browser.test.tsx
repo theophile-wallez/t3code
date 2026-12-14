@@ -156,4 +156,69 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(checkForUpdate).not.toHaveBeenCalled();
   });
+
+  it("stays hidden during and after a background update check that ends up-to-date", async () => {
+    const idle: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      status: "idle",
+      availableVersion: null,
+    };
+    const checking: DesktopUpdateState = {
+      ...idle,
+      status: "checking",
+    };
+    const upToDate: DesktopUpdateState = {
+      ...idle,
+      status: "up-to-date",
+    };
+    setup(idle, { isElectron: true, hasUpdates: false });
+    await using screen = await render(<SidebarUpdatePill />);
+    await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
+
+    mocks.update = checking;
+    mocks.notify();
+    await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
+
+    mocks.update = upToDate;
+    mocks.notify();
+    await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("hides cleanly after a manual retry check resolves to up-to-date", async () => {
+    const failed: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      status: "error",
+      availableVersion: null,
+      message: "Request timed out",
+    };
+    const upToDate: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      status: "up-to-date",
+      availableVersion: null,
+    };
+    let resolveCheck!: (value: { checked: boolean; state: DesktopUpdateState }) => void;
+    const checkForUpdate = vi.fn(
+      () =>
+        new Promise<{ checked: boolean; state: DesktopUpdateState }>((resolve) => {
+          resolveCheck = resolve;
+        }),
+    );
+    using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
+    setup(failed, { isElectron: true, hasUpdates: false });
+    await using screen = await render(<SidebarUpdatePill />);
+
+    const retryButton = screen.getByRole("button", { name: /Check for updates/ });
+    await expect.element(retryButton).toBeVisible();
+    await userEvent.click(retryButton);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Checking for updates…" }))
+      .toBeVisible();
+
+    mocks.update = upToDate;
+    mocks.notify();
+    resolveCheck({ checked: true, state: upToDate });
+
+    await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
+  });
 });
