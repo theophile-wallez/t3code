@@ -1,6 +1,21 @@
 // Fork-only: turns two snapshots of the viewer's world into the events a dot should hear about.
 // Pure, so the pump stays a thin loop and this stays testable.
 
+export interface PullRequestReviewEvent {
+  readonly id: string;
+  readonly author: string;
+  readonly state: string;
+  readonly submittedAt: string;
+  readonly bot?: boolean;
+}
+
+export interface PullRequestCommentEvent {
+  readonly id: string;
+  readonly author: string;
+  readonly createdAt: string;
+  readonly bot?: boolean;
+}
+
 export interface PullRequestState {
   readonly url: string;
   readonly title: string;
@@ -11,6 +26,10 @@ export interface PullRequestState {
   readonly checks: string | null;
   /** Reviewer login to their latest review state. */
   readonly reviews: Readonly<Record<string, string>>;
+  /** Individual submitted reviews keyed by node id, so repeated reviews fire. */
+  readonly reviewEvents?: ReadonlyArray<PullRequestReviewEvent>;
+  /** Individual PR conversation comments keyed by node id. */
+  readonly comments?: ReadonlyArray<PullRequestCommentEvent>;
   /** Checks failed and haven't passed since, even if they're running again now. */
   readonly wasFailing?: boolean;
 }
@@ -79,6 +98,15 @@ const link = (pr: Pick<PullRequestState, "url" | "repo" | "number" | "title">) =
 const clip = (text: string, max = 200) =>
   text.length > max ? `${text.slice(0, max - 3)}...` : text;
 
+function earliestTimestamp(values: ReadonlyArray<string>): number | null {
+  let min = Infinity;
+  for (const value of values) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed < min) min = parsed;
+  }
+  return Number.isFinite(min) ? min : null;
+}
+
 /** Events between two snapshots. Meetings use `announced` so each is mentioned once. */
 export function diffWorld(
   before: WorldSnapshot,
@@ -94,14 +122,62 @@ export function diffWorld(
     for (const [url, pr] of Object.entries(after.pullRequests)) {
       const old = before.pullRequests[url];
       if (!old) continue;
-      for (const [login, state] of Object.entries(pr.reviews)) {
-        if (login === me || old.reviews[login] === state) continue;
-        const word = REVIEW_WORDS[state] ?? `left a ${state.toLowerCase()} review on`;
-        add(
-          `gh:review:${url}:${login}:${state}:${after.at}`,
-          "github",
-          `${login} ${word} ${link(pr)}`,
-        );
+      if (old.reviewEvents && pr.reviewEvents) {
+        const seen = new Set(old.reviewEvents.map((review) => review.id));
+        const earliest = earliestTimestamp(old.reviewEvents.map((review) => review.submittedAt));
+        for (const review of pr.reviewEvents) {
+          if (
+            review.author === me ||
+            review.bot === true ||
+            review.state === "PENDING" ||
+            seen.has(review.id)
+          ) {
+            continue;
+          }
+          const submitted = Date.parse(review.submittedAt);
+          if (earliest !== null && Number.isFinite(submitted) && submitted < earliest) continue;
+          const word =
+            REVIEW_WORDS[review.state] ?? `left a ${review.state.toLowerCase()} review on`;
+          add(`gh:review:${url}:${review.id}`, "github", `${review.author} ${word} ${link(pr)}`);
+        }
+      } else {
+        for (const [login, state] of Object.entries(pr.reviews)) {
+          if (login === me || old.reviews[login] === state) continue;
+          const word = REVIEW_WORDS[state] ?? `left a ${state.toLowerCase()} review on`;
+          add(
+            `gh:review:${url}:${login}:${state}:${after.at}`,
+            "github",
+            `${login} ${word} ${link(pr)}`,
+          );
+        }
+      }
+      if (pr.comments) {
+        if (old.comments) {
+          const seen = new Set(old.comments.map((comment) => comment.id));
+          const earliest = earliestTimestamp(old.comments.map((comment) => comment.createdAt));
+          for (const comment of pr.comments) {
+            if (comment.author === me || comment.bot === true || seen.has(comment.id)) continue;
+            const created = Date.parse(comment.createdAt);
+            if (earliest !== null && Number.isFinite(created) && created < earliest) continue;
+            add(
+              `gh:comment:${url}:${comment.id}`,
+              "github",
+              `${comment.author} commented on ${link(pr)}`,
+            );
+          }
+        } else {
+          // Upgrading from a snapshot without comment history: only fire comments newer than it.
+          for (const comment of pr.comments) {
+            if (comment.author === me || comment.bot === true) continue;
+            const created = Date.parse(comment.createdAt);
+            if (!Number.isFinite(created) || created <= before.at) continue;
+            add(
+              `gh:comment:${url}:${comment.id}`,
+              "github",
+              `${comment.author} commented on ${link(pr)}`,
+            );
+          }
+        }
       }
       if (pr.checks === "FAILURE" && old.checks !== "FAILURE") {
         add(`gh:checks:${url}:${after.at}`, "github", `Checks are failing on ${link(pr)}`);

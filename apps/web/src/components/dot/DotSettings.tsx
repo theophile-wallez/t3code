@@ -232,7 +232,7 @@ function DotSettings(props: { readonly state: DotState; readonly dot: DotIdentit
                 heartbeat={heartbeat}
                 events={events}
                 timeZone={state.timeZone}
-                onToggleJob={(job, enabled) => void actions.toggleJob(dot, job.id, enabled)}
+                onToggleJob={(job, enabled) => actions.toggleJob(dot, job.id, enabled)}
                 onPump={(patch) =>
                   configureDotPump({
                     ...patch,

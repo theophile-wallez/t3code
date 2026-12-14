@@ -37,10 +37,10 @@ export function DotCoordinator() {
   );
 }
 
-/** Points the pump at the dot's enabled Live events job unless the user switched it off. */
-async function ensureDotPump(hookPath: string) {
+/** Keeps the dev server's pump aligned with the dot's Live events job. */
+async function syncDotPump(patch: { ensureHookPath: string } | { pauseForDisabledJob: true }) {
   try {
-    await forkPost("/__fork/dot-pump/config", { ensureHookPath: hookPath });
+    await forkPost("/__fork/dot-pump/config", patch);
   } catch {
     // A server without the fork's pump has nothing to heal; the settings page says so.
   }
@@ -49,18 +49,24 @@ async function ensureDotPump(hookPath: string) {
 /** Rechecks now and then: the pump turns itself off when a delivery finds no job. */
 const PUMP_HEAL_MS = 5 * 60_000;
 
-/** Keeps the dev server's event pump on while the dot's Live events job is enabled. */
+/** Keeps the dev server's event pump in step with the dot's Live events job. */
 function DotPumpKeeper(props: { readonly dot: DotIdentity }) {
   const { jobs } = useDot();
   const events = jobs.find((job) => job.id === props.dot.eventsJobId);
-  const hookPath = events?.enabled ? (events.webhook?.path ?? null) : null;
+  const enabled = events?.enabled;
+  const hookPath = events?.webhook?.path ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Syncs the dev server's pump config, outside React, with the job.
   useEffect(() => {
+    if (enabled === undefined) return;
+    if (!enabled) {
+      void syncDotPump({ pauseForDisabledJob: true });
+      return;
+    }
     if (!hookPath) return;
-    void ensureDotPump(hookPath);
-    const timer = setInterval(() => void ensureDotPump(hookPath), PUMP_HEAL_MS);
+    void syncDotPump({ ensureHookPath: hookPath });
+    const timer = setInterval(() => void syncDotPump({ ensureHookPath: hookPath }), PUMP_HEAL_MS);
     return () => clearInterval(timer);
-  }, [hookPath]);
+  }, [enabled, hookPath]);
   return null;
 }
 

@@ -117,7 +117,7 @@ export function DotAutonomyPanel(props: {
   readonly heartbeat: ScheduledTask | null;
   readonly events: ScheduledTask | null;
   readonly timeZone: string | undefined;
-  readonly onToggleJob: (job: ScheduledTask, enabled: boolean) => void;
+  readonly onToggleJob: (job: ScheduledTask, enabled: boolean) => Promise<boolean>;
   readonly onPump: (patch: {
     readonly enabled?: boolean;
     readonly sources?: Partial<PumpStatus["sources"]>;
@@ -144,23 +144,27 @@ export function DotAutonomyPanel(props: {
     setBusy(false);
   };
 
-  const pumpPatch = (patch: Parameters<typeof props.onPump>[0]) =>
-    withBusy(async () => {
-      if (pump) {
-        setOverride({
-          basis: fetched,
-          value: {
-            ...pump,
-            ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
-            ...(patch.enabled && props.events?.webhook ? { configured: true } : {}),
-            sources: { ...pump.sources, ...patch.sources },
-          },
-        });
-      }
-      if (!(await props.onPump(patch))) setOverride(null);
-    });
+  const applyPumpPatch = async (patch: Parameters<typeof props.onPump>[0]) => {
+    if (pump) {
+      setOverride({
+        basis: fetched,
+        value: {
+          ...pump,
+          ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
+          ...(patch.enabled && props.events?.webhook ? { configured: true } : {}),
+          sources: { ...pump.sources, ...patch.sources },
+        },
+      });
+    }
+    if (!(await props.onPump(patch))) setOverride(null);
+  };
 
-  const live = pump?.enabled && pump.configured;
+  const pumpPatch = (patch: Parameters<typeof props.onPump>[0]) =>
+    withBusy(() => applyPumpPatch(patch));
+
+  const pumpOn = Boolean(pump?.enabled && pump.configured);
+  const jobEnabled = props.events?.enabled ?? false;
+  const live = pumpOn && jobEnabled;
   return (
     <section className="grid min-w-0 grid-cols-1 content-start gap-3">
       <h2 className="text-sm font-semibold">How {props.name} stays awake</h2>
@@ -190,7 +194,7 @@ export function DotAutonomyPanel(props: {
           <Switch
             checked={props.heartbeat.enabled}
             aria-label="Heartbeat"
-            onCheckedChange={(enabled) => props.onToggleJob(props.heartbeat!, enabled)}
+            onCheckedChange={(enabled) => void props.onToggleJob(props.heartbeat!, enabled)}
           />
         </div>
       ) : null}
@@ -209,30 +213,43 @@ export function DotAutonomyPanel(props: {
                 ? "Turned off in Settings → Fork features"
                 : pump === null
                   ? "Event pump unreachable (needs the fork's dev server)"
-                  : !live
-                    ? "Off"
-                    : !pump.owner
-                      ? "Waiting for another dev server's pump"
-                      : [
-                          pump.lastPollAt
-                            ? `checked ${relativeAgo(pump.lastPollAt, now)}`
-                            : "starting",
-                          pump.lastSentAt ? `last wake ${relativeAgo(pump.lastSentAt, now)}` : null,
-                          pump.pending > 0 ? `${pump.pending} queued` : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
+                  : pumpOn && props.events && !jobEnabled
+                    ? "Paused (Live events job is off)"
+                    : !live
+                      ? "Off"
+                      : !pump.owner
+                        ? "Waiting for another dev server's pump"
+                        : [
+                            pump.lastPollAt
+                              ? `checked ${relativeAgo(pump.lastPollAt, now)}`
+                              : "starting",
+                            pump.lastSentAt
+                              ? `last wake ${relativeAgo(pump.lastSentAt, now)}`
+                              : null,
+                            pump.pending > 0 ? `${pump.pending} queued` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
             </span>
           </span>
           <Switch
-            checked={Boolean(live) && (props.events?.enabled ?? false)}
+            checked={live}
             disabled={busy || pump === null}
             aria-label="Live events"
             onCheckedChange={(enabled) => {
-              if (props.events && props.events.enabled !== enabled) {
-                props.onToggleJob(props.events, enabled);
-              }
-              void pumpPatch({ enabled });
+              void withBusy(async () => {
+                if (enabled) {
+                  if (props.events && !props.events.enabled) {
+                    if (!(await props.onToggleJob(props.events, true))) return;
+                  }
+                  await applyPumpPatch({ enabled: true });
+                } else {
+                  await applyPumpPatch({ enabled: false });
+                  if (props.events && props.events.enabled) {
+                    await props.onToggleJob(props.events, false);
+                  }
+                }
+              });
             }}
           />
         </div>
