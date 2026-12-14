@@ -207,6 +207,10 @@ const VOICE = [
 const DRAFTS_RULE =
   "- A Slack message or GitHub comment you write for me goes through the `pip` MCP server's `draft_message` tool, not into your reply: the app shows it as a card where I edit it and click Send, and Live events tell you when it's sent (with its link) or failed. Say in one short line what it's for. Fix or withdraw your unsent drafts with `update_draft` and `discard_draft`; `list_drafts` shows them all. End GitHub bodies with a blank line and `_Posted by <your model name>_`.";
 
+/** Quick non-verbal acknowledgments on the user's chat bubbles. */
+const REACTIONS_RULE =
+  '- You can react to my message in chat with a single emoji using the `pip` MCP server\'s `react_message` tool (e.g. 👀 when picking up a task, 👍 or ✅ when done, 🚀 when shipping, 🎉 to celebrate). Omit `messageId` to react to my latest message; pass `emoji: ""` to remove it.';
+
 /** What makes the dot an assistant rather than a coder: it delegates, follows and reports. */
 const ASSISTANT = [
   "## What you do for me",
@@ -217,6 +221,7 @@ const ASSISTANT = [
   "- Read my mail, calendar, Slack, Linear and GitHub with the connected tools, and bring me only what matters.",
   "- Write messages for me (Slack, mail, a heads-up before a meeting) within your autonomy level.",
   DRAFTS_RULE,
+  REACTIONS_RULE,
   "- Recurring or long-running work becomes a scheduled task (see below). When something is unclear, ask me one short question.",
 ];
 
@@ -285,7 +290,7 @@ export function dotCharter(input: {
 }
 
 /** Bumped when the charter changes, so an older dot gets told how it works now. */
-export const CHARTER_VERSION = 9;
+export const CHARTER_VERSION = 10;
 
 /** Messages the app sends the dot about its own setup: the chat doesn't show them as mine. */
 export const SETUP_MARKER = "⚙️ Setup:";
@@ -328,6 +333,7 @@ export function dotCharterUpdate(from: number, home: DotHome) {
     `${SETUP_MARKER} how you work changed. From now on, in every run, including your scheduled jobs (their prompts now carry these rules):`,
     ...(from < 8 ? ["", reportBack(home)] : []),
     ...(from < 9 ? ["", DRAFTS_RULE] : []),
+    ...(from < 10 ? ["", REACTIONS_RULE] : []),
     ...(from < 3 ? ["", ...VOICE] : from < 6 ? ["", ...PERSONALITY] : []),
     ...(from >= 3 ? ["", LINK_RULE] : []),
     ...(from < 4 ? ["", ...FOLLOW_THROUGH] : []),
@@ -463,6 +469,24 @@ export interface DotFeedRun {
   readonly completedAt: number | null;
 }
 
+export type DotMessageAck = "queued" | "picked_up" | "handled";
+
+export function dotRunAck(status: string): DotMessageAck | null {
+  switch (status) {
+    case "queued":
+    case "preparing":
+    case "starting":
+      return "queued";
+    case "running":
+    case "waiting":
+      return "picked_up";
+    case "completed":
+      return "handled";
+    default:
+      return null;
+  }
+}
+
 export type DotTrigger =
   | { readonly kind: "hatch" }
   | { readonly kind: "setup" }
@@ -471,6 +495,7 @@ export type DotTrigger =
   | { readonly kind: "session"; readonly threadId: ThreadId }
   | {
       readonly kind: "you";
+      readonly messageId?: string;
       readonly text: string;
       readonly attachments: ReadonlyArray<ChatAttachment>;
     };
@@ -483,6 +508,7 @@ export interface DotResponse {
 }
 
 type DotSteered = {
+  readonly messageId?: string;
   readonly at: number;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -496,6 +522,7 @@ export interface DotFeedEntry {
   /** Waiting behind another run of the dot's, not started yet. */
   readonly queued: boolean;
   readonly failed: boolean;
+  readonly ack?: DotMessageAck | null;
   readonly trigger: DotTrigger;
   /** What I sent while it was already working: T3 adds those to the running run. */
   readonly steered: ReadonlyArray<DotSteered>;
@@ -580,6 +607,7 @@ export function buildDotFeed(input: {
         working,
         queued: run.status === "queued",
         failed: run.status === "failed",
+        ack: dotRunAck(run.status),
         trigger: triggerOf(prompt, index === 0, input.taskTitles),
         steered: (steered.get(run.id) ?? [])
           .filter(
@@ -587,7 +615,7 @@ export function buildDotFeed(input: {
               message.id !== run.userMessageId && (message.text || message.attachments.length > 0),
           )
           .toSorted((a, b) => a.at - b.at)
-          .map(({ at, text, attachments }) => ({ at, text, attachments })),
+          .map(({ id, at, text, attachments }) => ({ messageId: id, at, text, attachments })),
         reply: reply ? parseDotReply(reply.text) : null,
         response:
           reply?.itemId === undefined
@@ -624,7 +652,12 @@ function triggerOf(
   if (first) return { kind: "hatch" };
   const text = prompt?.text.trim() ?? "";
   if (isSetup(text)) return { kind: "setup" };
-  return { kind: "you", text: askText(text), attachments: prompt?.attachments ?? [] };
+  return {
+    kind: "you",
+    ...(prompt?.id ? { messageId: prompt.id } : {}),
+    text: askText(text),
+    attachments: prompt?.attachments ?? [],
+  };
 }
 
 export type DotCadence =
@@ -885,11 +918,13 @@ export type DotChatItem =
   | {
       readonly kind: "you";
       readonly id: string;
+      readonly messageId?: string;
       readonly at: number;
       readonly text: string;
       readonly attachments: ReadonlyArray<ChatAttachment>;
       /** Sent while the dot was busy, and waiting for its turn. */
       readonly queued?: boolean;
+      readonly ack?: DotMessageAck | null;
     }
   | {
       readonly kind: "dot";
@@ -950,6 +985,16 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
         retry: null,
       });
     }
+    const entryAck: DotMessageAck | null =
+      entry.ack !== undefined
+        ? entry.ack
+        : entry.queued
+          ? "queued"
+          : entry.working
+            ? "picked_up"
+            : entry.failed
+              ? null
+              : "handled";
     if (
       entry.trigger.kind === "you" &&
       (entry.trigger.text || entry.trigger.attachments.length > 0)
@@ -957,19 +1002,23 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
       items.push({
         kind: "you",
         id: `${entry.runId}:you`,
+        ...(entry.trigger.messageId ? { messageId: entry.trigger.messageId } : {}),
         at: entry.at,
         text: entry.trigger.text,
         attachments: entry.trigger.attachments,
         ...(entry.queued ? { queued: true } : {}),
+        ...(entryAck ? { ack: entryAck } : {}),
       });
     }
     entry.steered.forEach((message, index) => {
       items.push({
         kind: "you",
         id: `${entry.runId}:steered:${index}`,
+        ...(message.messageId ? { messageId: message.messageId } : {}),
         at: Math.max(message.at, entry.at),
         text: message.text,
         attachments: message.attachments,
+        ...(entryAck ? { ack: entryAck } : {}),
       });
     });
     const at = entry.completedAt ?? entry.at;

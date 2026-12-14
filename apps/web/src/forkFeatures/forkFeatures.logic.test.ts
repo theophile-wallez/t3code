@@ -21,11 +21,14 @@ describe("fork features", () => {
   it("keeps a sub-feature off while its parent is, without forgetting its own switch", () => {
     expect(forkFeatureOn({ pip: false }, "pipLiveEvents")).toBe(false);
     expect(forkFeatureOn({ pip: false }, "pipMessageAvatars")).toBe(false);
+    expect(forkFeatureOn({ pip: false }, "pipMessageAcks")).toBe(false);
     expect(forkFeatureSwitch({ pip: false }, "pipLiveEvents")).toBe(true);
     expect(forkFeatureSwitch({ pip: false }, "pipMessageAvatars")).toBe(true);
+    expect(forkFeatureSwitch({ pip: false }, "pipMessageAcks")).toBe(true);
     expect(forkFeatureOn({ pipLiveEvents: false }, "pip")).toBe(true);
     expect(forkFeatureOn({ pipLiveEvents: false }, "pipLiveEvents")).toBe(false);
     expect(forkFeatureOn({ pipMessageAvatars: false }, "pipMessageAvatars")).toBe(false);
+    expect(forkFeatureOn({ pipMessageAcks: false }, "pipMessageAcks")).toBe(false);
   });
 
   it("names unique ids whose parents exist", () => {

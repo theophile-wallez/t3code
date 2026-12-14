@@ -84,6 +84,13 @@ export const FORK_FEATURES = [
       "Show Pip's avatar beside its chat messages (or only on your home network from Pip settings). Off hides message avatars everywhere.",
   },
   {
+    id: "pipMessageAcks",
+    group: "pip",
+    parent: "pip",
+    title: "Message acknowledgments",
+    description: "Show delivery checkmarks and Pip's emoji reactions on your chat messages.",
+  },
+  {
     id: "sidebarSlackInbox",
     group: "sidebar",
     title: "Slack inbox",

@@ -18,11 +18,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { desktopFrontendPlugin } from "../../../vite/desktopFrontend";
 import { draftLink, parseDraft, type DotDraft } from "../../../vite/dotDraftsModel";
+import {
+  LATEST_REACTION_PREFIX,
+  parseReactionsStore,
+  resolveDotReactions,
+  validateReactionEmoji,
+} from "../../../vite/dotReactionsModel";
 import { forkDesktopActionsPlugin, resolveRequestOrigin } from "../../../vite/forkDesktopActions";
 import {
   discardDraft,
   listDrafts,
   readDraft,
+  readReactions,
   restoreDraft,
   saveDraftBody,
   sendDraft,
@@ -322,7 +329,13 @@ describe("the dot's pip MCP server", () => {
     ]);
     expect(answers[0]?.result.serverInfo.name).toBe("pip");
     const tools = answers[1]?.result.tools.map((tool: { name: string }) => tool.name);
-    expect(tools).toEqual(["draft_message", "update_draft", "discard_draft", "list_drafts"]);
+    expect(tools).toEqual([
+      "draft_message",
+      "update_draft",
+      "discard_draft",
+      "list_drafts",
+      "react_message",
+    ]);
     expect(answers[4]?.result.isError).toBe(true);
 
     const drafts = await listDrafts(store(), 0);
@@ -379,6 +392,115 @@ describe("the dot's pip MCP server", () => {
     expect(answers[1]?.result.isError).toBe(true);
     expect((await readDraft(store(), "d_sent01"))?.status).toBe("sent");
     expect(answers[2]?.result.content[0].text).toContain("d_slack1  draft");
+  });
+
+  it("writes, updates, and removes emoji reactions via react_message (explicit id and latest)", async () => {
+    const reactionsFile = NodePath.join(dir, "reactions.json");
+    const answers = await talk([
+      call(1, "react_message", { emoji: "👀", messageId: "msg-1" }),
+      call(2, "react_message", { emoji: "✅", messageId: "msg-1" }),
+      call(3, "react_message", { emoji: "🚀" }),
+      call(4, "react_message", { emoji: "not-an-emoji" }),
+      call(5, "react_message", { emoji: "👀👍" }),
+      call(6, "react_message", { emoji: "👍", messageId: "../escape" }),
+    ]);
+    expect(answers[0]?.result.isError).toBeUndefined();
+    expect(answers[1]?.result.isError).toBeUndefined();
+    expect(answers[2]?.result.isError).toBeUndefined();
+    expect(answers[3]?.result.isError).toBe(true);
+    expect(answers[4]?.result.isError).toBe(true);
+    expect(answers[5]?.result.isError).toBe(true);
+
+    const saved = await readReactions(reactionsFile);
+    expect(saved["msg-1"]).toMatchObject({
+      messageId: "msg-1",
+      emoji: "✅",
+      threadId: "thread-pip",
+    });
+    const latestKeys = Object.keys(saved).filter((key) => key.startsWith(LATEST_REACTION_PREFIX));
+    expect(latestKeys).toHaveLength(1);
+    expect(saved[latestKeys[0]!]).toMatchObject({ emoji: "🚀", threadId: "thread-pip" });
+
+    // Clearing explicit messageId removes the entry; clearing omitted messageId appends a tombstone.
+    const removed = await talk([
+      call(1, "react_message", { emoji: "", messageId: "msg-1" }),
+      call(2, "react_message", { emoji: "" }),
+    ]);
+    expect(removed[0]?.result.isError).toBeUndefined();
+    expect(removed[1]?.result.isError).toBeUndefined();
+    const afterRemove = await readReactions(reactionsFile);
+    expect(afterRemove["msg-1"]).toBeUndefined();
+    const tombstones = Object.values(afterRemove).filter(
+      (entry) => entry.messageId.startsWith(LATEST_REACTION_PREFIX) && entry.emoji === "",
+    );
+    expect(tombstones).toHaveLength(1);
+  });
+
+  it("refuses react_message when pipMessageAcks is switched off", async () => {
+    await NodeFSP.writeFile(
+      NodePath.join(dir, "features.json"),
+      JSON.stringify({ pipMessageAcks: false }),
+    );
+    const answers = await talk([call(1, "react_message", { emoji: "👀" })]);
+    expect(answers[0]?.result.isError).toBe(true);
+    expect(answers[0]?.result.content[0].text).toMatch(/switched off/);
+  });
+});
+
+describe("dot reactions model", () => {
+  it("validates single emoji graphemes and removal", () => {
+    expect(validateReactionEmoji("")).toBe("");
+    expect(validateReactionEmoji("   ")).toBe("");
+    expect(validateReactionEmoji("👀")).toBe("👀");
+    expect(validateReactionEmoji("👍🏽")).toBe("👍🏽");
+    expect(validateReactionEmoji("❤️")).toBe("❤️");
+    expect(validateReactionEmoji("🇫🇷")).toBe("🇫🇷");
+    expect(validateReactionEmoji("a")).toBeNull();
+    expect(validateReactionEmoji("ok")).toBeNull();
+    expect(validateReactionEmoji("👀👍")).toBeNull();
+    expect(validateReactionEmoji(42)).toBeNull();
+  });
+
+  it("resolves explicit and @latest reactions without jumping to newer or queued messages", () => {
+    const items = [
+      { kind: "you", id: "r1:you", messageId: "m1", at: 1_000 },
+      { kind: "dot", id: "r1:dot", at: 1_500 },
+      { kind: "you", id: "r2:you", messageId: "m2", at: 5_000 },
+      { kind: "you", id: "r3:you", messageId: "m3", at: 5_002, queued: true },
+    ];
+    const store = parseReactionsStore({
+      "@latest:1050": { emoji: "👀", updatedAt: 1_050, threadId: "thread-pip" },
+      "@latest:5010": { emoji: "🚀", updatedAt: 5_010, threadId: "thread-pip" },
+      "@latest:5020": { emoji: "🎉", updatedAt: 5_020, threadId: "other-thread" },
+    });
+    const resolved = resolveDotReactions(items, store, "thread-pip");
+    // @latest:1050 stays glued to m1; @latest:5010 binds to m2 (skipping queued m3); other-thread ignored.
+    expect(resolved.get("r1:you")?.emoji).toBe("👀");
+    expect(resolved.get("r2:you")?.emoji).toBe("🚀");
+    expect(resolved.get("r3:you")).toBeUndefined();
+
+    // A newer @latest tombstone clears m2 while keeping m1 intact.
+    const cleared = resolveDotReactions(
+      items,
+      parseReactionsStore({
+        ...store,
+        "@latest:5030": { emoji: "", updatedAt: 5_030, threadId: "thread-pip" },
+      }),
+      "thread-pip",
+    );
+    expect(cleared.get("r1:you")?.emoji).toBe("👀");
+    expect(cleared.get("r2:you")).toBeUndefined();
+
+    // An explicit messageId overrides an older @latest reaction on the same message.
+    const explicit = resolveDotReactions(
+      items,
+      parseReactionsStore({
+        ...store,
+        m1: { emoji: "✅", updatedAt: 1_200, threadId: "thread-pip" },
+      }),
+      "thread-pip",
+    );
+    expect(explicit.get("r1:you")?.emoji).toBe("✅");
   });
 });
 
