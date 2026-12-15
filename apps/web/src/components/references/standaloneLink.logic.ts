@@ -203,7 +203,14 @@ export function classifyStandaloneLink(parsed: ParsedStandaloneLinkLine): Standa
       };
     }
     if (reference.kind === "pr") {
-      return { kind: "pr", repo: reference.repo, number: reference.number, url, label, raw };
+      return {
+        kind: "pr",
+        repo: reference.repo,
+        number: reference.number,
+        url: reference.url,
+        label,
+        raw,
+      };
     }
     return { kind: "linear", id: reference.id, url, label, raw };
   }
