@@ -134,7 +134,9 @@ function toReport(entry: DotFeedEntry): DotReport {
           ? "Setup"
           : entry.trigger.kind === "session"
             ? "Session update"
-            : "Reply";
+            : entry.trigger.kind === "system"
+              ? "System update"
+              : "Reply";
   return {
     runId: entry.runId,
     level:

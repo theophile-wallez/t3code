@@ -118,6 +118,8 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
       runId: message.runId,
       scheduledTaskId: message.scheduledTaskId,
       senderThreadId: message.senderThreadId,
+      createdBy: message.createdBy,
+      creationSource: message.creationSource,
       attachments: message.attachments,
       replyContext: replyContextOf(message.context?.records),
       itemId: itemIds.get(message.id),

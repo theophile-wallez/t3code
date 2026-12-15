@@ -9,12 +9,14 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
-import type {
-  ChatAttachment,
-  ScheduledTask,
-  ScheduledTaskUpsertSchedule,
+import {
   ThreadId,
-  TurnItemId,
+  type ChatAttachment,
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
+  type ScheduledTask,
+  type ScheduledTaskUpsertSchedule,
+  type TurnItemId,
 } from "@t3tools/contracts";
 
 // Fork-only: a "dot" is an always-on companion agent living in one T3 thread. Its jobs are
@@ -457,6 +459,8 @@ export interface DotFeedMessage {
   readonly scheduledTaskId?: string | undefined;
   /** Set when another session sent it with `t3_thread_send`, not me. */
   readonly senderThreadId?: ThreadId | undefined;
+  readonly createdBy?: OrchestrationV2Actor | undefined;
+  readonly creationSource?: OrchestrationV2CreationSource | undefined;
   /** What I pasted or attached with it. */
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Response context record attached when replying to a Pip bubble via the composer. */
@@ -503,8 +507,10 @@ export type DotTrigger =
   | { readonly kind: "hatch" }
   | { readonly kind: "setup" }
   | { readonly kind: "job"; readonly title: string; readonly taskId: string | null }
-  /** A session reporting back to the dot. */
+  /** A session reporting back to the dot (or a launch-completion notice for that session). */
   | { readonly kind: "session"; readonly threadId: ThreadId }
+  /** A server-injected system notification (PR watch, launch notice without threadId, etc.). */
+  | { readonly kind: "system" }
   | {
       readonly kind: "you";
       readonly messageId?: string;
@@ -620,7 +626,14 @@ export function buildDotFeed(input: {
     const runSteered: Array<DotSteered> = [];
     for (const message of runUserMessages) {
       if (message.id === prompt?.id) continue;
-      if (message.scheduledTaskId || message.senderThreadId || isAppMessage(message.text)) continue;
+      if (
+        message.scheduledTaskId ||
+        message.senderThreadId ||
+        isSystemNotificationMessage(message) ||
+        isAppMessage(message.text)
+      ) {
+        continue;
+      }
       const text = askText(message.text);
       const attachments = message.attachments ?? [];
       if (!text && attachments.length === 0) continue;
@@ -664,6 +677,22 @@ function isSetup(text: string) {
   return text.startsWith(SETUP_MARKER) || LEGACY_SETUP.some((each) => text.startsWith(each));
 }
 
+const LAUNCH_NOTICE_TEXT =
+  /^The thread you launched,\s+.+?,\s+ended:\s+[^.]+\.\s+Read it with t3_thread_read threadId\s+(\S+?)(?:\s+environmentId\s+\S+)?\.?$/;
+
+function launchNoticeThreadId(message: DotFeedMessage): ThreadId | null {
+  const match = LAUNCH_NOTICE_TEXT.exec(message.text.trim());
+  if (!match?.[1]) return null;
+  return ThreadId.make(match[1]);
+}
+
+function isSystemNotificationMessage(message: DotFeedMessage): boolean {
+  if (message.id.startsWith("message:launch-notice:")) return true;
+  if (message.creationSource === "server" && message.createdBy !== "user") return true;
+  if (LAUNCH_NOTICE_TEXT.test(message.text.trim())) return true;
+  return false;
+}
+
 function isAppMessage(text: string) {
   const trimmed = text.trim();
   return isSetup(trimmed) || trimmed.startsWith(JOB_MARKER);
@@ -682,6 +711,10 @@ function triggerOf(
     };
   }
   if (prompt?.senderThreadId) return { kind: "session", threadId: prompt.senderThreadId };
+  if (prompt && isSystemNotificationMessage(prompt)) {
+    const launchedThreadId = launchNoticeThreadId(prompt);
+    return launchedThreadId ? { kind: "session", threadId: launchedThreadId } : { kind: "system" };
+  }
   if (first) return { kind: "hatch" };
   const text = prompt?.text.trim() ?? "";
   if (isSetup(text)) return { kind: "setup" };
