@@ -5,6 +5,11 @@ import {
   buildDotFeed,
   chipTitle,
   cadenceSchedule,
+  computeDotBubbleGrouping,
+  DOT_CLUSTER_GAP_MS,
+  DOT_STAMP_GAP_MS,
+  dotBubbleCornerClassName,
+  dotBubblePosition,
   dotJobInstructions,
   dotJobPrompt,
   dotJobTitle,
@@ -30,6 +35,7 @@ import {
   SETUP_MARKER,
   scheduleCadence,
   WORKDAYS,
+  type DotBubbleGroupItem,
 } from "./dot.logic";
 
 describe("parseDotReply", () => {
@@ -1711,5 +1717,197 @@ describe("the chat", () => {
     // Already past the pause (for example after reconnecting in an open view): no delay.
     expect(typingDelayMs({ since: 5_000, openedAt: 1_000, now: 5_000 + TYPING_DELAY_MS })).toBe(0);
     expect(typingDelayMs({ since: 5_000, openedAt: 1_000, now: 10_000 })).toBe(0);
+  });
+});
+
+describe("bubble corner grouping", () => {
+  const dot = (
+    at: number,
+    bubbleCount: number,
+    overrides: Partial<Extract<DotBubbleGroupItem, { kind: "dot" }>> = {},
+  ): Extract<DotBubbleGroupItem, { kind: "dot" }> => ({
+    kind: "dot",
+    at,
+    ping: false,
+    hasHeader: false,
+    hasMore: false,
+    bubbles: Array.from({ length: bubbleCount }, () => ({
+      mediaOnly: false,
+      hasVisualPrs: false,
+    })),
+    ...overrides,
+  });
+
+  const you = (
+    at: number,
+    overrides: Partial<Extract<DotBubbleGroupItem, { kind: "you" }>> = {},
+  ): Extract<DotBubbleGroupItem, { kind: "you" }> => ({
+    kind: "you",
+    at,
+    hasText: true,
+    hasQuote: false,
+    hasImages: false,
+    hasBottomFooter: false,
+    hasReaction: false,
+    ...overrides,
+  });
+
+  it("maps positions to coherent outer and inner sender-edge corner classes", () => {
+    expect(dotBubblePosition(false, false)).toBe("single");
+    expect(dotBubblePosition(false, true)).toBe("first");
+    expect(dotBubblePosition(true, true)).toBe("middle");
+    expect(dotBubblePosition(true, false)).toBe("last");
+
+    expect(dotBubbleCornerClassName("left", "single")).toBe("rounded-3xl");
+    expect(dotBubbleCornerClassName("left", "first")).toBe("rounded-3xl rounded-bl-md");
+    expect(dotBubbleCornerClassName("left", "middle")).toBe(
+      "rounded-3xl rounded-tl-md rounded-bl-md",
+    );
+    expect(dotBubbleCornerClassName("left", "last")).toBe("rounded-3xl rounded-tl-md");
+
+    expect(dotBubbleCornerClassName("right", "single")).toBe("rounded-3xl");
+    expect(dotBubbleCornerClassName("right", "first")).toBe("rounded-3xl rounded-br-md");
+    expect(dotBubbleCornerClassName("right", "middle")).toBe(
+      "rounded-3xl rounded-tr-md rounded-br-md",
+    );
+    expect(dotBubbleCornerClassName("right", "last")).toBe("rounded-3xl rounded-tr-md");
+  });
+
+  it("groups single, 2-bubble, and 3-bubble assistant replies", () => {
+    const [single] = computeDotBubbleGrouping([dot(1_000, 1)]);
+    expect(single?.bubbles.map((b) => b.position)).toEqual(["single"]);
+
+    const [pair] = computeDotBubbleGrouping([dot(1_000, 2)]);
+    expect(pair?.bubbles.map((b) => b.position)).toEqual(["first", "last"]);
+
+    const [triple] = computeDotBubbleGrouping([dot(1_000, 3)]);
+    expect(triple?.bubbles.map((b) => b.position)).toEqual(["first", "middle", "last"]);
+  });
+
+  it("merges consecutive same-sender turns into one continuous cluster within the cluster window", () => {
+    const grouped = computeDotBubbleGrouping([
+      you(1_000),
+      you(2_000),
+      you(3_000),
+      dot(4_000, 1),
+      dot(5_000, 2),
+      dot(6_000, 1),
+    ]);
+
+    expect(
+      grouped.slice(0, 3).map((g) => dotBubblePosition(g.groupedWithPrevious, g.groupedWithNext)),
+    ).toEqual(["first", "middle", "last"]);
+
+    expect(grouped[3]).toMatchObject({
+      groupedWithPrevious: false,
+      groupedWithNext: true,
+    });
+    expect(grouped[3]?.bubbles.map((b) => b.position)).toEqual(["first"]);
+    expect(grouped[4]?.bubbles.map((b) => b.position)).toEqual(["middle", "middle"]);
+    expect(grouped[5]).toMatchObject({
+      groupedWithPrevious: true,
+      groupedWithNext: false,
+    });
+    expect(grouped[5]?.bubbles.map((b) => b.position)).toEqual(["last"]);
+  });
+
+  it("breaks assistant clusters on time gaps, headers, More folds, ping tone switches, frameless media, visual PR cards, and non-bubble items", () => {
+    // Cluster gap (>5 min) and timestamp gap (>45 min).
+    const timeBroken = computeDotBubbleGrouping([
+      dot(0, 1),
+      dot(DOT_CLUSTER_GAP_MS + 1, 1),
+      dot(DOT_CLUSTER_GAP_MS + 1 + DOT_STAMP_GAP_MS + 1, 1),
+    ]);
+    expect(timeBroken.map((g) => g.bubbles[0]?.position)).toEqual(["single", "single", "single"]);
+
+    // Header on next item, More on previous item, ping tone mismatch, and intervening draft/note/typing.
+    const boundaryBroken = computeDotBubbleGrouping([
+      dot(1_000, 1),
+      dot(2_000, 1, { hasHeader: true }),
+      dot(3_000, 1, { hasMore: true }),
+      dot(4_000, 1),
+      dot(5_000, 1, { ping: true }),
+      dot(6_000, 1, { ping: true }),
+      { kind: "other", at: 7_000 },
+      dot(8_000, 1, { ping: true }),
+    ]);
+    expect(boundaryBroken.map((g) => g.bubbles[0]?.position ?? null)).toEqual([
+      "single",
+      "first",
+      "last",
+      "single",
+      "first",
+      "last",
+      null,
+      "single",
+    ]);
+
+    // Frameless media and visual PR cards inside a multi-bubble item and across items.
+    const mediaAndPrBroken = computeDotBubbleGrouping([
+      dot(1_000, 3, {
+        bubbles: [
+          { mediaOnly: false, hasVisualPrs: false },
+          { mediaOnly: true, hasVisualPrs: false },
+          { mediaOnly: false, hasVisualPrs: true },
+        ],
+      }),
+      dot(2_000, 2, {
+        bubbles: [
+          { mediaOnly: false, hasVisualPrs: false },
+          { mediaOnly: false, hasVisualPrs: false },
+        ],
+      }),
+    ]);
+    expect(mediaAndPrBroken[0]?.bubbles.map((b) => b.position)).toEqual([
+      "single",
+      "single",
+      "single",
+    ]);
+    expect(mediaAndPrBroken[0]?.groupedWithNext).toBe(false);
+    expect(mediaAndPrBroken[1]?.groupedWithPrevious).toBe(false);
+    expect(mediaAndPrBroken[1]?.bubbles.map((b) => b.position)).toEqual(["first", "last"]);
+  });
+
+  it("breaks outgoing user clusters on ack footers, reactions, reply quotes, leading images, image-only messages, and time gaps", () => {
+    const grouped = computeDotBubbleGrouping([
+      you(1_000),
+      you(2_000, { hasReaction: true }),
+      you(3_000),
+      you(4_000, { hasQuote: true }),
+      you(5_000),
+      you(6_000, { hasBottomFooter: true }),
+      you(7_000),
+      you(8_000, { hasImages: true }),
+      you(9_000, { hasText: false, hasImages: true }),
+      you(10_000),
+      you(10_000 + DOT_CLUSTER_GAP_MS + 1),
+    ]);
+
+    expect(
+      grouped.map((g) => ({
+        pos: dotBubblePosition(g.groupedWithPrevious, g.groupedWithNext),
+        afterReaction: g.afterReaction,
+      })),
+    ).toEqual([
+      // 0 + 1 group together (reaction is at bottom of 1, so 0 -> 1 still locks)
+      { pos: "first", afterReaction: false },
+      { pos: "last", afterReaction: false },
+      // 2 sits after reaction on 1 -> breaks cluster and flags afterReaction; 3 has quote so breaks after 2 too
+      { pos: "single", afterReaction: true },
+      // 3 (quote above text) connects to 4 below it
+      { pos: "first", afterReaction: false },
+      { pos: "middle", afterReaction: false },
+      // 5 has bottom footer -> ends cluster (3, 4, 5)
+      { pos: "last", afterReaction: false },
+      // 6 cannot connect to 7 because 7 has leading images above its text
+      { pos: "single", afterReaction: false },
+      // 7 cannot connect to 8 because 8 is image-only (no text)
+      { pos: "single", afterReaction: false },
+      // 8 image-only never groups
+      { pos: "single", afterReaction: false },
+      // 9 and 10 are separated by >5 min cluster gap
+      { pos: "single", afterReaction: false },
+      { pos: "single", afterReaction: false },
+    ]);
   });
 });

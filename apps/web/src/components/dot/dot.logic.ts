@@ -1629,3 +1629,154 @@ export function dotBubbleBlocks(segments: ReadonlyArray<DotSegment>): Array<DotB
   if (!isWhitespaceOnly(pendingText)) flushText(seenImage ? "start" : "both");
   return blocks;
 }
+
+/** Gap that inserts a centered timestamp divider in Dot chat (also breaks bubble clusters). */
+export const DOT_STAMP_GAP_MS = 45 * 60_000;
+
+/** Maximum gap between consecutive same-sender messages that still lock into one bubble cluster. */
+export const DOT_CLUSTER_GAP_MS = 5 * 60_000;
+
+export type DotBubblePosition = "single" | "first" | "middle" | "last";
+
+export function dotBubblePosition(
+  groupedWithPrevious: boolean,
+  groupedWithNext: boolean,
+): DotBubblePosition {
+  if (groupedWithPrevious && groupedWithNext) return "middle";
+  if (groupedWithPrevious) return "last";
+  if (groupedWithNext) return "first";
+  return "single";
+}
+
+export function dotBubbleCornerClassName(
+  side: "left" | "right",
+  position: DotBubblePosition,
+): string {
+  const groupedPrev = position === "middle" || position === "last";
+  const groupedNext = position === "first" || position === "middle";
+  if (side === "left") {
+    if (groupedPrev && groupedNext) return "rounded-3xl rounded-tl-md rounded-bl-md";
+    if (groupedPrev) return "rounded-3xl rounded-tl-md";
+    if (groupedNext) return "rounded-3xl rounded-bl-md";
+    return "rounded-3xl";
+  }
+  if (groupedPrev && groupedNext) return "rounded-3xl rounded-tr-md rounded-br-md";
+  if (groupedPrev) return "rounded-3xl rounded-tr-md";
+  if (groupedNext) return "rounded-3xl rounded-br-md";
+  return "rounded-3xl";
+}
+
+export type DotBubbleGroupItem =
+  | {
+      readonly kind: "you";
+      readonly at: number;
+      readonly hasText: boolean;
+      readonly hasQuote: boolean;
+      readonly hasImages: boolean;
+      readonly hasBottomFooter: boolean;
+      readonly hasReaction: boolean;
+    }
+  | {
+      readonly kind: "dot";
+      readonly at: number;
+      readonly ping: boolean;
+      readonly hasHeader: boolean;
+      readonly hasMore: boolean;
+      readonly bubbles: ReadonlyArray<{
+        readonly mediaOnly: boolean;
+        readonly hasVisualPrs: boolean;
+      }>;
+    }
+  | {
+      readonly kind: "other";
+      readonly at: number;
+    };
+
+export interface DotItemBubbleGrouping {
+  readonly groupedWithPrevious: boolean;
+  readonly groupedWithNext: boolean;
+  readonly afterReaction: boolean;
+  readonly bubbles: ReadonlyArray<{
+    readonly groupedWithPrevious: boolean;
+    readonly groupedWithNext: boolean;
+    readonly position: DotBubblePosition;
+  }>;
+}
+
+function canGroupAdjacentItems(previous: DotBubbleGroupItem, current: DotBubbleGroupItem): boolean {
+  if (current.at - previous.at > DOT_CLUSTER_GAP_MS) return false;
+  if (previous.kind === "you" && current.kind === "you") {
+    return (
+      previous.hasText &&
+      current.hasText &&
+      !previous.hasBottomFooter &&
+      !previous.hasReaction &&
+      !current.hasQuote &&
+      !current.hasImages
+    );
+  }
+  if (previous.kind === "dot" && current.kind === "dot") {
+    const prevLast = previous.bubbles.at(-1);
+    const currFirst = current.bubbles[0];
+    return (
+      previous.ping === current.ping &&
+      !previous.hasMore &&
+      !current.hasHeader &&
+      prevLast !== undefined &&
+      !prevLast.mediaOnly &&
+      !prevLast.hasVisualPrs &&
+      currFirst !== undefined &&
+      !currFirst.mediaOnly
+    );
+  }
+  return false;
+}
+
+/** Computes cohesive messaging-app cluster positions across and within Dot timeline items. */
+export function computeDotBubbleGrouping(
+  items: ReadonlyArray<DotBubbleGroupItem>,
+): Array<DotItemBubbleGrouping> {
+  const connectedToPrev = items.map((item, index) => {
+    const previous = items[index - 1];
+    return previous !== undefined && canGroupAdjacentItems(previous, item);
+  });
+
+  return items.map((item, index) => {
+    const previous = items[index - 1];
+    const groupedWithPrevious = connectedToPrev[index] === true;
+    const groupedWithNext = connectedToPrev[index + 1] === true;
+    const afterReaction =
+      previous !== undefined &&
+      previous.kind === "you" &&
+      previous.hasReaction &&
+      item.kind === "you" &&
+      item.at - previous.at <= DOT_STAMP_GAP_MS;
+
+    if (item.kind !== "dot") {
+      return { groupedWithPrevious, groupedWithNext, afterReaction, bubbles: [] };
+    }
+
+    const bubbles = item.bubbles.map((bubble, bubbleIndex) => {
+      if (bubble.mediaOnly) {
+        return { groupedWithPrevious: false, groupedWithNext: false, position: "single" as const };
+      }
+      const prevBubble = item.bubbles[bubbleIndex - 1];
+      const nextBubble = item.bubbles[bubbleIndex + 1];
+      const bubblePrev =
+        bubbleIndex === 0
+          ? groupedWithPrevious
+          : prevBubble !== undefined && !prevBubble.mediaOnly && !prevBubble.hasVisualPrs;
+      const bubbleNext =
+        bubbleIndex === item.bubbles.length - 1
+          ? groupedWithNext
+          : !bubble.hasVisualPrs && nextBubble !== undefined && !nextBubble.mediaOnly;
+      return {
+        groupedWithPrevious: bubblePrev,
+        groupedWithNext: bubbleNext,
+        position: dotBubblePosition(bubblePrev, bubbleNext),
+      };
+    });
+
+    return { groupedWithPrevious, groupedWithNext, afterReaction, bubbles };
+  });
+}

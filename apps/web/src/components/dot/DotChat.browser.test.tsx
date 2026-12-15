@@ -1179,3 +1179,194 @@ describe("Pip in-chat search", () => {
     }
   });
 });
+
+describe("Cohesive grouped bubble corner rounding", () => {
+  const radiiOf = (el: HTMLElement) => {
+    const s = getComputedStyle(el);
+    return {
+      tl: Number.parseFloat(s.borderTopLeftRadius),
+      tr: Number.parseFloat(s.borderTopRightRadius),
+      br: Number.parseFloat(s.borderBottomRightRadius),
+      bl: Number.parseFloat(s.borderBottomLeftRadius),
+    };
+  };
+
+  it("locks adjacent incoming and outgoing bubble corners, tightens cluster gaps, defers avatars across grouped assistant turns, and connects expanded More bubbles", async () => {
+    resetStores();
+    try {
+      const items: ReadonlyArray<DotTimelineItem> = [
+        // 3-bubble outgoing user cluster (same ack, within 5 min)
+        {
+          id: "u-1",
+          messageId: "m-u1",
+          kind: "you",
+          at: NOW,
+          text: "First outgoing bubble",
+          attachments: [],
+          ack: "handled",
+        },
+        {
+          id: "u-2",
+          messageId: "m-u2",
+          kind: "you",
+          at: NOW + 1_000,
+          text: "Middle outgoing bubble",
+          attachments: [],
+          ack: "handled",
+        },
+        {
+          id: "u-3",
+          messageId: "m-u3",
+          kind: "you",
+          at: NOW + 2_000,
+          text: "Last outgoing bubble",
+          attachments: [],
+          ack: "handled",
+        },
+        // 2-bubble single assistant reply + consecutive assistant turn -> 3-bubble seamless cluster
+        {
+          id: "d-1",
+          kind: "dot",
+          at: NOW + 5_000,
+          level: "fyi",
+          source: null,
+          session: null,
+          bubbles: ["Good, certainly looks clean.", "I started checking Calendar too."],
+          more: null,
+          response: null,
+        },
+        {
+          id: "d-2",
+          kind: "dot",
+          at: NOW + 8_000,
+          level: "fyi",
+          source: null,
+          session: null,
+          bubbles: ["Everything is sorted for tomorrow."],
+          more: "Extra trace details behind More.",
+          response: null,
+        },
+        // Separate assistant turn after More -> breaks cluster, starts fresh standalone bubble
+        {
+          id: "d-3",
+          kind: "dot",
+          at: NOW + 10_000,
+          level: "fyi",
+          source: null,
+          session: null,
+          bubbles: ["Standalone after More."],
+          more: null,
+          response: null,
+        },
+      ];
+
+      await using screen = await render(
+        <SharedTooltipProvider>
+          <ReferenceThreadContext
+            value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}
+          >
+            <div className="w-[640px] px-4">
+              <div data-testid="group-lane" className="mx-auto flex w-full min-w-0 flex-col gap-1">
+                <ChatItems
+                  items={items}
+                  dot={DOT}
+                  showAvatars={true}
+                  onDraftChange={vi.fn()}
+                  cwd="/workspace/app"
+                  openedAt={NOW + 60_000}
+                  onRetry={vi.fn()}
+                  onReply={undefined}
+                  onImageExpand={vi.fn()}
+                />
+              </div>
+            </div>
+          </ReferenceThreadContext>
+        </SharedTooltipProvider>,
+      );
+
+      // Outgoing user 3-bubble cluster: right edge locks together (20px outer, 6px inner seams).
+      const userBubbles = [
+        ...screen.container.querySelectorAll<HTMLElement>('[data-slot="dot-you-bubble"]'),
+      ];
+      expect(userBubbles.map((el) => el.dataset.bubblePosition)).toEqual([
+        "first",
+        "middle",
+        "last",
+      ]);
+      const u1 = radiiOf(userBubbles[0]!);
+      const u2 = radiiOf(userBubbles[1]!);
+      const u3 = radiiOf(userBubbles[2]!);
+      expect(u1.tr).toBeGreaterThan(u1.br);
+      expect(u1.br).toBe(u2.tr);
+      expect(u2.br).toBe(u3.tr);
+      expect(u3.br).toBe(u1.tr);
+      // Outer left corners stay large on every outgoing bubble.
+      expect(u1.tl).toBe(u1.tr);
+      expect(u2.tl).toBe(u1.tr);
+      expect(u3.bl).toBe(u1.tr);
+
+      // Grouped user bubbles have tight ~2px vertical spacing (same as intra-item assistant bubbles).
+      const uGap12 =
+        userBubbles[1]!.getBoundingClientRect().top -
+        userBubbles[0]!.getBoundingClientRect().bottom;
+      const uGap23 =
+        userBubbles[2]!.getBoundingClientRect().top -
+        userBubbles[1]!.getBoundingClientRect().bottom;
+      expect(uGap12).toBeGreaterThanOrEqual(1);
+      expect(uGap12).toBeLessThanOrEqual(3);
+      expect(uGap23).toBeGreaterThanOrEqual(1);
+      expect(uGap23).toBeLessThanOrEqual(3);
+
+      // Incoming assistant bubbles: d-1 (2) + d-2 (1) form one 3-bubble cluster; d-3 is standalone after More.
+      const dotBubbles = [
+        ...screen.container.querySelectorAll<HTMLElement>('[data-slot="dot-bubble"]'),
+      ];
+      expect(dotBubbles.map((el) => el.dataset.bubblePosition)).toEqual([
+        "first",
+        "middle",
+        "last",
+        "single",
+      ]);
+      const d1 = radiiOf(dotBubbles[0]!);
+      const d2 = radiiOf(dotBubbles[1]!);
+      const d3 = radiiOf(dotBubbles[2]!);
+      const d4 = radiiOf(dotBubbles[3]!);
+      // Top-left of bubble 2 matches bottom-left of bubble 1 (the exact seam bug from the screenshot).
+      expect(d1.tl).toBeGreaterThan(d1.bl);
+      expect(d1.bl).toBe(d2.tl);
+      expect(d2.bl).toBe(d3.tl);
+      expect(d3.bl).toBe(d1.tl);
+      // Standalone bubble has consistent large outer corners.
+      expect(d4).toEqual({ tl: d1.tl, tr: d1.tl, br: d1.tl, bl: d1.tl });
+
+      // Intra-item and cross-item grouped assistant gaps match (~2px), while ungrouped gap after More is larger.
+      const intraGap =
+        dotBubbles[1]!.getBoundingClientRect().top - dotBubbles[0]!.getBoundingClientRect().bottom;
+      const crossTurnGap =
+        dotBubbles[2]!.getBoundingClientRect().top - dotBubbles[1]!.getBoundingClientRect().bottom;
+      expect(Math.abs(crossTurnGap - intraGap)).toBeLessThanOrEqual(1);
+      expect(crossTurnGap).toBeLessThanOrEqual(3);
+
+      // Avatar is deferred from d-1 to d-2 (only 2 avatars total: one on d-2, one on d-3).
+      expect(screen.container.querySelectorAll('[data-slot="dot-avatar-gutter"] svg')).toHaveLength(
+        2,
+      );
+
+      // Expanding More on d-2 connects the More bubble cleanly to d-2's bubble.
+      await userEvent.click(screen.getByRole("button", { name: "More" }).element());
+      const expandedBubbles = [
+        ...screen.container.querySelectorAll<HTMLElement>('[data-slot="dot-bubble"]'),
+      ];
+      expect(expandedBubbles.map((el) => el.dataset.bubblePosition)).toEqual([
+        "first",
+        "middle",
+        "middle",
+        "last",
+        "single",
+      ]);
+      expect(radiiOf(expandedBubbles[2]!).bl).toBe(radiiOf(expandedBubbles[3]!).tl);
+    } finally {
+      resetStores();
+    }
+  });
+});
