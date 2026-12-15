@@ -1393,6 +1393,7 @@ function UserTimelineRow({
                       event.preventDefault();
                       void openLink(url, { event }).catch(() => undefined);
                     }}
+                    onImageExpand={onImageExpand}
                     groupedWithPrevious={mediaAboveText || filesAboveText || row.groupedWithPrevious}
                     groupedWithNext={row.groupedWithNext}
                   />
