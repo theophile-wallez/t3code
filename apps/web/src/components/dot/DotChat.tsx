@@ -2,7 +2,7 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
-import { MessageId, type ChatAttachment } from "@t3tools/contracts";
+import { MessageId, type ChatAttachment, type ServerProviderSkill } from "@t3tools/contracts";
 import {
   CheckCheckIcon,
   CheckIcon,
@@ -69,7 +69,7 @@ import {
 } from "../references/pullRequestBatch.logic";
 import { PullRequestRollup } from "../references/ReferenceSummary";
 import { pairBeforeAfterImages } from "../media/imageCompare.logic";
-import { DotBubbleContent, DotRepoContext, DotText } from "./DotText";
+import { DotBubbleContent, DotRepoContext, DotSkillsContext, DotText } from "./DotText";
 import {
   buildDotChat,
   CHARTER_VERSION,
@@ -371,38 +371,40 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   );
 
   // The composer floats over the conversation's bottom edge, so the conversation pads for it.
-  const conversation = (composerInset: number) => (
-    <DotConversationArea
-      composerInset={composerInset}
-      dot={dot}
-      threadRef={threadRef}
-      liveWorkersEnabled={liveWorkersEnabled}
-      items={items}
-      timeline={timeline}
-      showMessageAvatars={showMessageAvatars}
-      acksEnabled={acksEnabled}
-      reactions={reactions}
-      onDraftChange={drafts.replace}
-      cwd={project?.workspaceRoot}
-      openedAt={openedAt}
-      onRetry={(text) => void actions.ask(dot, text)}
-      onReply={replyEnabled ? reply : undefined}
-      onReplyYou={replyEnabled ? replyToYou : undefined}
-      onImageExpand={expandImage}
-      onFocusComposer={() => composer.current?.focusAtEnd()}
-      onJumpToItem={jumpToItem}
-      highlightedItemId={highlightedItemId}
-      onScrollContainer={(node) => {
-        scrollContainerRef.current = node;
-      }}
-      needsInput={state.needsInput}
-      onOpenThread={openThread}
-      autonomous={autonomous}
-      waking={waking}
-      onWake={() => void wake()}
-      askedSomething={askedSomething}
-      onQuickAsk={(ask) => void actions.ask(dot, ask)}
-    />
+  const conversation = (composerInset: number, skills: ReadonlyArray<ServerProviderSkill>) => (
+    <DotSkillsContext value={skills}>
+      <DotConversationArea
+        composerInset={composerInset}
+        dot={dot}
+        threadRef={threadRef}
+        liveWorkersEnabled={liveWorkersEnabled}
+        items={items}
+        timeline={timeline}
+        showMessageAvatars={showMessageAvatars}
+        acksEnabled={acksEnabled}
+        reactions={reactions}
+        onDraftChange={drafts.replace}
+        cwd={project?.workspaceRoot}
+        openedAt={openedAt}
+        onRetry={(text) => void actions.ask(dot, text)}
+        onReply={replyEnabled ? reply : undefined}
+        onReplyYou={replyEnabled ? replyToYou : undefined}
+        onImageExpand={expandImage}
+        onFocusComposer={() => composer.current?.focusAtEnd()}
+        onJumpToItem={jumpToItem}
+        highlightedItemId={highlightedItemId}
+        onScrollContainer={(node) => {
+          scrollContainerRef.current = node;
+        }}
+        needsInput={state.needsInput}
+        onOpenThread={openThread}
+        autonomous={autonomous}
+        waking={waking}
+        onWake={() => void wake()}
+        askedSomething={askedSomething}
+        onQuickAsk={(ask) => void actions.ask(dot, ask)}
+      />
+    </DotSkillsContext>
   );
 
   return (

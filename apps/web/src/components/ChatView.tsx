@@ -528,8 +528,8 @@ type ChatViewProps =
       forkHeader?: ReactNode;
       /** Fork: right-side header actions placed inside the titlebar controls group to avoid overlap. */
       forkHeaderActions?: ReactNode;
-      /** Fork: replaces the timeline; gets the height the composer covers at the bottom. */
-      forkTimeline?: (composerInset: number) => ReactNode;
+      /** Fork: replaces the timeline; gets the height the composer covers at the bottom and active provider skills. */
+      forkTimeline?: (composerInset: number, skills: ServerProvider["skills"]) => ReactNode;
     }
   | {
       environmentId: EnvironmentId;
@@ -4265,7 +4265,9 @@ export default function ChatView(props: ChatViewProps) {
               {...conversationArea}
               className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background"
             >
-              {props.forkTimeline ? props.forkTimeline(composerReservedHeight) : null}
+              {props.forkTimeline
+                ? props.forkTimeline(composerReservedHeight, timelineSkills)
+                : null}
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 {props.forkTimeline ? null : (
                   <ThreadTimeline

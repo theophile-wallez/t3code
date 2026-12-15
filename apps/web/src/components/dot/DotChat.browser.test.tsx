@@ -1,5 +1,11 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+  type ServerProviderSkill,
+} from "@t3tools/contracts";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -18,6 +24,7 @@ import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ChatItems, DotConversationScroll } from "./DotChat";
 import { DotDraftCard } from "./DotDraftCard";
 import { DotMessageAvatarSetting } from "./DotSettings";
+import { DotSkillsContext } from "./DotText";
 import { withReply } from "./dot.logic";
 import type { DotIdentity } from "./dotStore";
 import type { DotTimelineItem } from "./dotDrafts.logic";
@@ -837,6 +844,99 @@ describe("Inline reference chips inside Pip user vs dot bubbles", () => {
     expect(dotChip!.dataset.chipTone).toBe("default");
     expect(dotChip!.className).toContain("bg-background/70");
     expect(dotChip!.className).not.toContain("bg-primary-foreground/15");
+  });
+
+  it("renders skill chips in user bubbles, Pip bubbles, and compact reply quotes without raw $ prefixes", async () => {
+    const skills: ReadonlyArray<ServerProviderSkill> = [
+      {
+        name: "video",
+        displayName: "video",
+        description: "Analyse a screen recording of a UI problem.",
+        path: "/Users/example/.claude/skills/video/SKILL.md",
+        enabled: true,
+        userInvocable: true,
+      },
+    ];
+    const items: ReadonlyArray<DotTimelineItem> = [
+      {
+        id: "you-skill-1",
+        kind: "you",
+        at: NOW,
+        text: "$video sidebar layout shift on cmd r.mov — not $100 or $HOME",
+        attachments: [],
+      },
+      {
+        id: "dot-skill-1",
+        kind: "dot",
+        at: NOW + 1_000,
+        level: "chat",
+        source: null,
+        session: null,
+        bubbles: ["Running $video on that recording now."],
+        more: null,
+        response: null,
+      },
+      {
+        id: "you-skill-reply",
+        kind: "you",
+        at: NOW + 2_000,
+        text: withReply("$video sidebar layout shift on cmd r.mov", "Any findings?", {
+          author: "you",
+        }),
+        attachments: [],
+      },
+    ];
+
+    await using screen = await render(
+      <ReferenceThreadContext value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}>
+        <DotSkillsContext value={skills}>
+          <div className="w-[640px] px-4">
+            <div className="mx-auto flex w-full min-w-0 flex-col gap-1">
+              <ChatItems
+                items={items}
+                dot={DOT}
+                showAvatars={true}
+                onDraftChange={vi.fn()}
+                cwd="/workspace/app"
+                openedAt={NOW}
+                onRetry={vi.fn()}
+                onReply={undefined}
+                onImageExpand={vi.fn()}
+              />
+            </div>
+          </div>
+        </DotSkillsContext>
+      </ReferenceThreadContext>,
+    );
+
+    const userBubbles = [
+      ...screen.container.querySelectorAll<HTMLElement>('[data-slot="dot-you-bubble"]'),
+    ];
+    const firstUserBubble = userBubbles[0]!;
+    const userSkillChip = firstUserBubble.querySelector<HTMLElement>("[data-skill-chip]");
+    expect(userSkillChip).not.toBeNull();
+    expect(userSkillChip!.dataset.chipTone).toBe("on-accent");
+    expect(userSkillChip!.className).toContain("bg-primary-foreground/15");
+    expect(userSkillChip!.querySelector("button")?.textContent).toBe("video");
+    expect(userSkillChip!.querySelector("button svg")).not.toBeNull();
+    expect(firstUserBubble.textContent).toContain("not $100 or $HOME");
+    expect(firstUserBubble.textContent).not.toContain("$video");
+
+    const dotRow = screen.container.querySelector('[data-slot="dot-row-content"]') as HTMLElement;
+    const dotSkillChip = dotRow.querySelector<HTMLElement>("[data-skill-chip]");
+    expect(dotSkillChip).not.toBeNull();
+    expect(dotSkillChip!.dataset.chipTone).toBe("default");
+    expect(dotSkillChip!.querySelector("button")?.textContent).toBe("video");
+    expect(dotRow.textContent).not.toContain("$video");
+
+    const replyQuote = screen.container.querySelector<HTMLElement>('[data-slot="dot-reply-quote"]');
+    expect(replyQuote).not.toBeNull();
+    const compactSkillChip = replyQuote!.querySelector<HTMLElement>(
+      '[data-skill-chip][data-chip-tone="compact"]',
+    );
+    expect(compactSkillChip).not.toBeNull();
+    expect(compactSkillChip!.textContent).toBe("video");
+    expect(replyQuote!.querySelector("button")).toBeNull();
   });
 });
 
