@@ -25,6 +25,7 @@ import { forkDesktopActionsPlugin } from "./vite/forkDesktopActions";
 import { forkDotDraftsPlugin } from "./vite/forkDotDrafts";
 import { forkDotPumpPlugin } from "./vite/forkDotPump";
 import { forkFeaturesPlugin } from "./vite/forkFeatures";
+import { forkPrMediaPlugin } from "./vite/forkPrMedia";
 import { forkNetworkPlugin } from "./vite/forkNetwork";
 import { forkLinearIssuesPlugin } from "./vite/forkLinearIssues";
 import { forkSlackMessagesPlugin } from "./vite/forkSlackMessages";
@@ -437,6 +438,7 @@ export default defineConfig(({ command, mode }) => {
       forkFeaturesPlugin(),
       forkNetworkPlugin(),
       forkDotPumpPlugin(),
+      forkPrMediaPlugin(),
       forkDotDraftsPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
