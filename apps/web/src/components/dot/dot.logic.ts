@@ -463,6 +463,8 @@ export interface DotFeedMessage {
   readonly replyContext?: DotReplyContext | undefined;
   /** The turn item an assistant message is, which a reply to it cites. */
   readonly itemId?: TurnItemId | undefined;
+  /** Turn-item ordinal for chronological ordering within a run (steering restarts overwrite `run.userMessageId`). */
+  readonly ordinal?: number | undefined;
   readonly streaming: boolean;
   readonly at?: number;
 }
@@ -573,6 +575,14 @@ function compareDotRunsOldestFirst(a: DotFeedRun, b: DotFeedRun): number {
   return a.requestedAt - b.requestedAt;
 }
 
+/** Chronological order for user messages within the same run: turn-item ordinal first, then timestamp. */
+function compareRunUserMessages(a: DotFeedMessage, b: DotFeedMessage): number {
+  if (a.ordinal !== undefined && b.ordinal !== undefined && a.ordinal !== b.ordinal) {
+    return a.ordinal - b.ordinal;
+  }
+  return (a.at ?? 0) - (b.at ?? 0);
+}
+
 /** One entry per run of the dot's thread, newest first: what started it and what it said. */
 export function buildDotFeed(input: {
   readonly runs: ReadonlyArray<DotFeedRun>;
@@ -581,25 +591,12 @@ export function buildDotFeed(input: {
 }): Array<DotFeedEntry> {
   const byId = new Map(input.messages.map((message) => [message.id, message]));
   const lastReply = new Map<string, DotFeedMessage>();
-  const steered = new Map<string, Array<DotSteered & { id: string }>>();
+  const userMessagesByRun = new Map<string, Array<DotFeedMessage>>();
   for (const message of input.messages) {
-    // The app's setup notes and jobs can be steered into a busy run too; they aren't mine.
-    // Neither are sessions' reports steered into a busy run.
-    if (
-      message.role === "user" &&
-      message.runId !== null &&
-      !message.senderThreadId &&
-      !isAppMessage(message.text)
-    ) {
-      const list = steered.get(message.runId) ?? [];
-      list.push({
-        id: message.id,
-        at: message.at ?? 0,
-        text: askText(message.text),
-        attachments: message.attachments ?? [],
-        ...(message.replyContext ? { replyContext: message.replyContext } : {}),
-      });
-      steered.set(message.runId, list);
+    if (message.role === "user" && message.runId !== null) {
+      const list = userMessagesByRun.get(message.runId) ?? [];
+      list.push(message);
+      userMessagesByRun.set(message.runId, list);
     }
     if (message.role === "assistant" && message.runId !== null && message.text.trim()) {
       lastReply.set(message.runId, message);
@@ -607,18 +604,34 @@ export function buildDotFeed(input: {
   }
   const sortedRuns = input.runs.toSorted(compareDotRunsOldestFirst);
   const entries = sortedRuns.flatMap((run, index): Array<DotFeedEntry> => {
+    // A steering restart overwrites `run.userMessageId` with the latest steered message;
+    // the run's earliest user message (by turn-item ordinal, then timestamp) still records its origin.
+    const runUserMessages = (userMessagesByRun.get(run.id) ?? []).toSorted(compareRunUserMessages);
     const promptCandidate = byId.get(run.userMessageId);
     // Promoting a queued/deferred-steer run moves its message onto the target run (`message.runId !== run.id`).
-    const prompt =
+    const fallbackPrompt =
       promptCandidate && (promptCandidate.runId === null || promptCandidate.runId === run.id)
         ? promptCandidate
         : undefined;
+    const prompt = runUserMessages[0] ?? fallbackPrompt;
     const reply = lastReply.get(run.id);
     const working = WORKING_STATUSES.has(run.status);
-    const runSteered = (steered.get(run.id) ?? []).filter(
-      (message) =>
-        message.id !== run.userMessageId && (message.text || message.attachments.length > 0),
-    );
+    // The app's setup notes, jobs and sessions' reports can be steered into a busy run too; they aren't mine.
+    const runSteered: Array<DotSteered> = [];
+    for (const message of runUserMessages) {
+      if (message.id === prompt?.id) continue;
+      if (message.scheduledTaskId || message.senderThreadId || isAppMessage(message.text)) continue;
+      const text = askText(message.text);
+      const attachments = message.attachments ?? [];
+      if (!text && attachments.length === 0) continue;
+      runSteered.push({
+        messageId: message.id,
+        at: message.at ?? 0,
+        text,
+        attachments,
+        ...(message.replyContext ? { replyContext: message.replyContext } : {}),
+      });
+    }
     // Queued runs cancelled before starting (promoted to steer or discarded) never executed.
     if (run.status === "cancelled" && run.startedAt === null && !reply && runSteered.length === 0) {
       return [];
@@ -635,15 +648,7 @@ export function buildDotFeed(input: {
         failed: run.status === "failed",
         ack: dotRunAck(run.status),
         trigger: triggerOf(prompt, index === 0, input.taskTitles),
-        steered: runSteered
-          .toSorted((a, b) => a.at - b.at)
-          .map(({ id, at, text, attachments, replyContext }) => ({
-            messageId: id,
-            at,
-            text,
-            attachments,
-            ...(replyContext ? { replyContext } : {}),
-          })),
+        steered: runSteered,
         reply: reply ? parseDotReply(reply.text) : null,
         response:
           reply?.itemId === undefined
