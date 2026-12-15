@@ -775,6 +775,196 @@ describe("buildDotFeed", () => {
         .map((item) => item.text),
     ).toEqual(["Stopped after starting"]);
   });
+
+  it("keeps chronological message order when a steering restart overwrites run.userMessageId", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [
+        {
+          id: "r-1",
+          userMessageId: "u-hatch",
+          status: "completed",
+          ordinal: 1,
+          requestedAt: 1_000,
+          startedAt: 1_010,
+          completedAt: 1_100,
+        },
+        // Steering restarts replace run.userMessageId with the latest steered message (u-3).
+        {
+          id: "r-2",
+          userMessageId: "u-3",
+          status: "completed",
+          ordinal: 2,
+          requestedAt: 10_000,
+          startedAt: 10_500,
+          completedAt: 15_000,
+        },
+      ],
+      messages: [
+        {
+          id: "u-hatch",
+          role: "user",
+          text: "You are Pip…",
+          runId: "r-1",
+          ordinal: 1_000_001,
+          streaming: false,
+          at: 1_000,
+        },
+        {
+          id: "m-hatch",
+          role: "assistant",
+          text: "[fyi] Hi!",
+          runId: "r-1",
+          streaming: false,
+          at: 1_100,
+        },
+        // Deliberately unsorted input order and tied timestamps between u-2 and u-3 to verify ordinal wins.
+        {
+          id: "u-3",
+          role: "user",
+          text: "Third follow-up",
+          runId: "r-2",
+          ordinal: 2_000_020,
+          streaming: false,
+          at: 12_000,
+        },
+        {
+          id: "u-2",
+          role: "user",
+          text: "Second clarification",
+          runId: "r-2",
+          ordinal: 2_000_010,
+          streaming: false,
+          at: 12_000,
+        },
+        {
+          id: "u-1",
+          role: "user",
+          text: "First question",
+          runId: "r-2",
+          ordinal: 2_000_002,
+          streaming: false,
+          at: 10_000,
+        },
+        {
+          id: "m-2",
+          role: "assistant",
+          text: "[fyi] All three answered.",
+          runId: "r-2",
+          streaming: false,
+          at: 15_000,
+        },
+      ],
+    });
+    expect(feed[0]).toMatchObject({
+      runId: "r-2",
+      trigger: { kind: "you", messageId: "u-1", text: "First question" },
+    });
+    expect(feed[0]?.steered.map((message) => [message.messageId, message.text])).toEqual([
+      ["u-2", "Second clarification"],
+      ["u-3", "Third follow-up"],
+    ]);
+    const chat = buildDotChat(feed, "Pip");
+    expect(
+      chat.map((item) =>
+        item.kind === "you" ? item.text : item.kind === "dot" ? item.bubbles[0] : item.kind,
+      ),
+    ).toEqual([
+      "note",
+      "Hi!",
+      "First question",
+      "Second clarification",
+      "Third follow-up",
+      "All three answered.",
+    ]);
+  });
+
+  it("preserves a scheduled job trigger and follow-up order after steering restarts", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map([["job-ideas", "News ideas"]]),
+      runs: [
+        {
+          id: "r-1",
+          userMessageId: "u-hatch",
+          status: "completed",
+          ordinal: 1,
+          requestedAt: 1_000,
+          startedAt: 1_010,
+          completedAt: 1_100,
+        },
+        // Two user steers restarted a scheduled job run; run.userMessageId now points to the second steer.
+        {
+          id: "r-job",
+          userMessageId: "u-steer-2",
+          status: "running",
+          ordinal: 2,
+          requestedAt: 20_000,
+          startedAt: 20_500,
+          completedAt: null,
+        },
+      ],
+      messages: [
+        {
+          id: "u-hatch",
+          role: "user",
+          text: "You are Pip…",
+          runId: "r-1",
+          ordinal: 1_000_001,
+          streaming: false,
+          at: 1_000,
+        },
+        {
+          id: "m-hatch",
+          role: "assistant",
+          text: "[fyi] Hi!",
+          runId: "r-1",
+          streaming: false,
+          at: 1_100,
+        },
+        {
+          id: "u-job",
+          role: "user",
+          text: "⏰ Job: News ideas\n\nFind ideas",
+          runId: "r-job",
+          scheduledTaskId: "job-ideas",
+          ordinal: 2_000_001,
+          streaming: false,
+          at: 20_000,
+        },
+        {
+          id: "u-steer-1",
+          role: "user",
+          text: "Start a new session for this",
+          runId: "r-job",
+          ordinal: 2_000_040,
+          streaming: false,
+          at: 25_000,
+        },
+        {
+          id: "u-steer-2",
+          role: "user",
+          text: "Explain what each PR does",
+          runId: "r-job",
+          ordinal: 2_000_052,
+          streaming: false,
+          at: 30_000,
+        },
+      ],
+    });
+    expect(feed[0]).toMatchObject({
+      runId: "r-job",
+      trigger: { kind: "job", taskId: "job-ideas", title: "News ideas" },
+    });
+    const chat = buildDotChat(feed, "Pip");
+    expect(chat.map((item) => (item.kind === "you" ? item.text : item.kind))).toEqual([
+      "note",
+      "dot",
+      "Start a new session for this",
+      "Explain what each PR does",
+      "typing",
+    ]);
+    expect(chat.at(-1)).toMatchObject({ kind: "typing", since: 25_000, at: 30_000 });
+  });
 });
 
 describe("buildDotFeed paging", () => {

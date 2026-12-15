@@ -94,6 +94,11 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
       item.type === "assistant_message" ? [[item.messageId as string, item.id] as const] : [],
     ),
   );
+  const userOrdinals = new Map(
+    thread.projection.turnItems.flatMap((item) =>
+      item.type === "user_message" ? [[item.messageId as string, item.ordinal] as const] : [],
+    ),
+  );
   return buildDotFeed({
     taskTitles,
     runs: thread.projection.runs.map((run) => ({
@@ -116,6 +121,7 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
       attachments: message.attachments,
       replyContext: replyContextOf(message.context?.records),
       itemId: itemIds.get(message.id),
+      ordinal: userOrdinals.get(message.id),
       streaming: message.streaming,
       at: DateTime.toEpochMillis(message.createdAt),
     })),
