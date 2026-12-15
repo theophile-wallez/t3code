@@ -19,11 +19,13 @@ import { readLocalApi } from "../../localApi";
 import { useThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { RelativeTime } from "../RelativeTime";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { PullRequestHoverThumbnails } from "./PullRequestVisualCard";
 import {
   linearIssueUrl,
   refreshPullRequest,
@@ -43,6 +45,14 @@ export interface ReferenceThread {
 }
 
 export const ReferenceThreadContext = createContext<ReferenceThread | null>(null);
+
+export const ReferenceImageExpandContext = createContext<
+  ((preview: ExpandedImagePreview) => void) | undefined
+>(undefined);
+
+export function useReferenceImageExpand() {
+  return useContext(ReferenceImageExpandContext);
+}
 
 export function openOutside(url: string) {
   const api = readLocalApi();
@@ -133,6 +143,7 @@ export function PullRequestCardBody(props: {
   const messages = useMessages();
   const chip = usePullRequestChip(props.repo, props.number);
   const send = useSendToThread(props.thread);
+  const onImageExpand = useReferenceImageExpand();
   const state =
     chip === null
       ? null
@@ -223,6 +234,12 @@ export function PullRequestCardBody(props: {
           ) : null}
         </div>
       ) : null}
+      <PullRequestHoverThumbnails
+        repo={props.repo}
+        number={props.number}
+        url={props.url}
+        onImageExpand={onImageExpand}
+      />
       {open ? (
         <div className="mt-2.5 space-y-1 border-t pt-2.5 text-xs">
           <div className="flex items-center gap-1.5">

@@ -56,11 +56,16 @@ import { useDotWatches } from "./DotAutonomy";
 import { DotDraftCard, useDotDrafts } from "./DotDraftCard";
 import { DotHatch } from "./DotHatch";
 import { DotLiveWorkers } from "./DotLiveWorkers";
-import { ReferenceThreadContext } from "../references/ReferenceCards";
+import { ReferenceImageExpandContext, ReferenceThreadContext } from "../references/ReferenceCards";
+import { PullRequestVisualCard } from "../references/PullRequestVisualCard";
 import { StandaloneLinkCards } from "../references/StandaloneLinkCard";
 import { parseStandaloneLinks } from "../references/standaloneLink.logic";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
-import { isPullRequestBatch } from "../references/pullRequestBatch.logic";
+import {
+  extractPullRequests,
+  isPullRequestBatch,
+  type PullRequestBatchRef,
+} from "../references/pullRequestBatch.logic";
 import { PullRequestRollup } from "../references/ReferenceSummary";
 import { pairBeforeAfterImages } from "../media/imageCompare.logic";
 import { DotBubbleContent, DotRepoContext, DotText } from "./DotText";
@@ -68,6 +73,7 @@ import {
   buildDotChat,
   CHARTER_VERSION,
   dotBubbleBlocks,
+  dotHue,
   dotSegments,
   findReplyTargetItemId,
   plainText,
@@ -296,9 +302,14 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
 
   const askedSomething = items?.some((item) => item.kind === "you") ?? false;
 
+  const hue = dotHue(dot.hue);
+  const ambientStyle: CSSProperties = {
+    backgroundImage: `radial-gradient(ellipse 70% 180px at 50% 0%, color-mix(in srgb, ${hue.from} 7%, transparent), transparent 72%)`,
+  };
+
   const header = (
     <div className="flex min-w-0 flex-1 items-center gap-2.5">
-      <DotAvatar hue={dot.hue} mood={mood} size={28} />
+      <DotAvatar hue={dot.hue} mood={mood} size={28} title={dot.name} interactive />
       <div className="min-w-0 flex-1 leading-tight">
         <div className="truncate text-sm font-semibold">{dot.name}</div>
         <div className="truncate text-xs text-muted-foreground">
@@ -389,48 +400,57 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   return (
     <DotRepoContext value={repo}>
       <ReferenceThreadContext value={{ environmentId: dot.environmentId, threadId: dot.threadId }}>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={columnWidthStyle}>
-          {state.shell === null ? (
-            <>
-              <WorkspacePageHeader electron={isElectron} className="border-b">
-                {header}
-                {settingsButton}
-              </WorkspacePageHeader>
-              {state.homeless ? (
-                <div className="chat-composer-lane w-full min-w-0">
-                  <div className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)">
-                    <SystemCard>
-                      <span className="flex-1">{dot.name} lost its conversation.</span>
-                      <Button size="sm" onClick={() => void actions.rehome(dot, state.jobs, null)}>
-                        Start a new one
-                      </Button>
-                    </SystemCard>
+        <ReferenceImageExpandContext value={expandImage}>
+          <div
+            data-slot="dot-ambient-surface"
+            className="flex min-h-0 min-w-0 flex-1 flex-col"
+            style={{ ...columnWidthStyle, ...ambientStyle }}
+          >
+            {state.shell === null ? (
+              <>
+                <WorkspacePageHeader electron={isElectron} className="border-b">
+                  {header}
+                  {settingsButton}
+                </WorkspacePageHeader>
+                {state.homeless ? (
+                  <div className="chat-composer-lane w-full min-w-0">
+                    <div className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)">
+                      <SystemCard>
+                        <span className="flex-1">{dot.name} lost its conversation.</span>
+                        <Button
+                          size="sm"
+                          onClick={() => void actions.rehome(dot, state.jobs, null)}
+                        >
+                          Start a new one
+                        </Button>
+                      </SystemCard>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <div className="mx-auto mt-10 h-10 w-40 animate-pulse rounded-full bg-muted/60" />
-              )}
-            </>
-          ) : (
-            <ComposerHandleContext value={composer}>
-              {/* What I add while it works joins the turn it's on, so it answers both at once. */}
-              <FollowUpBehaviorOverride value="steer">
-                <ComposerDictationOff value={!dictation}>
-                  <ForkComposerReplyContext value={forkComposerReply}>
-                    <ChatView
-                      environmentId={dot.environmentId}
-                      threadId={dot.threadId}
-                      routeKind="server"
-                      forkHeader={header}
-                      forkHeaderActions={headerActions}
-                      forkTimeline={conversation}
-                    />
-                  </ForkComposerReplyContext>
-                </ComposerDictationOff>
-              </FollowUpBehaviorOverride>
-            </ComposerHandleContext>
-          )}
-        </div>
+                ) : (
+                  <div className="mx-auto mt-10 h-10 w-40 animate-pulse rounded-full bg-muted/60" />
+                )}
+              </>
+            ) : (
+              <ComposerHandleContext value={composer}>
+                {/* What I add while it works joins the turn it's on, so it answers both at once. */}
+                <FollowUpBehaviorOverride value="steer">
+                  <ComposerDictationOff value={!dictation}>
+                    <ForkComposerReplyContext value={forkComposerReply}>
+                      <ChatView
+                        environmentId={dot.environmentId}
+                        threadId={dot.threadId}
+                        routeKind="server"
+                        forkHeader={header}
+                        forkHeaderActions={headerActions}
+                        forkTimeline={conversation}
+                      />
+                    </ForkComposerReplyContext>
+                  </ComposerDictationOff>
+                </FollowUpBehaviorOverride>
+              </ComposerHandleContext>
+            )}
+          </div>
+        </ReferenceImageExpandContext>
       </ReferenceThreadContext>
     </DotRepoContext>
   );
@@ -633,6 +653,43 @@ function dayLabel(at: number, now: number) {
   return DATE.format(at);
 }
 
+const PR_VISUAL_DEDUPE_WINDOW = 5;
+
+/**
+ * Picks which 1–2 PRs each Pip bubble should preview with a `PullRequestVisualCard`.
+ * Skips 3+ PR batch bubbles (handled by `PullRequestRollup`) and avoids repeating the same PR's
+ * visual card if it was already previewed in the last ~5 timeline items.
+ */
+function selectVisualPullRequestsByItem(
+  items: ReadonlyArray<DotTimelineItem>,
+  repo: string | null,
+  enabled: boolean,
+): ReadonlyMap<string, ReadonlyArray<ReadonlyArray<PullRequestBatchRef>>> {
+  const byItem = new Map<string, ReadonlyArray<ReadonlyArray<PullRequestBatchRef>>>();
+  if (!enabled) return byItem;
+  const lastPreviewedAt = new Map<string, number>();
+
+  items.forEach((item, index) => {
+    if (item.kind !== "dot") return;
+    const perBubble = item.bubbles.map((bubble) => {
+      if (isPullRequestBatch(bubble, repo)) return [];
+      const extracted = extractPullRequests(bubble, repo);
+      if (extracted.length === 0 || extracted.length > 2) return [];
+      const fresh: Array<PullRequestBatchRef> = [];
+      for (const pr of extracted) {
+        const prev = lastPreviewedAt.get(pr.key);
+        if (prev !== undefined && index - prev <= PR_VISUAL_DEDUPE_WINDOW) continue;
+        lastPreviewedAt.set(pr.key, index);
+        fresh.push(pr);
+      }
+      return fresh;
+    });
+    byItem.set(item.id, perBubble);
+  });
+
+  return byItem;
+}
+
 export function ChatItems(props: {
   readonly items: ReadonlyArray<DotTimelineItem>;
   readonly dot: DotIdentity;
@@ -651,12 +708,15 @@ export function ChatItems(props: {
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
+  const repo = useContext(DotRepoContext);
   const defaultAcksEnabled = useForkFeature("pipMessageAcks");
+  const prVisualsEnabled = useForkFeature("chatPullRequestVisuals");
   const acksEnabled = props.acksEnabled ?? defaultAcksEnabled;
   const resolvedReactions =
     acksEnabled && props.reactions
       ? resolveDotReactions(props.items, props.reactions, props.dot.threadId)
       : null;
+  const visualPrsByItem = selectVisualPullRequestsByItem(props.items, repo, prVisualsEnabled);
   return props.items.map((item, index) => {
     const previous = props.items[index - 1];
     const next = props.items[index + 1];
@@ -678,6 +738,8 @@ export function ChatItems(props: {
         ? findReplyTargetItemId(props.items, index, splitReply(item.text, item.replyContext))
         : null;
     const highlighted = props.highlightedItemId === item.id;
+    const newlyArrived =
+      item.at > props.openedAt && item.kind !== "typing" && item.kind !== "draft";
     return (
       <div
         key={item.id}
@@ -688,6 +750,10 @@ export function ChatItems(props: {
           "flex min-w-0 flex-col transition-colors duration-300 motion-reduce:transition-none",
           consecutiveDraft ? "mt-0" : sameSide ? "mt-0.5" : "mt-3",
           highlighted && "rounded-2xl bg-primary/8 ring-1 ring-primary/35",
+          newlyArrived &&
+            (item.kind === "you"
+              ? "origin-bottom-right motion-safe:animate-dot-msg-in"
+              : "origin-bottom-left motion-safe:animate-dot-msg-in"),
         )}
       >
         {stamp ? (
@@ -711,6 +777,7 @@ export function ChatItems(props: {
             showAck={showAck}
             reaction={reaction}
             replyTargetId={replyTargetId}
+            visualPrsPerBubble={visualPrsByItem.get(item.id)}
             cwd={props.cwd}
             openedAt={props.openedAt}
             findQuery={props.findQuery}
@@ -738,6 +805,7 @@ function ChatItem(props: {
   readonly showAck: boolean;
   readonly reaction: DotMessageReaction | null;
   readonly replyTargetId: string | null;
+  readonly visualPrsPerBubble?: ReadonlyArray<ReadonlyArray<PullRequestBatchRef>> | undefined;
   readonly cwd: string | undefined;
   readonly openedAt: number;
   readonly findQuery?: string | undefined;
@@ -872,6 +940,7 @@ function ChatItem(props: {
                     <StandaloneLinkCards
                       items={standaloneLinks}
                       thread={{ environmentId: dot.environmentId, threadId: dot.threadId }}
+                      onImageExpand={props.onImageExpand}
                       groupedWithPrevious={hasImages || quote !== null}
                     />
                   </div>
@@ -972,29 +1041,49 @@ function ChatItem(props: {
             const hasPrBatch = pullRequestRollup && isPullRequestBatch(bubble, repo);
             const blocks = dotBubbleBlocks(dotSegments(bubble, repo, props.cwd));
             const hasCompare = compareEnabled && hasCompareImagePair(blocks);
+            const visualPrs = hasPrBatch ? [] : (props.visualPrsPerBubble?.[index] ?? []);
+            const isLastBubble = index === item.bubbles.length - 1 && !(item.more && showMore);
             return (
-              <DotRow
-                key={bubble}
-                dot={dot}
-                showAvatars={showAvatars}
-                wide={hasCompare ? "full" : hasPrBatch ? "batch" : undefined}
-                avatar={index === item.bubbles.length - 1 && !(item.more && showMore)}
-                onReply={
-                  item.response === null || !props.onReply
-                    ? undefined
-                    : () => props.onReply?.(bubble, item.response as DotResponse)
-                }
-              >
-                <DotBubble
-                  text={bubble}
-                  blocks={blocks}
-                  ping={item.level === "ping"}
-                  hasPrBatch={hasPrBatch}
-                  hasCompare={hasCompare}
-                  cwd={props.cwd}
-                  onImageExpand={props.onImageExpand}
-                />
-              </DotRow>
+              <div key={bubble} className="flex min-w-0 flex-col gap-1.5">
+                <DotRow
+                  dot={dot}
+                  showAvatars={showAvatars}
+                  wide={hasCompare ? "full" : hasPrBatch ? "batch" : undefined}
+                  avatar={isLastBubble}
+                  onReply={
+                    item.response === null || !props.onReply
+                      ? undefined
+                      : () => props.onReply?.(bubble, item.response as DotResponse)
+                  }
+                >
+                  <DotBubble
+                    text={bubble}
+                    blocks={blocks}
+                    ping={item.level === "ping"}
+                    hasPrBatch={hasPrBatch}
+                    hasCompare={hasCompare}
+                    cwd={props.cwd}
+                    onImageExpand={props.onImageExpand}
+                  />
+                </DotRow>
+                {visualPrs.length > 0 ? (
+                  <div
+                    className={cn(
+                      "flex min-w-0 flex-col gap-1.5",
+                      showAvatars && "pl-10",
+                      "max-w-[min(88%,36rem)]",
+                    )}
+                  >
+                    {visualPrs.map((pr) => (
+                      <PullRequestVisualCard
+                        key={pr.key}
+                        pr={pr}
+                        onImageExpand={props.onImageExpand}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </div>
             );
           })}
           {moreText !== null ? (
@@ -1098,11 +1187,21 @@ function TypingBubble(props: {
       <DotRow dot={props.dot} showAvatars={props.showAvatars}>
         <span
           aria-label={`${props.dot.name} is typing`}
-          className="flex w-fit gap-1 rounded-3xl rounded-bl-lg bg-foreground/8 px-4 py-3.5 motion-safe:animate-pulse"
+          data-slot="dot-typing-bubble"
+          className="flex w-fit items-center gap-1 rounded-3xl rounded-bl-lg bg-foreground/8 px-4 py-3.5"
         >
-          <span className="size-1.5 rounded-full bg-muted-foreground/70" />
-          <span className="size-1.5 rounded-full bg-muted-foreground/70" />
-          <span className="size-1.5 rounded-full bg-muted-foreground/70" />
+          <span
+            className="size-1.5 rounded-full bg-muted-foreground/75 motion-safe:animate-dot-typing-dot"
+            style={{ animationDelay: "0ms" }}
+          />
+          <span
+            className="size-1.5 rounded-full bg-muted-foreground/75 motion-safe:animate-dot-typing-dot"
+            style={{ animationDelay: "120ms" }}
+          />
+          <span
+            className="size-1.5 rounded-full bg-muted-foreground/75 motion-safe:animate-dot-typing-dot"
+            style={{ animationDelay: "240ms" }}
+          />
         </span>
       </DotRow>
     </div>

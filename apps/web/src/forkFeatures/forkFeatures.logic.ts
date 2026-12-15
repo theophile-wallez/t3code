@@ -148,6 +148,13 @@ export const FORK_FEATURES = [
       "Keeps multi-PR mentions compact inline and renders a structured PR batch or stack card under the message in Pip and thread chat.",
   },
   {
+    id: "chatPullRequestVisuals",
+    group: "chat",
+    title: "PR screenshots & visual cards",
+    description:
+      "Extracts screenshots and diagrams from GitHub PR descriptions and renders visual preview cards, before/after sliders, hover thumbnails, and gallery badges.",
+  },
+  {
     id: "imageCompareSlider",
     group: "chat",
     title: "Before / After image slider",
