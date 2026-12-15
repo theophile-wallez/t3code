@@ -1,6 +1,7 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
 import { linearKeyMatches } from "../references/references.logic";
 import { isBeforeAfterPair } from "../media/imageCompare.logic";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
   classifyMarkdownImageSource,
   normalizeMarkdownLinkDestination,
@@ -441,6 +442,13 @@ export function dotJobTitle(prompt: string) {
   return (newline === -1 ? prompt : prompt.slice(0, newline)).slice(JOB_MARKER.length).trim();
 }
 
+/** Structured reply metadata carried on a user message sent via T3's replyToResponse. */
+export interface DotReplyContext {
+  readonly contextId: string;
+  readonly messageId: string;
+  readonly text: string;
+}
+
 export interface DotFeedMessage {
   readonly id: string;
   readonly role: "user" | "assistant" | "system";
@@ -451,6 +459,8 @@ export interface DotFeedMessage {
   readonly senderThreadId?: ThreadId | undefined;
   /** What I pasted or attached with it. */
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  /** Response context record attached when replying to a Pip bubble via the composer. */
+  readonly replyContext?: DotReplyContext | undefined;
   /** The turn item an assistant message is, which a reply to it cites. */
   readonly itemId?: TurnItemId | undefined;
   readonly streaming: boolean;
@@ -498,6 +508,7 @@ export type DotTrigger =
       readonly messageId?: string;
       readonly text: string;
       readonly attachments: ReadonlyArray<ChatAttachment>;
+      readonly replyContext?: DotReplyContext | undefined;
     };
 
 /** The dot's message a run ended with, so I can reply to one of its bubbles. */
@@ -512,6 +523,7 @@ type DotSteered = {
   readonly at: number;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly replyContext?: DotReplyContext | undefined;
 };
 
 export interface DotFeedEntry {
@@ -585,6 +597,7 @@ export function buildDotFeed(input: {
         at: message.at ?? 0,
         text: askText(message.text),
         attachments: message.attachments ?? [],
+        ...(message.replyContext ? { replyContext: message.replyContext } : {}),
       });
       steered.set(message.runId, list);
     }
@@ -624,7 +637,13 @@ export function buildDotFeed(input: {
         trigger: triggerOf(prompt, index === 0, input.taskTitles),
         steered: runSteered
           .toSorted((a, b) => a.at - b.at)
-          .map(({ id, at, text, attachments }) => ({ messageId: id, at, text, attachments })),
+          .map(({ id, at, text, attachments, replyContext }) => ({
+            messageId: id,
+            at,
+            text,
+            attachments,
+            ...(replyContext ? { replyContext } : {}),
+          })),
         reply: reply ? parseDotReply(reply.text) : null,
         response:
           reply?.itemId === undefined
@@ -666,6 +685,7 @@ function triggerOf(
     ...(prompt?.id ? { messageId: prompt.id } : {}),
     text: askText(text),
     attachments: prompt?.attachments ?? [],
+    ...(prompt?.replyContext ? { replyContext: prompt.replyContext } : {}),
   };
 }
 
@@ -931,6 +951,7 @@ export type DotChatItem =
       readonly at: number;
       readonly text: string;
       readonly attachments: ReadonlyArray<ChatAttachment>;
+      readonly replyContext?: DotReplyContext | undefined;
       /** Sent while the dot was busy, and waiting for its turn. */
       readonly queued?: boolean;
       readonly ack?: DotMessageAck | null;
@@ -1015,6 +1036,7 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
         at: entry.at,
         text: entry.trigger.text,
         attachments: entry.trigger.attachments,
+        ...(entry.trigger.replyContext ? { replyContext: entry.trigger.replyContext } : {}),
         ...(entry.queued ? { queued: true } : {}),
         ...(entryAck ? { ack: entryAck } : {}),
       });
@@ -1027,6 +1049,7 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
         at: Math.max(message.at, entry.at),
         text: message.text,
         attachments: message.attachments,
+        ...(message.replyContext ? { replyContext: message.replyContext } : {}),
         ...(entryAck ? { ack: entryAck } : {}),
       });
     });
@@ -1245,16 +1268,138 @@ function pushLinkSegment(target: Array<DotSegment>, label: string, url: string) 
   );
 }
 
-/** My message answering one of the dot's bubbles: a quote it reads as what I reply to. */
-export function withReply(quote: string | null, text: string) {
-  if (!quote) return text;
-  const line = quote.replace(/\s+/g, " ").trim();
-  return `> ${line.length > 500 ? `${line.slice(0, 499)}…` : line}\n\n${text}`;
+const REPLY_QUOTE_MAX_CHARS = 500;
+const REPLY_BANNER_MAX_CHARS = 120;
+
+export type DotReplyAuthor = "dot" | "you";
+
+export interface DotSplitReply {
+  readonly quote: string | null;
+  readonly author: DotReplyAuthor | null;
+  readonly targetMessageId: string | null;
+  readonly text: string;
 }
 
-export function splitReply(text: string) {
+function normalizeReplyQuote(quote: string, maxChars: number = REPLY_QUOTE_MAX_CHARS) {
+  const line = quote.replace(/\s+/g, " ").trim();
+  return line.length > maxChars ? `${line.slice(0, maxChars - 1)}…` : line;
+}
+
+/** Single-line preview for the composer's reply banner. */
+export function replyBannerPreview(quote: string): string {
+  return normalizeReplyQuote(quote, REPLY_BANNER_MAX_CHARS);
+}
+
+/** My message answering a bubble: a quote the dot reads as what I reply to. */
+export function withReply(
+  quote: string | null,
+  text: string,
+  options?: { readonly author?: DotReplyAuthor },
+) {
+  if (!quote) return text;
+  const line = normalizeReplyQuote(quote);
+  if (!line) return text;
+  const prefix = options?.author === "you" ? "> You: " : "> ";
+  return text.length > 0 ? `${prefix}${line}\n\n${text}` : `${prefix}${line}`;
+}
+
+export function splitReply(text: string, replyContext?: DotReplyContext | null): DotSplitReply {
+  const firstRef = collectComposerContextReferences(text)[0];
+  if (firstRef?.kind === "response" && firstRef.start === 0) {
+    const matchedRecord =
+      replyContext && replyContext.contextId === firstRef.contextId ? replyContext : null;
+    const fallbackMessageId = firstRef.contextId.startsWith("response_")
+      ? firstRef.contextId.slice("response_".length) || null
+      : null;
+    return {
+      quote: matchedRecord?.text ?? firstRef.label,
+      author: "dot",
+      targetMessageId: matchedRecord?.messageId ?? fallbackMessageId,
+      text: text.slice(firstRef.end).trimStart(),
+    };
+  }
+  const selfMatch = /^> You: ([^\n]+)(?:\n\n([\s\S]*))?$/.exec(text);
+  if (selfMatch) {
+    return {
+      quote: selfMatch[1] ?? null,
+      author: "you",
+      targetMessageId: null,
+      text: selfMatch[2] ?? "",
+    };
+  }
   const match = /^> (.+)\n\n([\s\S]+)$/.exec(text);
-  return match ? { quote: match[1] ?? null, text: match[2] ?? "" } : { quote: null, text };
+  return match
+    ? { quote: match[1] ?? null, author: "dot", targetMessageId: null, text: match[2] ?? "" }
+    : { quote: null, author: null, targetMessageId: null, text };
+}
+
+function quoteMatchesCandidate(quote: string, candidate: string): boolean {
+  const normalizedQuote = quote.replace(/\s+/g, " ").trim();
+  const normalizedCandidate = candidate.replace(/\s+/g, " ").trim();
+  if (!normalizedQuote || !normalizedCandidate) return false;
+  if (normalizedCandidate === normalizedQuote) return true;
+  if (normalizedQuote.endsWith("…")) {
+    const prefix = normalizedQuote.slice(0, -1).trimEnd();
+    if (prefix.length > 0 && normalizedCandidate.startsWith(prefix)) return true;
+  }
+  return normalizedCandidate.startsWith(normalizedQuote);
+}
+
+/** Finds the earlier chat item a reply quote points to, so clicking the quote pill can jump to it. */
+export function findReplyTargetItemId(
+  items: ReadonlyArray<{
+    readonly id: string;
+    readonly kind: string;
+    readonly messageId?: string | undefined;
+    readonly text?: string | undefined;
+    readonly replyContext?: DotReplyContext | null | undefined;
+    readonly bubbles?: ReadonlyArray<string> | undefined;
+    readonly more?: string | null | undefined;
+    readonly response?: DotResponse | null | undefined;
+  }>,
+  beforeIndex: number,
+  reply: Pick<DotSplitReply, "quote" | "author" | "targetMessageId">,
+): string | null {
+  if (!reply.quote || !reply.author) return null;
+  const limit = Math.min(beforeIndex, items.length);
+  if (reply.targetMessageId) {
+    for (let index = limit - 1; index >= 0; index--) {
+      const candidate = items[index]!;
+      if (
+        reply.author === "dot" &&
+        candidate.kind === "dot" &&
+        candidate.response?.messageId === reply.targetMessageId
+      ) {
+        return candidate.id;
+      }
+      if (
+        reply.author === "you" &&
+        candidate.kind === "you" &&
+        candidate.messageId === reply.targetMessageId
+      ) {
+        return candidate.id;
+      }
+    }
+  }
+  for (let index = limit - 1; index >= 0; index--) {
+    const candidate = items[index]!;
+    if (reply.author === "you" && candidate.kind === "you" && typeof candidate.text === "string") {
+      const body = splitReply(candidate.text, candidate.replyContext).text;
+      if (quoteMatchesCandidate(reply.quote, body)) return candidate.id;
+    } else if (reply.author === "dot" && candidate.kind === "dot") {
+      const bubbles = candidate.bubbles ?? [];
+      if (bubbles.some((bubble) => quoteMatchesCandidate(reply.quote!, bubble))) {
+        return candidate.id;
+      }
+      if (candidate.more && quoteMatchesCandidate(reply.quote, candidate.more)) {
+        return candidate.id;
+      }
+      if (candidate.response && quoteMatchesCandidate(reply.quote, candidate.response.text)) {
+        return candidate.id;
+      }
+    }
+  }
+  return null;
 }
 
 /** A PR title as a person reads it: no `feat(scope):` prefix, and a capital first letter. */

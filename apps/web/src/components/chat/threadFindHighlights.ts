@@ -10,7 +10,7 @@ const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "t3-thread-find-active";
 const THREAD_FIND_TEXT_SELECTOR = "[data-thread-find-text]";
 const THREAD_FIND_IGNORE_SELECTOR = "[data-thread-find-ignore]";
 
-interface ThreadFindRange {
+export interface ThreadFindRange {
   readonly rowId: string;
   readonly occurrence: number;
   readonly range: Range;
@@ -217,8 +217,17 @@ export function useThreadFindHighlights(input: {
   readonly activeOccurrence: number;
   readonly navigationId: number;
   readonly onActiveRange: (range: Range | null) => void;
+  readonly onMatchesChange?: ((matches: ReadonlyArray<ThreadFindRange>) => void) | undefined;
 }): void {
-  const { container, query, activeRowId, activeOccurrence, navigationId, onActiveRange } = input;
+  const {
+    container,
+    query,
+    activeRowId,
+    activeOccurrence,
+    navigationId,
+    onActiveRange,
+    onMatchesChange,
+  } = input;
 
   const paintRef = useRef<ReturnType<typeof makeThreadFindHighlightPainter> | null>(null);
   // The observer repaints with whichever match is selected when text changes.
@@ -227,6 +236,7 @@ export function useThreadFindHighlights(input: {
     activeOccurrence,
     navigationId,
     onActiveRange,
+    onMatchesChange,
   }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paints CSS Highlight ranges for the query, repainting on DOM mutations, and clears them on cleanup
@@ -234,7 +244,9 @@ export function useThreadFindHighlights(input: {
     const view = container?.ownerDocument.defaultView;
     const highlights = view?.CSS.highlights;
     if (!container || !query || !highlights || !view?.Highlight) {
-      readSelection().onActiveRange(null);
+      const selection = readSelection();
+      selection.onMatchesChange?.([]);
+      selection.onActiveRange(null);
       return;
     }
 
@@ -258,7 +270,9 @@ export function useThreadFindHighlights(input: {
         for (const match of matches) ranges.push(match);
       }
       for (const row of cache.keys()) if (!rows.has(row)) cache.delete(row);
-      paint.update(cache, ranges, readSelection());
+      const selection = readSelection();
+      selection.onMatchesChange?.(ranges);
+      paint.update(cache, ranges, selection);
     };
     let frame: number | null = null;
     let dirty = false;

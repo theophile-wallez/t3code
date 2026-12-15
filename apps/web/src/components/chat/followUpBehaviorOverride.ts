@@ -1,7 +1,17 @@
 import { createContext } from "react";
+import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 /** Fork: a chat that answers follow-ups its own way, whatever the global setting says. */
 export const FollowUpBehaviorOverride = createContext<"queue" | "steer" | null>(null);
 
 /** Fork: a chat whose composer has no microphone, such as Pip's with dictation off. */
 export const ComposerDictationOff = createContext(false);
+
+/** Fork: lets a custom chat view (Pip) arm a user-message reply above T3's composer. */
+export interface ForkComposerReply {
+  readonly bannerItem: ComposerBannerStackItem;
+  readonly formatPrompt: (prompt: string) => string;
+  readonly consume: () => void;
+}
+
+export const ForkComposerReplyContext = createContext<ForkComposerReply | null>(null);

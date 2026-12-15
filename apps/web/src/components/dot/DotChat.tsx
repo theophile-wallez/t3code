@@ -10,12 +10,14 @@ import {
   HeartPulseIcon,
   MessageSquareTextIcon,
   ReplyIcon,
+  SearchIcon,
   SettingsIcon,
 } from "lucide-react";
 import { type CSSProperties, useContext, useEffect, useRef, useState } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { ComposerHandleContext } from "../../composerHandleContext";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { isElectron } from "../../env";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -35,7 +37,14 @@ import { ChatCanvasTimelineContext } from "../chat/ChatCanvasContext";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { openExpandedImagePreview } from "../chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
-import { ComposerDictationOff, FollowUpBehaviorOverride } from "../chat/followUpBehaviorOverride";
+import {
+  ComposerDictationOff,
+  FollowUpBehaviorOverride,
+  ForkComposerReplyContext,
+  type ForkComposerReply,
+} from "../chat/followUpBehaviorOverride";
+import { ThreadFindBar } from "../chat/ThreadFindBar";
+import { openThreadFind } from "../chat/threadFindStore";
 import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
 import { usePipMessageAvatars } from "../../forkFeatures/forkNetworkStore";
 import { Button } from "../ui/button";
@@ -60,20 +69,25 @@ import {
   CHARTER_VERSION,
   dotBubbleBlocks,
   dotSegments,
+  findReplyTargetItemId,
   plainText,
+  replyBannerPreview,
   routineEmoji,
   splitReply,
   typingDelayMs,
   usualRepo,
+  withReply,
   type DotChatItem,
   type DotMessageAck,
   type DotResponse,
   type DotMood,
 } from "./dot.logic";
 import { withDrafts, type DotTimelineItem } from "./dotDrafts.logic";
+import { dotTextMatchesQuery } from "./dotFind.logic";
 import { useDotStore, type DotIdentity } from "./dotStore";
 import { useDot, useDotFeed, useDotMood, type DotState } from "./useDot";
 import { useDotActions } from "./useDotActions";
+import { useDotFind } from "./useDotFind";
 import { useDotReactions } from "./useDotReactions";
 import type { DotDraft } from "../../../vite/dotDraftsModel";
 import {
@@ -126,6 +140,13 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
       : undefined;
   const [openedAt] = useState(() => toServerClock(dot.environmentId, Date.now()));
   const [waking, setWaking] = useState(false);
+  const [userReply, setUserReply] = useState<{
+    readonly itemId: string;
+    readonly quote: string;
+  } | null>(null);
+  const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const items = feed ? buildDotChat(feed, dot.name) : null;
   const draftsEnabled = useForkFeature("pipDrafts");
   const acksEnabled = useForkFeature("pipMessageAcks");
@@ -180,6 +201,7 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   /** Cites the bubble itself, so the dot knows which of its messages I answer. */
   const reply = (bubble: string, response: DotResponse | null) => {
     if (!response) return;
+    setUserReply(null);
     const start = response.text.indexOf(bubble);
     const selector =
       start === -1
@@ -201,6 +223,68 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
     );
     if (accepted) composer.current?.focusAtEnd();
   };
+
+  /** Quotes one of my own earlier messages in the composer so I can repeat or reference it. */
+  const replyToYou = (quote: string, itemId: string) => {
+    const clean = quote.trim();
+    if (!clean) return;
+    useComposerDraftStore.getState().setReplyTo(threadRef, null);
+    setUserReply({ itemId, quote: clean });
+    composer.current?.focusAtEnd();
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the temporary jump-to-message ring timer on unmount
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  const jumpToItem = (itemId: string) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const rows = container.querySelectorAll<HTMLElement>("[data-dot-item-id]");
+    let target: HTMLElement | null = null;
+    for (const row of rows) {
+      if (row.dataset.dotItemId === itemId) {
+        target = row;
+        break;
+      }
+    }
+    if (!target) return;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    target.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+    setHighlightedItemId(itemId);
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightedItemId((current) => (current === itemId ? null : current));
+    }, JUMP_HIGHLIGHT_MS);
+  };
+
+  const forkComposerReply: ForkComposerReply | null = userReply
+    ? {
+        bannerItem: {
+          id: "dot-reply-to-you",
+          variant: "default",
+          icon: <ReplyIcon />,
+          title: "Replying to yourself",
+          description: (
+            <button
+              type="button"
+              className="cursor-pointer hover:text-foreground"
+              onClick={() => jumpToItem(userReply.itemId)}
+            >
+              {replyBannerPreview(userReply.quote)}
+            </button>
+          ),
+          dismissLabel: "Cancel reply",
+          onDismiss: () => setUserReply(null),
+        },
+        formatPrompt: (prompt) => withReply(userReply.quote, prompt, { author: "you" }),
+        consume: () => setUserReply(null),
+      }
+    : null;
 
   const wake = async () => {
     setWaking(true);
@@ -224,6 +308,24 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
     </div>
   );
 
+  const searchButton = (
+    <SharedTooltipTrigger
+      render={<span className="flex shrink-0" />}
+      label="Search chat"
+      side="bottom"
+    >
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Search chat"
+        className="shrink-0 [-webkit-app-region:no-drag]"
+        onClick={() => openThreadFind(threadKey)}
+      >
+        <SearchIcon className="size-4" />
+      </Button>
+    </SharedTooltipTrigger>
+  );
+
   const settingsButton = (
     <SharedTooltipTrigger
       render={<span className="flex shrink-0" />}
@@ -242,69 +344,46 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
     </SharedTooltipTrigger>
   );
 
+  const headerActions = (
+    <div className="flex shrink-0 items-center gap-0.5">
+      {searchButton}
+      {settingsButton}
+    </div>
+  );
+
   // The composer floats over the conversation's bottom edge, so the conversation pads for it.
   const conversation = (composerInset: number) => (
-    <>
-      {liveWorkersEnabled ? <DotLiveWorkers dot={dot} /> : null}
-      <DotConversationScroll composerInset={composerInset}>
-        {items === null ? (
-          <div className="mx-auto h-10 w-40 animate-pulse rounded-full bg-muted/60" />
-        ) : items.length === 0 ? (
-          <p className="py-16 text-center text-sm text-muted-foreground">
-            Say hi to {dot.name}. Ask anything, or hand over something to look after.
-          </p>
-        ) : (
-          <ChatItems
-            items={timeline ?? items}
-            dot={dot}
-            showAvatars={showMessageAvatars}
-            acksEnabled={acksEnabled}
-            reactions={reactions}
-            onDraftChange={drafts.replace}
-            cwd={project?.workspaceRoot}
-            openedAt={openedAt}
-            onRetry={(text) => void actions.ask(dot, text)}
-            onReply={replyEnabled ? reply : undefined}
-            onImageExpand={expandImage}
-          />
-        )}
-
-        {state.needsInput ? (
-          <SystemCard>
-            <span className="flex-1">{dot.name} needs your OK on something.</span>
-            <Button size="sm" onClick={openThread}>
-              <MessageSquareTextIcon />
-              Take a look
-            </Button>
-          </SystemCard>
-        ) : null}
-        {autonomous || items === null ? null : (
-          <SystemCard>
-            <HeartPulseIcon className="size-4 shrink-0 text-destructive-foreground" />
-            <span className="flex-1">
-              {dot.name} only works when you text it. Let it look after things in the background?
-            </span>
-            <Button size="sm" disabled={waking} onClick={() => void wake()}>
-              {waking ? "Waking up…" : "Yes, wake up"}
-            </Button>
-          </SystemCard>
-        )}
-        {askedSomething ? null : (
-          <div className="mt-4 flex flex-wrap justify-center gap-1.5">
-            {QUICK_ASKS.map((ask) => (
-              <button
-                key={ask}
-                type="button"
-                onClick={() => void actions.ask(dot, ask)}
-                className="cursor-pointer rounded-full border px-3 py-1 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                {ask}
-              </button>
-            ))}
-          </div>
-        )}
-      </DotConversationScroll>
-    </>
+    <DotConversationArea
+      composerInset={composerInset}
+      dot={dot}
+      threadRef={threadRef}
+      liveWorkersEnabled={liveWorkersEnabled}
+      items={items}
+      timeline={timeline}
+      showMessageAvatars={showMessageAvatars}
+      acksEnabled={acksEnabled}
+      reactions={reactions}
+      onDraftChange={drafts.replace}
+      cwd={project?.workspaceRoot}
+      openedAt={openedAt}
+      onRetry={(text) => void actions.ask(dot, text)}
+      onReply={replyEnabled ? reply : undefined}
+      onReplyYou={replyEnabled ? replyToYou : undefined}
+      onImageExpand={expandImage}
+      onFocusComposer={() => composer.current?.focusAtEnd()}
+      onJumpToItem={jumpToItem}
+      highlightedItemId={highlightedItemId}
+      onScrollContainer={(node) => {
+        scrollContainerRef.current = node;
+      }}
+      needsInput={state.needsInput}
+      onOpenThread={openThread}
+      autonomous={autonomous}
+      waking={waking}
+      onWake={() => void wake()}
+      askedSomething={askedSomething}
+      onQuickAsk={(ask) => void actions.ask(dot, ask)}
+    />
   );
 
   return (
@@ -337,14 +416,16 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
               {/* What I add while it works joins the turn it's on, so it answers both at once. */}
               <FollowUpBehaviorOverride value="steer">
                 <ComposerDictationOff value={!dictation}>
-                  <ChatView
-                    environmentId={dot.environmentId}
-                    threadId={dot.threadId}
-                    routeKind="server"
-                    forkHeader={header}
-                    forkHeaderActions={settingsButton}
-                    forkTimeline={conversation}
-                  />
+                  <ForkComposerReplyContext value={forkComposerReply}>
+                    <ChatView
+                      environmentId={dot.environmentId}
+                      threadId={dot.threadId}
+                      routeKind="server"
+                      forkHeader={header}
+                      forkHeaderActions={headerActions}
+                      forkTimeline={conversation}
+                    />
+                  </ForkComposerReplyContext>
                 </ComposerDictationOff>
               </FollowUpBehaviorOverride>
             </ComposerHandleContext>
@@ -355,8 +436,135 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   );
 }
 
+const JUMP_HIGHLIGHT_MS = 1_400;
+
+function DotConversationArea(props: {
+  readonly composerInset: number;
+  readonly dot: DotIdentity;
+  readonly threadRef: ReturnType<typeof scopeThreadRef>;
+  readonly liveWorkersEnabled: boolean;
+  readonly items: ReadonlyArray<DotChatItem> | null;
+  readonly timeline: ReadonlyArray<DotTimelineItem> | null;
+  readonly showMessageAvatars: boolean;
+  readonly acksEnabled: boolean;
+  readonly reactions: DotReactionsMap;
+  readonly onDraftChange: (draft: DotDraft) => void;
+  readonly cwd: string | undefined;
+  readonly openedAt: number;
+  readonly onRetry: (text: string) => void;
+  readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
+  readonly onReplyYou: ((quote: string, itemId: string) => void) | undefined;
+  readonly onImageExpand: (preview: ExpandedImagePreview) => void;
+  readonly onFocusComposer: () => void;
+  readonly onJumpToItem: (itemId: string) => void;
+  readonly highlightedItemId: string | null;
+  readonly onScrollContainer: (node: HTMLDivElement | null) => void;
+  readonly needsInput: boolean;
+  readonly onOpenThread: () => void;
+  readonly autonomous: boolean;
+  readonly waking: boolean;
+  readonly onWake: () => void;
+  readonly askedSomething: boolean;
+  readonly onQuickAsk: (ask: string) => void;
+}) {
+  const { dot, items, timeline } = props;
+  const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(null);
+
+  const find = useDotFind({
+    thread: props.threadRef,
+    container: scrollContainer,
+    bottomInset: props.composerInset,
+  });
+
+  const registerScrollContainer = (node: HTMLDivElement | null) => {
+    setScrollContainer(node);
+    props.onScrollContainer(node);
+  };
+
+  return (
+    <>
+      <ThreadFindBar
+        {...find.barProps}
+        onClose={() => {
+          find.barProps.onClose();
+          props.onFocusComposer();
+        }}
+      />
+      {props.liveWorkersEnabled ? <DotLiveWorkers dot={dot} /> : null}
+      <DotConversationScroll
+        composerInset={props.composerInset}
+        containerRef={registerScrollContainer}
+        findHighlights={find.open && find.trimmedQuery.length > 0}
+      >
+        {items === null ? (
+          <div className="mx-auto h-10 w-40 animate-pulse rounded-full bg-muted/60" />
+        ) : items.length === 0 ? (
+          <p className="py-16 text-center text-sm text-muted-foreground">
+            Say hi to {dot.name}. Ask anything, or hand over something to look after.
+          </p>
+        ) : (
+          <ChatItems
+            items={timeline ?? items}
+            dot={dot}
+            showAvatars={props.showMessageAvatars}
+            acksEnabled={props.acksEnabled}
+            reactions={props.reactions}
+            onDraftChange={props.onDraftChange}
+            cwd={props.cwd}
+            openedAt={props.openedAt}
+            onRetry={props.onRetry}
+            onReply={props.onReply}
+            onReplyYou={props.onReplyYou}
+            onJumpToItem={props.onJumpToItem}
+            highlightedItemId={props.highlightedItemId}
+            findQuery={find.trimmedQuery}
+            onImageExpand={props.onImageExpand}
+          />
+        )}
+
+        {props.needsInput ? (
+          <SystemCard>
+            <span className="flex-1">{dot.name} needs your OK on something.</span>
+            <Button size="sm" onClick={props.onOpenThread}>
+              <MessageSquareTextIcon />
+              Take a look
+            </Button>
+          </SystemCard>
+        ) : null}
+        {props.autonomous || items === null ? null : (
+          <SystemCard>
+            <HeartPulseIcon className="size-4 shrink-0 text-destructive-foreground" />
+            <span className="flex-1">
+              {dot.name} only works when you text it. Let it look after things in the background?
+            </span>
+            <Button size="sm" disabled={props.waking} onClick={props.onWake}>
+              {props.waking ? "Waking up…" : "Yes, wake up"}
+            </Button>
+          </SystemCard>
+        )}
+        {props.askedSomething ? null : (
+          <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+            {QUICK_ASKS.map((ask) => (
+              <button
+                key={ask}
+                type="button"
+                onClick={() => props.onQuickAsk(ask)}
+                className="cursor-pointer rounded-full border px-3 py-1 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                {ask}
+              </button>
+            ))}
+          </div>
+        )}
+      </DotConversationScroll>
+    </>
+  );
+}
+
 export function DotConversationScroll(props: {
   readonly composerInset: number;
+  readonly containerRef?: ((node: HTMLDivElement | null) => void) | undefined;
+  readonly findHighlights?: boolean | undefined;
   readonly children: React.ReactNode;
 }) {
   const canvas = useContext(ChatCanvasTimelineContext);
@@ -364,11 +572,16 @@ export function DotConversationScroll(props: {
     canvas?.previewEndInset == null
       ? props.composerInset
       : Math.max(props.composerInset, canvas.previewEndInset);
+  const setRef = (node: HTMLDivElement | null) => {
+    canvas?.registerTimeline(node);
+    props.containerRef?.(node);
+  };
   return (
     /* Reversed so the view opens, and stays, scrolled to the newest message. */
     <div
-      ref={canvas?.registerTimeline}
+      ref={setRef}
       data-slot="dot-chat-scroll"
+      data-thread-find-highlights={props.findHighlights ? "" : undefined}
       className="messages-timeline-scroll scrollbar-gutter-both flex min-h-0 min-w-0 flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto"
       style={{ paddingBottom }}
     >
@@ -431,6 +644,10 @@ export function ChatItems(props: {
   readonly openedAt: number;
   readonly onRetry: (text: string) => void;
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
+  readonly onReplyYou?: ((quote: string, itemId: string) => void) | undefined;
+  readonly onJumpToItem?: ((itemId: string) => void) | undefined;
+  readonly highlightedItemId?: string | null | undefined;
+  readonly findQuery?: string | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
@@ -456,12 +673,21 @@ export function ChatItems(props: {
       (next.ack ?? null) === (item.ack ?? null);
     const showAck = acksEnabled && item.kind === "you" && !nextIsSameUserGroup;
     const reaction = item.kind === "you" ? (resolvedReactions?.get(item.id) ?? null) : null;
+    const replyTargetId =
+      item.kind === "you"
+        ? findReplyTargetItemId(props.items, index, splitReply(item.text, item.replyContext))
+        : null;
+    const highlighted = props.highlightedItemId === item.id;
     return (
       <div
         key={item.id}
+        data-timeline-row-id={item.id}
+        data-dot-item-id={item.id}
+        data-dot-highlighted={highlighted ? "true" : undefined}
         className={cn(
-          "flex min-w-0 flex-col",
+          "flex min-w-0 flex-col transition-colors duration-300 motion-reduce:transition-none",
           consecutiveDraft ? "mt-0" : sameSide ? "mt-0.5" : "mt-3",
+          highlighted && "rounded-2xl bg-primary/8 ring-1 ring-primary/35",
         )}
       >
         {stamp ? (
@@ -473,6 +699,7 @@ export function ChatItems(props: {
             environmentId={props.dot.environmentId}
             dotThreadId={props.dot.threadId}
             avatarGutter={props.showAvatars}
+            findQuery={props.findQuery}
             onChange={props.onDraftChange}
           />
         ) : (
@@ -483,10 +710,14 @@ export function ChatItems(props: {
             acksEnabled={acksEnabled}
             showAck={showAck}
             reaction={reaction}
+            replyTargetId={replyTargetId}
             cwd={props.cwd}
             openedAt={props.openedAt}
+            findQuery={props.findQuery}
             onRetry={props.onRetry}
             onReply={props.onReply}
+            onReplyYou={props.onReplyYou}
+            onJumpToItem={props.onJumpToItem}
             onImageExpand={props.onImageExpand}
           />
         )}
@@ -506,23 +737,48 @@ function ChatItem(props: {
   readonly acksEnabled: boolean;
   readonly showAck: boolean;
   readonly reaction: DotMessageReaction | null;
+  readonly replyTargetId: string | null;
   readonly cwd: string | undefined;
   readonly openedAt: number;
+  readonly findQuery?: string | undefined;
   readonly onRetry: (text: string) => void;
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
+  readonly onReplyYou?: ((quote: string, itemId: string) => void) | undefined;
+  readonly onJumpToItem?: ((itemId: string) => void) | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const { item, dot, showAvatars } = props;
   const [showMore, setShowMore] = useState(false);
+  const moreFoldRef = useRef<HTMLDivElement | null>(null);
   const repo = useContext(DotRepoContext);
   const pullRequestRollup = useForkFeature("chatPullRequestRollup");
   const compareEnabled = useForkFeature("imageCompareSlider");
   const referenceChipsEnabled = useForkFeature("chatReferenceChips");
+  const moreText = item.kind === "dot" && item.more ? plainText(item.more) : null;
+  const mountHiddenMore =
+    item.kind === "dot" &&
+    moreText !== null &&
+    !showMore &&
+    Boolean(props.findQuery) &&
+    dotTextMatchesQuery(moreText, props.findQuery ?? "");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to DOM beforematch events dispatched by in-chat find to expand hidden --- details on navigation
+  useEffect(() => {
+    const fold = moreFoldRef.current;
+    if (!fold || !mountHiddenMore) return;
+    const onBeforeMatch = () => setShowMore(true);
+    fold.addEventListener("beforematch", onBeforeMatch);
+    return () => fold.removeEventListener("beforematch", onBeforeMatch);
+  }, [mountHiddenMore]);
+
   switch (item.kind) {
     case "you": {
-      const { quote, text } = splitReply(item.text);
+      const { quote, author: replyAuthor, text } = splitReply(item.text, item.replyContext);
       const hasImages = selectMessageImageResources(item.attachments).length > 0;
       const standaloneLinks = referenceChipsEnabled && text ? parseStandaloneLinks(text) : null;
+      const canJumpToQuote = props.replyTargetId !== null && props.onJumpToItem !== undefined;
+      const replyLabel =
+        replyAuthor === "you" ? "You replied to yourself" : `You replied to ${dot.name}`;
       const reactionPill =
         props.acksEnabled && props.reaction ? (
           <DotReactionPill
@@ -535,15 +791,39 @@ function ChatItem(props: {
         <div className="flex min-w-0 flex-col items-end gap-0.5 pb-0.5 pl-10">
           {quote === null ? null : (
             <>
-              <p className="flex items-center gap-1 pr-1 text-2xs text-muted-foreground">
+              <p
+                data-thread-find-ignore=""
+                className="flex items-center gap-1 pr-1 text-2xs text-muted-foreground"
+              >
                 <ReplyIcon className="size-3" />
-                You replied to {dot.name}
+                {replyLabel}
               </p>
-              <div className="min-w-0 max-w-[68%] rounded-2xl bg-foreground/5 px-3 py-1.5 text-xs text-muted-foreground">
-                <div className="line-clamp-2 wrap-anywhere">
-                  <DotText text={quote} compact />
+              {canJumpToQuote ? (
+                <button
+                  type="button"
+                  data-slot="dot-reply-quote"
+                  data-reply-author={replyAuthor ?? "dot"}
+                  data-thread-find-ignore=""
+                  aria-label="Jump to original message"
+                  onClick={() => props.onJumpToItem?.(props.replyTargetId!)}
+                  className="min-w-0 max-w-[68%] cursor-pointer rounded-2xl bg-foreground/5 px-3 py-1.5 text-left text-xs text-muted-foreground outline-hidden transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <div className="line-clamp-2 wrap-anywhere">
+                    <DotText text={quote} compact />
+                  </div>
+                </button>
+              ) : (
+                <div
+                  data-slot="dot-reply-quote"
+                  data-reply-author={replyAuthor ?? "dot"}
+                  data-thread-find-ignore=""
+                  className="min-w-0 max-w-[68%] rounded-2xl bg-foreground/5 px-3 py-1.5 text-xs text-muted-foreground"
+                >
+                  <div className="line-clamp-2 wrap-anywhere">
+                    <DotText text={quote} compact />
+                  </div>
                 </div>
-              </div>
+              )}
             </>
           )}
           {hasImages ? (
@@ -565,32 +845,50 @@ function ChatItem(props: {
           ) : null}
           {text ? (
             <div
-              data-slot="dot-you-bubble-wrap"
-              className="relative flex min-w-0 max-w-[75%] justify-end"
+              data-slot="dot-you-row"
+              className="group/row flex w-full min-w-0 items-center justify-end gap-2.5"
             >
-              {standaloneLinks ? (
-                <div
-                  data-slot="dot-you-bubble"
-                  className={cn("min-w-0 max-w-full", item.queued && "opacity-60")}
+              {props.onReplyYou ? (
+                <button
+                  type="button"
+                  data-slot="dot-reply-button"
+                  aria-label="Reply"
+                  onClick={() => props.onReplyYou?.(text, item.id)}
+                  className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:opacity-100"
                 >
-                  <StandaloneLinkCards
-                    items={standaloneLinks}
-                    thread={{ environmentId: dot.environmentId, threadId: dot.threadId }}
-                    groupedWithPrevious={hasImages || quote !== null}
-                  />
-                </div>
-              ) : (
-                <p
-                  data-slot="dot-you-bubble"
-                  className={cn(
-                    "min-w-0 max-w-full rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-primary-foreground [&_a:not([data-reference-chip])]:text-primary-foreground [&_a:not([data-reference-chip])]:underline",
-                    item.queued && "opacity-60",
-                  )}
-                >
-                  <DotText text={text} tone="user" />
-                </p>
-              )}
-              {reactionPill}
+                  <ReplyIcon className="size-3.5" />
+                </button>
+              ) : null}
+              <div
+                data-slot="dot-you-bubble-wrap"
+                className="relative flex min-w-0 max-w-[75%] justify-end"
+              >
+                {standaloneLinks ? (
+                  <div
+                    data-slot="dot-you-bubble"
+                    data-thread-find-text="true"
+                    className={cn("min-w-0 max-w-full", item.queued && "opacity-60")}
+                  >
+                    <StandaloneLinkCards
+                      items={standaloneLinks}
+                      thread={{ environmentId: dot.environmentId, threadId: dot.threadId }}
+                      groupedWithPrevious={hasImages || quote !== null}
+                    />
+                  </div>
+                ) : (
+                  <p
+                    data-slot="dot-you-bubble"
+                    data-thread-find-text="true"
+                    className={cn(
+                      "min-w-0 max-w-full rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-primary-foreground [&_a:not([data-reference-chip])]:text-primary-foreground [&_a:not([data-reference-chip])]:underline",
+                      item.queued && "opacity-60",
+                    )}
+                  >
+                    <DotText text={text} tone="user" />
+                  </p>
+                )}
+                {reactionPill}
+              </div>
             </div>
           ) : null}
           {props.acksEnabled ? (
@@ -608,13 +906,14 @@ function ChatItem(props: {
     }
     case "note":
       return (
-        <p className="text-center text-xs text-muted-foreground">
+        <p data-thread-find-text="true" className="text-center text-xs text-muted-foreground">
           {item.text}
           {item.retry ? (
             <>
               {" "}
               <button
                 type="button"
+                data-thread-find-ignore=""
                 onClick={() => props.onRetry(item.retry!)}
                 className="cursor-pointer underline underline-offset-2 outline-hidden hover:text-foreground focus-visible:text-foreground"
               >
@@ -634,7 +933,6 @@ function ChatItem(props: {
         />
       );
     case "dot": {
-      const moreText = item.more ? plainText(item.more) : null;
       const moreHasBatch =
         moreText !== null && pullRequestRollup && isPullRequestBatch(moreText, repo);
       const moreBlocks =
@@ -647,12 +945,16 @@ function ChatItem(props: {
       return (
         <div className="flex min-w-0 flex-col gap-0.5" data-image-gallery>
           {item.source ? (
-            <p className={cn("mb-0.5 text-2xs text-muted-foreground", showAvatars && "pl-10")}>
+            <p
+              data-thread-find-text="true"
+              className={cn("mb-0.5 text-2xs text-muted-foreground", showAvatars && "pl-10")}
+            >
               {routineEmoji(item.source)} {item.source}
             </p>
           ) : null}
           {item.session ? (
             <p
+              data-thread-find-text="true"
               className={cn(
                 "mb-0.5 flex items-center gap-1 text-2xs text-muted-foreground",
                 showAvatars && "pl-10",
@@ -696,57 +998,74 @@ function ChatItem(props: {
             );
           })}
           {moreText !== null ? (
-            showMore ? (
-              <DotRow
-                dot={dot}
-                showAvatars={showAvatars}
-                wide={moreHasCompare ? "full" : moreHasBatch ? "batch" : undefined}
-              >
-                {moreMediaOnly ? (
-                  <div className={cn("min-w-0 max-w-full", moreHasCompare ? "w-full" : "w-fit")}>
-                    <div className="min-w-0 max-w-full overflow-x-auto [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
-                      <ChatMarkdown
-                        text={moreText}
-                        cwd={props.cwd}
-                        threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
-                        onImageExpand={props.onImageExpand}
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <Bubble ping={false} fullWidth={moreHasBatch || moreHasCompare}>
-                    <div className="min-w-0 max-w-full overflow-x-auto [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
-                      <ChatMarkdown
-                        text={moreText}
-                        cwd={props.cwd}
-                        threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
-                        compactPullRequestChips={moreHasBatch}
-                        onImageExpand={props.onImageExpand}
-                      />
-                    </div>
-                    {moreHasBatch ? (
-                      <PullRequestRollup
-                        text={moreText}
-                        repo={repo}
-                        variant="bubble"
-                        className="mt-2.5"
-                      />
-                    ) : null}
-                  </Bubble>
-                )}
-              </DotRow>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowMore(true)}
-                className={cn(
-                  "w-fit cursor-pointer text-xs font-medium text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground",
-                  showAvatars && "ml-10",
-                )}
-              >
-                More
-              </button>
-            )
+            <>
+              {showMore || mountHiddenMore ? (
+                <div
+                  ref={moreFoldRef}
+                  hidden={showMore ? undefined : true}
+                  data-thread-find-fold={showMore ? undefined : ""}
+                >
+                  <DotRow
+                    dot={dot}
+                    showAvatars={showAvatars}
+                    wide={moreHasCompare ? "full" : moreHasBatch ? "batch" : undefined}
+                  >
+                    {moreMediaOnly ? (
+                      <div
+                        className={cn("min-w-0 max-w-full", moreHasCompare ? "w-full" : "w-fit")}
+                      >
+                        <div
+                          data-thread-find-text="true"
+                          className="min-w-0 max-w-full overflow-x-auto [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full"
+                        >
+                          <ChatMarkdown
+                            text={moreText}
+                            cwd={props.cwd}
+                            threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
+                            onImageExpand={props.onImageExpand}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <Bubble ping={false} fullWidth={moreHasBatch || moreHasCompare}>
+                        <div
+                          data-thread-find-text="true"
+                          className="min-w-0 max-w-full overflow-x-auto [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full"
+                        >
+                          <ChatMarkdown
+                            text={moreText}
+                            cwd={props.cwd}
+                            threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
+                            compactPullRequestChips={moreHasBatch}
+                            onImageExpand={props.onImageExpand}
+                          />
+                          {moreHasBatch ? (
+                            <PullRequestRollup
+                              text={moreText}
+                              repo={repo}
+                              variant="bubble"
+                              className="mt-2.5"
+                            />
+                          ) : null}
+                        </div>
+                      </Bubble>
+                    )}
+                  </DotRow>
+                </div>
+              ) : null}
+              {showMore ? null : (
+                <button
+                  type="button"
+                  onClick={() => setShowMore(true)}
+                  className={cn(
+                    "w-fit cursor-pointer text-xs font-medium text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground",
+                    showAvatars && "ml-10",
+                  )}
+                >
+                  More
+                </button>
+              )}
+            </>
           ) : null}
         </div>
       );
@@ -871,6 +1190,7 @@ function DotRow(props: {
       {props.onReply ? (
         <button
           type="button"
+          data-slot="dot-reply-button"
           aria-label="Reply"
           onClick={props.onReply}
           className="flex size-7 shrink-0 cursor-pointer items-center justify-center self-center rounded-full text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:opacity-100"
@@ -901,6 +1221,7 @@ function DotBubble(props: {
     return (
       <div
         data-dot-frameless-media=""
+        data-thread-find-text="true"
         className={cn("min-w-0 max-w-full", props.hasCompare ? "w-full" : "w-fit")}
       >
         <DotBubbleContent
@@ -913,15 +1234,17 @@ function DotBubble(props: {
   }
   return (
     <Bubble ping={props.ping} fullWidth={props.hasPrBatch || props.hasCompare}>
-      <DotBubbleContent
-        blocks={props.blocks}
-        cwd={props.cwd}
-        compactPullRequests={props.hasPrBatch}
-        onImageExpand={props.onImageExpand}
-      />
-      {props.hasPrBatch ? (
-        <PullRequestRollup text={props.text} repo={repo} variant="bubble" className="mt-2.5" />
-      ) : null}
+      <div data-thread-find-text="true" className="min-w-0">
+        <DotBubbleContent
+          blocks={props.blocks}
+          cwd={props.cwd}
+          compactPullRequests={props.hasPrBatch}
+          onImageExpand={props.onImageExpand}
+        />
+        {props.hasPrBatch ? (
+          <PullRequestRollup text={props.text} repo={repo} variant="bubble" className="mt-2.5" />
+        ) : null}
+      </div>
     </Bubble>
   );
 }
