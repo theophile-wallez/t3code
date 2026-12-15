@@ -1,7 +1,13 @@
-import { EnvironmentId, ScheduledTaskId, ThreadId, type ScheduledTask } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ScheduledTaskId,
+  ThreadId,
+  type ScheduledTask,
+  type ServerProviderSkill,
+} from "@t3tools/contracts";
 import type { CSSProperties } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "../../index.css";
@@ -11,7 +17,7 @@ import { createChatCanvasStore } from "../chat/canvasStore";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
 import { DotConversationScroll } from "./DotChat";
 import { DotLookingAfter } from "./DotLookingAfter";
-import { DotBubbleContent, DotText } from "./DotText";
+import { DotBubbleContent, DotSkillsContext, DotText } from "./DotText";
 import { dotBubbleBlocks, dotSegments } from "./dot.logic";
 
 const TINY_PNG =
@@ -474,5 +480,108 @@ describe("DotChat lane alignment with composer", () => {
     expect(Math.abs(columnRect.left - composerRect.left)).toBeLessThanOrEqual(1);
     expect(Math.abs(columnRect.right - composerRect.right)).toBeLessThanOrEqual(1);
     expect(Math.abs(bubbleRect.right - composerRect.right)).toBeLessThanOrEqual(1);
+  });
+});
+
+const TEST_SKILLS: ReadonlyArray<ServerProviderSkill> = [
+  {
+    name: "video",
+    displayName: "video",
+    description: "Analyse a screen recording of a UI problem.",
+    path: "/Users/example/.claude/skills/video/SKILL.md",
+    enabled: true,
+    userInvocable: true,
+  },
+  {
+    name: "plugin:review",
+    displayName: "Plugin Review",
+    shortDescription: "Review code changes carefully.",
+    path: "/Users/example/.claude/skills/review/SKILL.md",
+    enabled: true,
+    userInvocable: true,
+  },
+];
+
+describe("DotText and DotBubbleContent inline skill chips", () => {
+  it("renders known $skill mentions as interactive chips with on-accent pill styling in user bubbles and ignores money/env/unknown tokens", async () => {
+    await using screen = await render(
+      <ReferenceThreadContext value={THREAD}>
+        <DotSkillsContext value={TEST_SKILLS}>
+          <p className="bg-primary px-3.5 py-2 text-sm text-primary-foreground">
+            <DotText
+              tone="user"
+              text="$video sidebar layout shift on cmd r.mov — costs $100 or $50-100k, check $HOME, $unknown, [docs](https://example.com/$video)$video, and $plugin:review."
+            />
+          </p>
+        </DotSkillsContext>
+      </ReferenceThreadContext>,
+    );
+
+    const chips = [...screen.container.querySelectorAll<HTMLElement>("[data-skill-chip]")];
+    expect(chips).toHaveLength(2);
+    expect(chips[0]!.dataset.chipTone).toBe("on-accent");
+    expect(chips[0]!.className).toContain("bg-primary-foreground/15");
+    expect(chips[0]!.className).toContain("ml-0");
+    expect(chips[1]!.dataset.chipTone).toBe("on-accent");
+    expect(chips[1]!.className).not.toContain("ml-0");
+
+    const buttons = [
+      ...screen.container.querySelectorAll<HTMLButtonElement>("[data-skill-chip] button"),
+    ];
+    expect(buttons).toHaveLength(2);
+    const bubble = screen.container.querySelector<HTMLElement>("p")!;
+    expect(getComputedStyle(buttons[0]!).color).toBe(getComputedStyle(bubble).color);
+    expect(buttons[0]!.textContent).toBe("video");
+    expect(buttons[0]!.getAttribute("data-markdown-copy")).toBe("$video");
+    expect(buttons[0]!.querySelector("svg")).not.toBeNull();
+    expect(buttons[1]!.textContent).toBe("Plugin Review");
+    expect(buttons[1]!.getAttribute("data-markdown-copy")).toBe("$plugin:review");
+
+    // Non-skill dollar tokens and glued/URL tokens remain plain text.
+    const fullText = screen.container.textContent ?? "";
+    expect(fullText).toContain("$100");
+    expect(fullText).toContain("$50-100k");
+    expect(fullText).toContain("$HOME");
+    expect(fullText).toContain("$unknown");
+    expect(fullText).toContain("docs$video");
+    expect(fullText).not.toContain("$video sidebar");
+
+    // Clicking the skill chip opens its details popover with description and instructions action.
+    await userEvent.click(buttons[0]!);
+    await expect
+      .element(page.getByText("Analyse a screen recording of a UI problem."))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "View instructions" })).toBeVisible();
+  });
+
+  it("renders non-interactive skill chips in compact quotes and supports t3-context skill links", async () => {
+    await using screen = await render(
+      <ReferenceThreadContext value={THREAD}>
+        <DotSkillsContext value={TEST_SKILLS}>
+          <div data-testid="compact">
+            <DotText compact text="$video sidebar layout shift" />
+          </div>
+          <div data-testid="context-ref">
+            <DotText tone="user" text="Run [$video](t3-context://v1/skill/skill_video) now" />
+          </div>
+        </DotSkillsContext>
+      </ReferenceThreadContext>,
+    );
+
+    const compact = screen.container.querySelector<HTMLElement>('[data-testid="compact"]')!;
+    expect(compact.querySelector("button")).toBeNull();
+    const compactChip = compact.querySelector<HTMLElement>(
+      '[data-skill-chip][data-chip-tone="compact"]',
+    );
+    expect(compactChip).not.toBeNull();
+    expect(compactChip!.textContent).toBe("video");
+    expect(compactChip!.querySelector("svg")).not.toBeNull();
+
+    const contextRef = screen.container.querySelector<HTMLElement>('[data-testid="context-ref"]')!;
+    const contextChip = contextRef.querySelector<HTMLElement>(
+      '[data-skill-chip][data-chip-tone="on-accent"]',
+    );
+    expect(contextChip).not.toBeNull();
+    expect(contextChip!.querySelector<HTMLButtonElement>("button")?.textContent).toBe("video");
   });
 });
