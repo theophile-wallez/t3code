@@ -8,21 +8,26 @@ import {
   CircleDotIcon,
   ExternalLinkIcon,
   GlobeIcon,
+  ImagesIcon,
   MessageSquareIcon,
 } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
 
+import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
 import { cn } from "../../lib/utils";
 import { sourceControlIcon } from "../../sourceControlPresentation";
+import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { LinearIcon } from "../Icons";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 import { Skeleton } from "../ui/skeleton";
-import { openOutside, type ReferenceThread } from "./ReferenceCards";
+import { buildPrExpandedImagePreview, usePhasePulseClassName } from "./PullRequestVisualCard";
+import { openOutside, useReferenceImageExpand, type ReferenceThread } from "./ReferenceCards";
 import { pullRequestChipLabel, ReferenceHoverCard, SlackGlyph } from "./ReferenceChips";
 import { CheckRing, LinearStatusIcon } from "./ReferenceIcons";
 import {
   useLinearIssue,
   usePullRequestChipState,
+  usePullRequestMedia,
   useSlackMessage,
   type PullRequestChipData,
 } from "./referenceHooks";
@@ -35,7 +40,7 @@ import {
 export type StandaloneLinkOpenHandler = (url: string, event: MouseEvent<HTMLAnchorElement>) => void;
 
 const CARD_SURFACE_CLASS_NAME =
-  "group/link-card relative block min-w-0 max-w-full overflow-hidden rounded-2xl bg-message px-3.5 py-2.5 text-left text-message-foreground no-underline ring-1 ring-inset ring-foreground/10 transition-colors before:pointer-events-none before:absolute before:inset-0 before:bg-foreground/0 before:transition-colors hover:no-underline hover:ring-foreground/22 hover:before:bg-foreground/[0.035] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "group/link-card relative block min-w-0 max-w-full overflow-hidden rounded-2xl bg-message px-3.5 py-2.5 text-left text-message-foreground no-underline ring-1 ring-inset ring-foreground/10 transition-[background-color,box-shadow,transform] duration-200 ease-out before:pointer-events-none before:absolute before:inset-0 before:bg-foreground/0 before:transition-colors hover:-translate-y-px hover:no-underline hover:ring-foreground/22 hover:before:bg-foreground/[0.035] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:translate-y-0";
 
 const RICH_CARD_WIDTH_CLASS_NAME = "w-[25rem] max-w-full";
 const COMPACT_CARD_WIDTH_CLASS_NAME = "w-fit min-w-[min(15rem,100%)] max-w-[25rem]";
@@ -52,6 +57,7 @@ export function StandaloneLinkCards(props: {
   readonly items: ReadonlyArray<StandaloneLinkItem>;
   readonly thread?: ReferenceThread | null | undefined;
   readonly onOpen?: StandaloneLinkOpenHandler | undefined;
+  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly groupedWithPrevious?: boolean | undefined;
   readonly groupedWithNext?: boolean | undefined;
   readonly className?: string | undefined;
@@ -88,6 +94,7 @@ export function StandaloneLinkCards(props: {
             item={item}
             thread={props.thread}
             onOpen={props.onOpen}
+            onImageExpand={props.onImageExpand}
             className={cornerClassName}
           />
         );
@@ -100,9 +107,10 @@ export function StandaloneLinkCard(props: {
   readonly item: StandaloneLinkItem;
   readonly thread?: ReferenceThread | null | undefined;
   readonly onOpen?: StandaloneLinkOpenHandler | undefined;
+  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly className?: string | undefined;
 }) {
-  const { item, thread, onOpen, className } = props;
+  const { item, thread, onOpen, onImageExpand, className } = props;
   switch (item.kind) {
     case "slack":
       return (
@@ -114,6 +122,7 @@ export function StandaloneLinkCard(props: {
           item={item}
           thread={thread}
           onOpen={onOpen}
+          onImageExpand={onImageExpand}
           className={className}
         />
       );
@@ -275,11 +284,18 @@ function PullRequestStandaloneCard(props: {
   readonly item: Extract<StandaloneLinkItem, { kind: "pr" }>;
   readonly thread?: ReferenceThread | null | undefined;
   readonly onOpen?: StandaloneLinkOpenHandler | undefined;
+  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly className?: string | undefined;
 }) {
   const { item } = props;
   const messages = useMessages();
+  const visualsEnabled = useForkFeature("chatPullRequestVisuals");
+  const contextExpand = useReferenceImageExpand();
+  const onImageExpand = props.onImageExpand ?? contextExpand;
   const { chip, loaded } = usePullRequestChipState(item.repo, item.number);
+  const { media } = usePullRequestMedia(item.repo, item.number, visualsEnabled);
+  const pulseClass = usePhasePulseClassName(item.repo, item.number);
+  const [heroFailed, setHeroFailed] = useState(false);
   const customLabel = customStandaloneLabel(item);
   const state =
     chip === null
@@ -293,6 +309,7 @@ function PullRequestStandaloneCard(props: {
         );
   const isOpen = chip?.state === "OPEN";
   const ariaLabel = `${pullRequestChipLabel(chip, item.repo, item.number)}. Open on GitHub.`;
+  const hero = visualsEnabled && !heroFailed ? (media?.images[0] ?? null) : null;
 
   const card = (
     <CardLinkAnchor
@@ -300,8 +317,34 @@ function PullRequestStandaloneCard(props: {
       ariaLabel={ariaLabel}
       onOpen={props.onOpen}
       loading={!loaded}
-      className={cn(RICH_CARD_WIDTH_CLASS_NAME, props.className)}
+      className={cn(RICH_CARD_WIDTH_CLASS_NAME, pulseClass, props.className)}
     >
+      {hero && media ? (
+        <div
+          data-pr-standalone-banner=""
+          className="relative -mx-3.5 -mt-2.5 mb-2.5 overflow-hidden border-b border-border/50 bg-muted/40"
+        >
+          <img
+            src={hero.proxyUrl}
+            alt={hero.alt || `PR #${item.number} preview`}
+            loading="lazy"
+            onError={() => setHeroFailed(true)}
+            onClick={(event) => {
+              if (!onImageExpand) return;
+              event.preventDefault();
+              event.stopPropagation();
+              onImageExpand(buildPrExpandedImagePreview(media.images, 0, item.url));
+            }}
+            className="block max-h-44 w-full cursor-zoom-in object-cover transition-transform duration-200 ease-out group-hover/link-card:scale-[1.015] motion-reduce:transition-none"
+          />
+          {media.totalImages > 1 ? (
+            <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-3xs font-medium tabular-nums text-white backdrop-blur-xs">
+              <ImagesIcon aria-hidden className="size-2.5" />
+              {media.totalImages}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <div className="flex min-w-0 items-center gap-1.5 text-xs">
         {state ? (
           <state.Icon aria-hidden className={cn("size-3.5 shrink-0", state.toneClassName)} />

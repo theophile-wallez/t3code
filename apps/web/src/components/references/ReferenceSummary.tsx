@@ -21,7 +21,8 @@ import {
   type PullRequestBatchSection,
   type PullRequestBatchSummary,
 } from "./pullRequestBatch.logic";
-import { openOutside } from "./ReferenceCards";
+import { PullRequestRowMediaPill } from "./PullRequestVisualCard";
+import { openOutside, useReferenceImageExpand } from "./ReferenceCards";
 import { pullRequestChipLabel, ReferenceHoverCard } from "./ReferenceChips";
 import { CheckRing } from "./ReferenceIcons";
 import {
@@ -270,6 +271,7 @@ function BatchPullRequestRowView(props: {
 }) {
   const { row } = props;
   const { pr, chip } = row;
+  const onImageExpand = useReferenceImageExpand();
   const isClosedOrMerged = chip?.state === "MERGED" || chip?.state === "CLOSED";
   const isOpen = chip?.state === "OPEN";
   const shortRepo = props.multiRepo ? (pr.repo.split("/").at(-1) ?? pr.repo) : null;
@@ -333,6 +335,12 @@ function BatchPullRequestRowView(props: {
 
       {chip ? (
         <span className="flex shrink-0 items-center gap-1">
+          <PullRequestRowMediaPill
+            repo={pr.repo}
+            number={pr.number}
+            url={pr.url}
+            onImageExpand={onImageExpand}
+          />
           {chip.state === "MERGED" ? (
             <StatusPill
               // oxlint-disable-next-line shadcn/no-raw-colors -- GitHub's merged purple, matching ReferenceIcons.

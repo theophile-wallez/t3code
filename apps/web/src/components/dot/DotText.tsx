@@ -19,6 +19,7 @@ import { pairBeforeAfterImages } from "../media/imageCompare.logic";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 import { openOutside, useReferenceThread } from "../references/ReferenceCards";
+import { usePhasePulseClassName } from "../references/PullRequestVisualCard";
 import {
   CHIP_CLASS_NAME,
   COMPACT_CHIP_CLASS_NAME,
@@ -399,6 +400,16 @@ function DotPullRequestChip(props: {
 }) {
   const { repo, number, url } = props.segment;
   const chip = usePullRequestChip(repo, number);
+  const pulseClass = usePhasePulseClassName(repo, number);
+  const baseClassName = props.compact
+    ? COMPACT_CHIP_CLASS_NAME
+    : props.micro
+      ? props.onAccent
+        ? ON_ACCENT_MICRO_PR_CHIP_CLASS_NAME
+        : MICRO_PR_CHIP_CLASS_NAME
+      : props.onAccent
+        ? ON_ACCENT_CHIP_CLASS_NAME
+        : CHIP_CLASS_NAME;
   const button = (
     <button
       type="button"
@@ -406,17 +417,7 @@ function DotPullRequestChip(props: {
       data-reference-chip={props.micro && !props.compact ? "micro" : ""}
       data-chip-tone={props.onAccent ? "on-accent" : "default"}
       aria-label={`${pullRequestChipLabel(chip, repo, number)}. Open in the browser.`}
-      className={
-        props.compact
-          ? COMPACT_CHIP_CLASS_NAME
-          : props.micro
-            ? props.onAccent
-              ? ON_ACCENT_MICRO_PR_CHIP_CLASS_NAME
-              : MICRO_PR_CHIP_CLASS_NAME
-            : props.onAccent
-              ? ON_ACCENT_CHIP_CLASS_NAME
-              : CHIP_CLASS_NAME
-      }
+      className={pulseClass && !props.compact ? `${baseClassName} ${pulseClass}` : baseClassName}
     >
       {props.micro && !props.compact ? (
         <PullRequestMicroChipFace repo={repo} number={number} onAccent={props.onAccent} />

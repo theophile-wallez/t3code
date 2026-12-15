@@ -69,6 +69,22 @@ export interface SlackMessageData {
   readonly replies: number;
 }
 
+export interface PullRequestMediaImageData {
+  readonly id: string;
+  readonly alt: string;
+  readonly proxyUrl: string;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly role?: "before" | "after" | undefined;
+}
+
+export interface PullRequestMediaData {
+  readonly repo: string;
+  readonly number: number;
+  readonly images: ReadonlyArray<PullRequestMediaImageData>;
+  readonly totalImages: number;
+}
+
 export type PullRequestPhase = "loading" | "running" | "failing" | "passed" | "merged" | "closed";
 
 export function pullRequestPhase(chip: PullRequestChipData | null): PullRequestPhase {
@@ -91,6 +107,7 @@ function announce(previous: unknown, next: unknown, repo: string, number: number
   const before = pullRequestPhase(previous as PullRequestChipData | null);
   const after = pullRequestPhase(next as PullRequestChipData | null);
   if (before === after || before === "loading") return;
+  emitPhasePulse(`${repo.toLowerCase()}#${number}`, after);
   const chip = next as PullRequestChipData;
   const title = `${chipTitle(chip.title)} (${repo}#${number})`;
   if (after === "failing" && before !== "failing") {
@@ -221,6 +238,63 @@ export function usePullRequestPhases(
 
 export function refreshPullRequest(repo: string, number: number) {
   refreshReference(pullRequestUrl(repo, number));
+}
+
+const PR_MEDIA_OPTIONS: StoreOptions = { delay: () => 10 * 60_000 };
+
+export const pullRequestMediaUrl = (repo: string, number: number) =>
+  `/__fork/dot-pr-media.json?repo=${encodeURIComponent(repo.toLowerCase())}&number=${number}`;
+
+export function usePullRequestMedia(
+  repo: string,
+  number: number,
+  enabled = true,
+): { readonly media: PullRequestMediaData | null; readonly loaded: boolean } {
+  const { value, loaded } = useReference<PullRequestMediaData>(
+    enabled ? pullRequestMediaUrl(repo, number) : null,
+    PR_MEDIA_OPTIONS,
+  );
+  return { media: value, loaded };
+}
+
+export interface PullRequestPhasePulse {
+  readonly phase: PullRequestPhase;
+  readonly seq: number;
+}
+
+const phasePulses = new Map<string, PullRequestPhasePulse>();
+const phasePulseListeners = new Map<string, Set<() => void>>();
+
+function emitPhasePulse(key: string, phase: PullRequestPhase) {
+  const prev = phasePulses.get(key);
+  phasePulses.set(key, { phase, seq: (prev?.seq ?? 0) + 1 });
+  const listeners = phasePulseListeners.get(key);
+  if (listeners) {
+    for (const listener of listeners) listener();
+  }
+}
+
+/** Fires a monotonic pulse snapshot when a PR flips CI/merge phase live on screen. */
+export function usePullRequestPhasePulse(
+  repo: string,
+  number: number,
+): PullRequestPhasePulse | null {
+  const key = `${repo.toLowerCase()}#${number}`;
+  return useSyncExternalStore(
+    (listener) => {
+      let set = phasePulseListeners.get(key);
+      if (!set) {
+        set = new Set();
+        phasePulseListeners.set(key, set);
+      }
+      set.add(listener);
+      return () => {
+        set?.delete(listener);
+        if (set?.size === 0) phasePulseListeners.delete(key);
+      };
+    },
+    () => phasePulses.get(key) ?? null,
+  );
 }
 
 const LINEAR_OPTIONS: StoreOptions = { delay: () => 5 * 60_000 };
