@@ -80,3 +80,28 @@ export async function forkPost(
     throw error;
   }
 }
+
+export async function forkDelete(
+  path: string,
+  options?: {
+    readonly actionHeader?: boolean;
+    readonly protocol?: string;
+    readonly fetchImpl?: typeof fetch;
+  },
+): Promise<Response> {
+  const url = await resolveForkPostUrl(path, options);
+  const fetcher = options?.fetchImpl ?? fetch;
+  const headers: Record<string, string> =
+    options?.actionHeader === false ? {} : { "x-fork-action": "1" };
+  try {
+    return await fetcher(url, {
+      method: "DELETE",
+      headers,
+    });
+  } catch (error) {
+    if (cachedOrigin && url.startsWith(cachedOrigin)) {
+      cachedOrigin = null;
+    }
+    throw error;
+  }
+}

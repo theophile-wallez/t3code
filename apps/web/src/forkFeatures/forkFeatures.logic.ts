@@ -135,6 +135,13 @@ export const FORK_FEATURES = [
       "Keep an Obsidian-ready Markdown folder for each thread group and inject its CONTEXT.md into threads in that group.",
   },
   {
+    id: "sidebarTaskTracker",
+    group: "sidebar",
+    title: "Live task tracker",
+    description:
+      "Replaces the top sidebar header brand with a live horizontal task progress bar that stays visible until completed tasks are acknowledged.",
+  },
+  {
     id: "board",
     group: "board",
     title: "Board",

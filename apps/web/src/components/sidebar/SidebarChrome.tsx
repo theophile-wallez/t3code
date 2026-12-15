@@ -50,6 +50,7 @@ import { SidebarNextMeeting } from "./SidebarNextMeeting";
 import { SidebarSlackInbox } from "./SidebarSlackInbox";
 import { SidebarDot } from "../dot/SidebarDot";
 import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
+import { SidebarTaskTracker } from "./SidebarTaskTracker";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -65,6 +66,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const customBadge = useForkFeature("sidebarCustomBadge");
+  const taskTracker = useForkFeature("sidebarTaskTracker");
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
   const backdropVariant = resolveSidebarStageBackdropVariant(
@@ -75,6 +77,29 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     environmentIdentificationMode === "pill"
       ? resolveEnvironmentIdentificationPillLabel(stageLabel)
       : null;
+
+  if (taskTracker) {
+    return (
+      <div
+        className={cn(
+          "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
+          isElectron && "drag-region",
+        )}
+        data-sidebar-header-mode="task-tracker"
+      >
+        <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
+          <SidebarTrigger
+            variant="ghost"
+            className="relative top-auto translate-y-0"
+            aria-label={gt`Toggle main sidebar`}
+          />
+        </div>
+        <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center md:ml-[var(--workspace-titlebar-content-left)]">
+          <SidebarTaskTracker />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -129,6 +154,7 @@ export function SidebarBrandWidthProbe({
   isElectron: boolean;
   onWidthChange: (width: number) => void;
 }) {
+  const taskTracker = useForkFeature("sidebarTaskTracker");
   const observeWidth = (probe: HTMLDivElement) => {
     return observeResize(probe, ([entry]) => {
       if (entry) onWidthChange(entry.borderBoxSize[0]?.inlineSize ?? probe.offsetWidth);
@@ -141,10 +167,16 @@ export function SidebarBrandWidthProbe({
       className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
       ref={observeWidth}
     >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark onBackdrop={false} />
-        {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
-      </div>
+      {taskTracker ? (
+        <div className="ml-[var(--workspace-titlebar-content-left)] w-16" />
+      ) : (
+        <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
+          <SidebarBrandMark onBackdrop={false} />
+          {isElectron ? (
+            <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" />
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

@@ -26,6 +26,7 @@ import { forkDotDraftsPlugin } from "./vite/forkDotDrafts";
 import { forkDotPumpPlugin } from "./vite/forkDotPump";
 import { forkFeaturesPlugin } from "./vite/forkFeatures";
 import { forkGroupContextPlugin } from "./vite/forkGroupContext";
+import { forkTaskTrackerPlugin } from "./vite/forkTaskTracker";
 import { forkPrMediaPlugin } from "./vite/forkPrMedia";
 import { forkNetworkPlugin } from "./vite/forkNetwork";
 import { forkLinearIssuesPlugin } from "./vite/forkLinearIssues";
@@ -438,6 +439,7 @@ export default defineConfig(({ command, mode }) => {
       forkIntegrationsStatusPlugin(),
       forkFeaturesPlugin(),
       forkGroupContextPlugin(),
+      forkTaskTrackerPlugin(),
       forkNetworkPlugin(),
       forkDotPumpPlugin(),
       forkPrMediaPlugin(),

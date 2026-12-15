@@ -2,12 +2,14 @@
 import type * as NodeHttp from "node:http";
 import type { Connect, Plugin } from "vite-plus";
 
+import { DESKTOP_FRONTEND_HEADER } from "@t3tools/shared/devProxy";
+
 // Electron's `t3code://app` custom-frontend proxy rejects non-GET requests with 404 before Vite.
 // Serve Vite's live origin on signed GET `/__fork/origin.json` and allow desktop-origin CORS on `/__fork/*`.
 const DESKTOP_PRODUCTION_ORIGIN = "t3code://app";
 const DESKTOP_ORIGINS = new Set([DESKTOP_PRODUCTION_ORIGIN, "t3code-dev://app"]);
 const ORIGIN_ROUTE = "/__fork/origin.json";
-const ALLOWED_METHODS = "GET, POST, OPTIONS";
+const ALLOWED_METHODS = "GET, POST, DELETE, OPTIONS";
 const ALLOWED_HEADERS = "content-type, x-fork-action";
 
 function firstHeaderValue(value: string | Array<string> | undefined): string | null {
@@ -40,7 +42,12 @@ function desktopAllowedOrigin(request: NodeHttp.IncomingMessage): string | null 
   }
   // Production Electron strips `Origin: t3code://app` on outbound HTTP while Chromium still checks ACAO.
   // Browsers never omit `Origin` on cross-origin requests, and `t3code://app` never matches web origins.
-  if (request.method === "OPTIONS" || request.method === "POST") {
+  if (
+    request.method === "OPTIONS" ||
+    request.method === "POST" ||
+    request.method === "DELETE" ||
+    (request.method === "GET" && !request.headers[DESKTOP_FRONTEND_HEADER])
+  ) {
     return DESKTOP_PRODUCTION_ORIGIN;
   }
   return null;
@@ -58,13 +65,17 @@ export function forkDesktopActionsPlugin(): Plugin {
         if (!allowOrigin) {
           const origin = request.headers.origin;
           if (
-            request.method === "POST" &&
+            (request.method === "POST" || request.method === "DELETE") &&
             typeof origin === "string" &&
             origin !== resolveRequestOrigin(request)
           ) {
             response.statusCode = 403;
             response.setHeader("content-type", "application/json");
-            response.end(JSON.stringify({ error: "Cross-origin POST to /__fork/ is not allowed" }));
+            response.end(
+              JSON.stringify({
+                error: `Cross-origin ${request.method} to /__fork/ is not allowed`,
+              }),
+            );
             return;
           }
           return next();
