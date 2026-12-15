@@ -281,6 +281,35 @@ describe("drafts in the chat", () => {
     ]);
   });
 
+  it("hides finished drafts older than the loaded history window while keeping active drafts", () => {
+    const items: Array<DotChatItem> = [dotSays("latest", 2_000_000)];
+    const drafts: Array<DotDraft> = [
+      slackDraft({ id: "d_old_sent", status: "sent", createdAt: 100_000 }),
+      slackDraft({ id: "d_old_discarded", status: "discarded", createdAt: 150_000 }),
+      slackDraft({ id: "d_old_unsent", status: "draft", createdAt: 160_000 }),
+      slackDraft({ id: "d_old_failed", status: "failed", createdAt: 170_000 }),
+      slackDraft({ id: "d_in_window_sent", status: "sent", createdAt: 1_950_000 }),
+    ];
+
+    const partial = withDrafts(items, drafts, { oldestLoadedAt: 1_900_000 });
+    expect(partial.map((item) => item.id)).toEqual([
+      "draft:d_old_unsent",
+      "draft:d_old_failed",
+      "latest",
+      "draft:d_in_window_sent",
+    ]);
+
+    const full = withDrafts(items, drafts, { oldestLoadedAt: null });
+    expect(full.map((item) => item.id)).toEqual([
+      "draft:d_old_sent",
+      "draft:d_old_discarded",
+      "draft:d_old_unsent",
+      "draft:d_old_failed",
+      "latest",
+      "draft:d_in_window_sent",
+    ]);
+  });
+
   it("defaults finished drafts to collapsed and transitions collapse state cleanly", () => {
     expect(isDraftCollapsedByDefault("sent")).toBe(true);
     expect(isDraftCollapsedByDefault("discarded")).toBe(true);

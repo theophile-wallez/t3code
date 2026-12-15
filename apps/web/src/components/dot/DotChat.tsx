@@ -1,8 +1,14 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  shouldShowLoadEarlierControl,
+  threadErrorText,
+  type ThreadHistoryMeta,
+} from "@t3tools/client-runtime/state/threads";
 import { useNavigate } from "@tanstack/react-router";
 import { MessageId, type ChatAttachment, type ServerProviderSkill } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import {
   CheckCheckIcon,
   CheckIcon,
@@ -28,7 +34,9 @@ import {
 import { responseContextRecord } from "../../lib/composerContextRecords";
 import { cn } from "../../lib/utils";
 import { selectMessageImageResources } from "../../session-logic";
-import { useProject } from "../../state/entities";
+import { useProject, useThreadHistory, useThreadStatus } from "../../state/entities";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import ChatMarkdown from "../ChatMarkdown";
 import ChatView from "../ChatView";
@@ -98,6 +106,16 @@ import {
 } from "./dot.logic";
 import { withDrafts, type DotTimelineItem } from "./dotDrafts.logic";
 import { dotTextMatchesQuery } from "./dotFind.logic";
+import {
+  countVisibleDotChatItems,
+  createDotHistoryAutoLoadState,
+  DOT_HISTORY_PREFETCH_MARGIN_PX,
+  dotOldestLoadedAt,
+  isDotHistorySentinelNearTop,
+  transitionDotHistoryAutoLoad,
+  type DotHistoryAutoLoadSnapshot,
+  type DotHistoryAutoLoadState,
+} from "./dotHistory.logic";
 import { useDotStore, type DotIdentity } from "./dotStore";
 import { useDot, useDotFeed, useDotMood, type DotState } from "./useDot";
 import { useDotActions } from "./useDotActions";
@@ -138,6 +156,14 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   const { state, dot } = props;
   const actions = useDotActions();
   const navigate = useNavigate();
+  const threadRef = scopeThreadRef(dot.environmentId, dot.threadId);
+  const threadKey = scopedThreadKey(threadRef);
+  const threadHistory = useThreadHistory(threadRef);
+  const threadStatus = useThreadStatus(threadRef);
+  const loadEarlierThreadHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
+    label: "load earlier thread history",
+    reportFailure: false,
+  });
   const feed = useDotFeed(dot, state.jobs);
   const { mood, unread } = useDotMood(state);
   const project = useProject({ environmentId: dot.environmentId, projectId: dot.projectId });
@@ -165,7 +191,9 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   const draftsEnabled = useForkFeature("pipDrafts");
   const acksEnabled = useForkFeature("pipMessageAcks");
   const drafts = useDotDrafts(draftsEnabled);
-  const timeline = items && draftsEnabled ? withDrafts(items, drafts.drafts ?? []) : items;
+  const oldestLoadedAt = dotOldestLoadedAt(feed, threadHistory.hasMoreHistory);
+  const timeline =
+    items && draftsEnabled ? withDrafts(items, drafts.drafts ?? [], { oldestLoadedAt }) : items;
   const typing = items?.at(-1)?.kind === "typing";
   const reactions = useDotReactions(acksEnabled, state.running || typing);
   const repo = usualRepo(
@@ -201,8 +229,6 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
       void actions.upgrade(dot, state.jobs, state.shell?.modelSelection ?? null);
   }, [outdated, ready, actions, dot, state.jobs, state.shell?.modelSelection]);
 
-  const threadRef = scopeThreadRef(dot.environmentId, dot.threadId);
-  const threadKey = scopedThreadKey(threadRef);
   const expandImage = (preview: ExpandedImagePreview) =>
     openExpandedImagePreview(threadKey, preview, true);
 
@@ -308,7 +334,17 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
     setWaking(false);
   };
 
-  const askedSomething = items?.some((item) => item.kind === "you") ?? false;
+  const askedSomething =
+    (items?.some((item) => item.kind === "you") ?? false) ||
+    threadHistory.hasMoreHistory ||
+    threadHistory.loading;
+
+  const loadEarlierHistory = () => {
+    void loadEarlierThreadHistory({
+      environmentId: dot.environmentId,
+      input: { threadId: dot.threadId },
+    });
+  };
 
   const hue = dotHue(dot.hue);
   const ambientStyle: CSSProperties = {
@@ -380,6 +416,9 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
         liveWorkersEnabled={liveWorkersEnabled}
         items={items}
         timeline={timeline}
+        threadHistory={threadHistory}
+        threadReady={threadStatus === "live"}
+        onLoadEarlierHistory={loadEarlierHistory}
         showMessageAvatars={showMessageAvatars}
         acksEnabled={acksEnabled}
         reactions={reactions}
@@ -468,6 +507,173 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
 
 const JUMP_HIGHLIGHT_MS = 1_400;
 
+export function useDotHistoryAutoLoad(input: {
+  readonly threadKey: string;
+  readonly ready: boolean;
+  readonly feedLoaded: boolean;
+  readonly visibleCount: number;
+  readonly history: ThreadHistoryMeta;
+  readonly scrollContainer: HTMLDivElement | null;
+  readonly sentinel: HTMLDivElement | null;
+  readonly onLoadEarlier: () => void;
+}) {
+  const {
+    threadKey,
+    ready,
+    feedLoaded,
+    visibleCount,
+    history,
+    scrollContainer,
+    sentinel,
+    onLoadEarlier,
+  } = input;
+  const { hasMoreHistory, historyCursor, loading, error } = history;
+  const stateRef = useRef<DotHistoryAutoLoadState>(createDotHistoryAutoLoadState(threadKey));
+  const latestRef = useRef<{
+    snapshot: DotHistoryAutoLoadSnapshot;
+    onLoadEarlier: () => void;
+  }>({
+    snapshot: {
+      threadKey,
+      ready,
+      feedLoaded,
+      visibleCount,
+      hasMoreHistory,
+      historyCursor,
+      loading,
+      error,
+    },
+    onLoadEarlier,
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronizes bounded thread history pagination with T3's external ThreadHistoryController.
+  useEffect(() => {
+    const snapshot: DotHistoryAutoLoadSnapshot = {
+      threadKey,
+      ready,
+      feedLoaded,
+      visibleCount,
+      hasMoreHistory,
+      historyCursor,
+      loading,
+      error,
+    };
+    latestRef.current = { snapshot, onLoadEarlier };
+    const next = transitionDotHistoryAutoLoad(stateRef.current, { type: "sync", snapshot });
+    stateRef.current = next.state;
+    if (next.shouldLoad) {
+      onLoadEarlier();
+    }
+  }, [
+    threadKey,
+    ready,
+    feedLoaded,
+    visibleCount,
+    hasMoreHistory,
+    historyCursor,
+    loading,
+    error,
+    onLoadEarlier,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribes to DOM scroll and IntersectionObserver events on the chat container to prefetch older history near the top.
+  useEffect(() => {
+    if (!scrollContainer || !sentinel || !hasMoreHistory) return;
+    const maybeLoadNearTop = () => {
+      if (!isDotHistorySentinelNearTop(scrollContainer, sentinel, DOT_HISTORY_PREFETCH_MARGIN_PX)) {
+        return;
+      }
+      const latest = latestRef.current;
+      const next = transitionDotHistoryAutoLoad(stateRef.current, {
+        type: "scroll-near-top",
+        snapshot: latest.snapshot,
+      });
+      stateRef.current = next.state;
+      if (next.shouldLoad) {
+        latest.onLoadEarlier();
+      }
+    };
+    scrollContainer.addEventListener("scroll", maybeLoadNearTop, { passive: true });
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            maybeLoadNearTop();
+          }
+        },
+        {
+          root: scrollContainer,
+          rootMargin: `${DOT_HISTORY_PREFETCH_MARGIN_PX}px 0px 0px 0px`,
+          threshold: 0,
+        },
+      );
+      observer.observe(sentinel);
+    }
+    return () => {
+      scrollContainer.removeEventListener("scroll", maybeLoadNearTop);
+      observer?.disconnect();
+    };
+  }, [scrollContainer, sentinel, hasMoreHistory]);
+
+  return () => {
+    const snapshot: DotHistoryAutoLoadSnapshot = {
+      threadKey,
+      ready,
+      feedLoaded,
+      visibleCount,
+      hasMoreHistory,
+      historyCursor,
+      loading,
+      error,
+    };
+    const next = transitionDotHistoryAutoLoad(stateRef.current, { type: "manual-load", snapshot });
+    stateRef.current = next.state;
+    if (next.shouldLoad) {
+      onLoadEarlier();
+    }
+  };
+}
+
+export function DotHistoryControl(props: {
+  readonly history: ThreadHistoryMeta;
+  readonly sentinelRef?: ((node: HTMLDivElement | null) => void) | undefined;
+  readonly onLoadEarlier: () => void;
+}) {
+  const messages = useMessages();
+  if (!shouldShowLoadEarlierControl(props.history)) return null;
+  return (
+    <div data-slot="dot-history-control" className="flex flex-col gap-1.5 pb-2">
+      <div
+        ref={props.sentinelRef}
+        aria-hidden="true"
+        data-slot="dot-history-sentinel"
+        className="h-px w-full shrink-0"
+      />
+      {props.history.hasMoreHistory ? (
+        <button
+          type="button"
+          disabled={props.history.loading}
+          aria-label="Load earlier messages"
+          onClick={props.onLoadEarlier}
+          className="flex w-full cursor-pointer items-center gap-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
+        >
+          <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+          <span className="shrink-0">
+            {props.history.loading ? "Loading earlier messages…" : "Load earlier messages"}
+          </span>
+          <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+        </button>
+      ) : null}
+      {props.history.error !== null ? (
+        <p role="status" className="wrap-anywhere text-center text-xs text-muted-foreground">
+          {threadErrorText(props.history.error, messages)}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function DotConversationArea(props: {
   readonly composerInset: number;
   readonly dot: DotIdentity;
@@ -475,6 +681,9 @@ function DotConversationArea(props: {
   readonly liveWorkersEnabled: boolean;
   readonly items: ReadonlyArray<DotChatItem> | null;
   readonly timeline: ReadonlyArray<DotTimelineItem> | null;
+  readonly threadHistory: ThreadHistoryMeta;
+  readonly threadReady: boolean;
+  readonly onLoadEarlierHistory: () => void;
   readonly showMessageAvatars: boolean;
   readonly acksEnabled: boolean;
   readonly reactions: DotReactionsMap;
@@ -497,8 +706,23 @@ function DotConversationArea(props: {
   readonly askedSomething: boolean;
   readonly onQuickAsk: (ask: string) => void;
 }) {
-  const { dot, items, timeline } = props;
+  const { dot, items, timeline, threadHistory } = props;
   const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(null);
+  const [historySentinel, setHistorySentinel] = useState<HTMLDivElement | null>(null);
+  const threadKey = scopedThreadKey(props.threadRef);
+  const visibleCount = countVisibleDotChatItems(items);
+  const renderedItems = timeline ?? items;
+
+  const triggerManualHistoryLoad = useDotHistoryAutoLoad({
+    threadKey,
+    ready: props.threadReady,
+    feedLoaded: items !== null,
+    visibleCount,
+    history: threadHistory,
+    scrollContainer,
+    sentinel: historySentinel,
+    onLoadEarlier: props.onLoadEarlierHistory,
+  });
 
   const find = useDotFind({
     thread: props.threadRef,
@@ -526,15 +750,30 @@ function DotConversationArea(props: {
         containerRef={registerScrollContainer}
         findHighlights={find.open && find.trimmedQuery.length > 0}
       >
-        {items === null ? (
+        <DotHistoryControl
+          history={threadHistory}
+          sentinelRef={setHistorySentinel}
+          onLoadEarlier={triggerManualHistoryLoad}
+        />
+        {renderedItems === null ? (
           <div className="mx-auto h-10 w-40 animate-pulse rounded-full bg-muted/60" />
-        ) : items.length === 0 ? (
-          <p className="py-16 text-center text-sm text-muted-foreground">
-            Say hi to {dot.name}. Ask anything, or hand over something to look after.
-          </p>
+        ) : renderedItems.length === 0 ? (
+          threadHistory.loading ? (
+            <p className="py-10 text-center text-xs text-muted-foreground">
+              Loading earlier messages…
+            </p>
+          ) : threadHistory.hasMoreHistory ? (
+            <p className="py-10 text-center text-xs text-muted-foreground">
+              Recent background checks were quiet.
+            </p>
+          ) : (
+            <p className="py-16 text-center text-sm text-muted-foreground">
+              Say hi to {dot.name}. Ask anything, or hand over something to look after.
+            </p>
+          )
         ) : (
           <ChatItems
-            items={timeline ?? items}
+            items={renderedItems}
             dot={dot}
             showAvatars={props.showMessageAvatars}
             acksEnabled={props.acksEnabled}

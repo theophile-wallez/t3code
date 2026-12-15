@@ -39,6 +39,16 @@ export function draftBodyPreview(body: string): string | null {
 /** A reply finishing this soon after a draft was written is the one that introduces it. */
 const INTRODUCED_WITHIN_MS = 10 * 60_000;
 
+export interface WithDraftsOptions {
+  /**
+   * Earliest loaded thread-run timestamp while older history pages remain unloaded. Finished
+   * (`sent` / `discarded`) drafts older than this floor stay hidden until their era is loaded, so
+   * they don't clump above the newest message and look like missing chat history. Active drafts
+   * (`draft` / `sending` / `failed`) always remain visible.
+   */
+  readonly oldestLoadedAt?: number | null | undefined;
+}
+
 /**
  * Drafts woven into the chat. The dot writes a draft mid-run and says what it's for when the run
  * ends, so a draft goes right after that reply; otherwise where its time puts it. The typing
@@ -47,9 +57,18 @@ const INTRODUCED_WITHIN_MS = 10 * 60_000;
 export function withDrafts(
   items: ReadonlyArray<DotChatItem>,
   drafts: ReadonlyArray<DotDraft>,
+  options?: WithDraftsOptions,
 ): Array<DotTimelineItem> {
+  const oldestLoadedAt = options?.oldestLoadedAt ?? null;
   const after = new Map<number, Array<DotDraftItem>>();
   for (const draft of drafts) {
+    if (
+      oldestLoadedAt !== null &&
+      isDraftCollapsedByDefault(draft.status) &&
+      draft.createdAt < oldestLoadedAt
+    ) {
+      continue;
+    }
     const item: DotDraftItem = {
       kind: "draft",
       id: `draft:${draft.id}`,
