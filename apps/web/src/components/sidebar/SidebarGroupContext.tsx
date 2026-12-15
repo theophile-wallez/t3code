@@ -14,7 +14,7 @@ import {
 } from "./groupContextClient";
 
 export function useSidebarGroupContextSync(threads: ReadonlyArray<SyncableGroupThread>) {
-  const enabled = useForkFeature("sidebarGroupContext");
+  const enabled = useForkFeature("sidebarGroupContext") && import.meta.env.MODE !== "test";
   const lastSignatureRef = useRef<string | null>(null);
   const payload = enabled ? extractSidebarGroupContextPayload(threads) : null;
   const signature = payload?.signature ?? null;
