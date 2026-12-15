@@ -16,7 +16,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
   slug: string;
   name: string;
+  disambiguator?: string | undefined;
   subProvider?: string | undefined;
+  providerSubtitle?: string | undefined;
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
@@ -37,11 +39,15 @@ export const ModelListRow = memo(function ModelListRow(props: {
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
-  const model = {
+  const displayName = getDisplayModelName({
     slug: props.slug,
     name: props.name,
     subProvider: props.subProvider,
-  };
+  });
+  const fullModelLabel = props.disambiguator
+    ? `${displayName} (${props.disambiguator})`
+    : displayName;
+  const subtitle = props.providerSubtitle ?? props.subProvider;
 
   const row = (
     <ComboboxItem
@@ -70,24 +76,39 @@ export const ModelListRow = memo(function ModelListRow(props: {
         iconClassName="size-4"
         indicatorBackground="var(--popover)"
       />
-      <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <div
-          className="min-w-0 truncate text-sm font-normal leading-snug"
-          // Names the row in full on hover only when it is cut off.
-          onPointerEnter={(event) => {
-            const name = event.currentTarget;
-            name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
-          }}
-        >
-          {getDisplayModelName(model)}
-          {/* The logo is decorative, so name the provider for screen readers. */}
-          <span className="sr-only">, {props.providerDisplayName}</span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-left">
+        <div className="flex min-w-0 max-w-full items-center gap-1.5">
+          <div
+            className="min-w-0 break-words text-sm font-normal leading-snug line-clamp-2"
+            // Names the row in full on hover only when it is clipped past two lines.
+            onPointerEnter={(event) => {
+              const name = event.currentTarget;
+              const clipped =
+                name.scrollHeight > name.clientHeight || name.scrollWidth > name.clientWidth;
+              name.title = clipped ? fullModelLabel : "";
+            }}
+          >
+            {displayName}
+            {props.disambiguator ? (
+              <span className="text-muted-foreground"> ({props.disambiguator})</span>
+            ) : null}
+            {/* The logo is decorative, so name the provider for screen readers. */}
+            <span className="sr-only">, {props.providerDisplayName}</span>
+          </div>
+          {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         </div>
-        {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
-        {props.subProvider ? (
-          <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
-            {props.subProvider}
-          </span>
+        {subtitle ? (
+          <SharedTooltipTrigger
+            render={
+              <span className="min-w-0 max-w-full truncate text-xs leading-snug text-muted-foreground/70" />
+            }
+            label={subtitle}
+            side="top"
+            align="start"
+            disabled={Boolean(props.disabledReason)}
+          >
+            {subtitle}
+          </SharedTooltipTrigger>
         ) : null}
         {props.showNewBadge ? (
           <span
