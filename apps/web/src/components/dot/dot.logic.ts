@@ -1,5 +1,9 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
-import { linearKeyMatches } from "../references/references.logic";
+import {
+  hasPullRequestPreviewHash,
+  linearKeyMatches,
+  stripPullRequestPreviewHash,
+} from "../references/references.logic";
 import { isBeforeAfterPair } from "../media/imageCompare.logic";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
@@ -1228,6 +1232,8 @@ export type DotSegment =
       readonly url: string;
       readonly repo: string;
       readonly number: number;
+      /** True when the link carried `#dot-preview` (or `#preview`) to opt into an inline showcase card. */
+      readonly preview?: boolean;
     }
   | { readonly kind: "linear"; readonly id: string; readonly url: string | null }
   /** Something attached from T3's composer: a reply, a file, a terminal selection… */
@@ -1293,13 +1299,22 @@ function pushLinkSegment(target: Array<DotSegment>, label: string, url: string) 
   const pull = PULL_REQUEST.exec(url);
   const issue = LINEAR_ISSUE.exec(url);
   const thread = parseThreadLinkHref(url);
+  const cleanPrUrl = pull ? stripPullRequestPreviewHash(url) : url;
+  const preview = pull ? hasPullRequestPreviewHash(url) : false;
   target.push(
     url.startsWith("t3-context:")
       ? { kind: "context", label, url }
       : thread
         ? { kind: "thread", label: label === url ? null : label, url, link: thread }
         : pull
-          ? { kind: "pr", label, url, repo: pull[1] ?? "", number: Number(pull[2]) }
+          ? {
+              kind: "pr",
+              label,
+              url: cleanPrUrl,
+              repo: pull[1] ?? "",
+              number: Number(pull[2]),
+              ...(preview ? { preview: true } : {}),
+            }
           : issue && (label === url || label === issue[1])
             ? { kind: "linear", id: issue[1] ?? "", url }
             : { kind: "link", label, url },

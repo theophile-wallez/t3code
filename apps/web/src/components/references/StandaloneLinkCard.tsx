@@ -335,7 +335,7 @@ function PullRequestStandaloneCard(props: {
               event.stopPropagation();
               onImageExpand(buildPrExpandedImagePreview(media.images, 0, item.url));
             }}
-            className="block max-h-44 w-full cursor-zoom-in object-cover transition-transform duration-200 ease-out group-hover/link-card:scale-[1.015] motion-reduce:transition-none"
+            className="block max-h-36 w-full cursor-zoom-in object-cover transition-transform duration-200 ease-out group-hover/link-card:scale-[1.015] motion-reduce:transition-none"
           />
           {media.totalImages > 1 ? (
             <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-3xs font-medium tabular-nums text-white backdrop-blur-xs">
