@@ -67,7 +67,16 @@ stop its polling, and wrap a page route in `forkFeaturePage(id, Page)`. Backgrou
 
 ## Local configuration
 
-Org-specific and personal integration settings (GitHub org filter, CI/lgtm check names, team aliases, Slack workspace URL & review channels, Linear workspace slug & team keys, and optional MCP connectors gateway) live outside git in `~/.t3-dots/fork-config.json` (mode `0600`). Copy `fork-config.example.json` to `~/.t3-dots/fork-config.json` and edit it for your setup; when absent, every integration falls back to empty defaults with no errors. The Vite dev server exposes the browser-safe subset at `/__fork/config.json` (connector helper paths stay server-side).
+Org-specific and personal integration settings (GitHub org filter, CI/lgtm check names, team aliases, Slack workspace URL & review channels, Linear workspace slug & team keys, shared group context folder, and optional MCP connectors gateway) live outside git in `~/.t3-dots/fork-config.json` (mode `0600`). Copy `fork-config.example.json` to `~/.t3-dots/fork-config.json` and edit it for your setup; when absent, every integration falls back to empty defaults with no errors. The Vite dev server exposes the browser-safe subset at `/__fork/config.json` (connector helper paths stay server-side).
+
+## Shared group context (Obsidian-ready folders + Claude Code hook)
+
+When the **Shared group context** fork feature (`sidebarGroupContext`) is on, each active T3 sidebar thread group gets an Obsidian-ready Markdown folder under `~/Documents/T3 Groups/<sanitized-group-name>/` (configurable via `groupContext.baseDir` and `groupContext.obsidianVaultName` in `~/.t3-dots/fork-config.json`):
+
+- `CONTEXT.md` is created once from a starter template and never overwritten. Treat it as a concise (~60–100 line) index linking topic files (`[[notes]]`, `[[decisions]]`, etc.) so parallel threads in the same group do not clobber each other.
+- `<baseDir>/.t3-groups.json` maps `groupId -> folderName` so renaming a sidebar group renames its folder cleanly without losing files; deleting or ungrouping a group never deletes files on disk.
+- Each sidebar group's `⋯` / right-click menu offers **Open in Obsidian** and **Open context folder** (served by `POST /__fork/group-context/open`).
+- **Turn injection without cluttering chat bubbles:** install `apps/web/vite/t3GroupContextHook.sh` at `~/.claude/hooks/t3-group-context.sh` and register it on `UserPromptSubmit` and `SessionStart` in `~/.claude/settings.json`. On each prompt (UI-typed, thread moved between groups, or MCP-launched via `t3_thread_launch` / `t3_thread_send`), the hook queries `GET /__fork/group-context/resolve?threadId=$T3CODE_THREAD_ID` (which resolves the thread's current group read-only from T3's `statev2.sqlite` projection with a frontend-synced fallback) and returns `hookSpecificOutput.additionalContext` only when the group or its files' fingerprint changed (or after `compact`). The hook fails open (`exit 0`) when the frontend is offline, when the feature switch is off, or in non-T3 sessions.
 
 ## Keep it in sync with upstream
 

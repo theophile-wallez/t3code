@@ -128,6 +128,13 @@ export const FORK_FEATURES = [
       "Threads under a group use their section's row design, instead of T3's compact outline rows.",
   },
   {
+    id: "sidebarGroupContext",
+    group: "sidebar",
+    title: "Shared group context",
+    description:
+      "Keep an Obsidian-ready Markdown folder for each thread group and inject its CONTEXT.md into threads in that group.",
+  },
+  {
     id: "board",
     group: "board",
     title: "Board",

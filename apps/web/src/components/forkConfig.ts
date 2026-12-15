@@ -27,6 +27,10 @@ export const DEFAULT_FORK_CLIENT_CONFIG: ForkClientConfig = {
     workspaceSlug: "",
     teamKeys: [],
   },
+  groupContext: {
+    baseDir: "~/Documents/T3 Groups",
+    obsidianVaultName: "",
+  },
 };
 
 export interface ForkConfigState {
@@ -63,6 +67,16 @@ function readCachedConfig(): ForkClientConfig | null {
         workspaceSlug:
           typeof parsed.linear?.workspaceSlug === "string" ? parsed.linear.workspaceSlug : "",
         teamKeys: Array.isArray(parsed.linear?.teamKeys) ? parsed.linear.teamKeys : [],
+      },
+      groupContext: {
+        baseDir:
+          typeof parsed.groupContext?.baseDir === "string" && parsed.groupContext.baseDir.trim()
+            ? parsed.groupContext.baseDir.trim()
+            : "~/Documents/T3 Groups",
+        obsidianVaultName:
+          typeof parsed.groupContext?.obsidianVaultName === "string"
+            ? parsed.groupContext.obsidianVaultName.trim()
+            : "",
       },
     };
   } catch {
@@ -120,7 +134,7 @@ export async function refreshForkConfig(force = false): Promise<void> {
 }
 
 export async function saveForkConfig(
-  patch: Partial<Pick<ForkClientConfig, "github" | "slack" | "linear">>,
+  patch: Partial<Pick<ForkClientConfig, "github" | "slack" | "linear" | "groupContext">>,
 ): Promise<ForkClientConfig> {
   const response = await forkPost(ENDPOINT, patch);
   if (!response.ok) {
