@@ -56,7 +56,8 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
-import { type SetStateAction, useLayoutEffect, useRef } from "react";
+import { type SetStateAction, use, useLayoutEffect, useRef } from "react";
+import { ForkComposerReplyContext } from "./followUpBehaviorOverride";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -438,6 +439,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const refreshLocalStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
+  const forkComposerReply = use(ForkComposerReplyContext);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const sendToMultipleModels = useMultipleModelSend({
@@ -901,7 +903,24 @@ export function useComposerSend(input: ComposerSendInput) {
       : promptAtSend;
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
-    const promptForSend = withReplyReference(draftPrompt, replyTo);
+    const hasForkReplyContent =
+      draftPrompt.trim().length > 0 ||
+      composerImages.length > 0 ||
+      composerFiles.length > 0 ||
+      composerTerminalContexts.length > 0 ||
+      composerPreviewAnnotations.length > 0 ||
+      composerReviewComments.length > 0 ||
+      composerThreadContexts.length > 0 ||
+      composerEnvironmentContexts.length > 0;
+    const applyForkReply =
+      forkComposerReply !== null &&
+      !queuedRunEdit.isEditing &&
+      replyTo === null &&
+      hasForkReplyContent;
+    const promptWithForkReply = applyForkReply
+      ? forkComposerReply.formatPrompt(draftPrompt)
+      : draftPrompt;
+    const promptForSend = withReplyReference(promptWithForkReply, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
@@ -1024,7 +1043,8 @@ export function useComposerSend(input: ComposerSendInput) {
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
-      replyTo === null;
+      replyTo === null &&
+      forkComposerReply === null;
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
       armFreshSession(routeThreadKey);
       clearComposerDraftContent(composerDraftTarget);
@@ -1596,6 +1616,9 @@ export function useComposerSend(input: ComposerSendInput) {
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: turnAttachmentsPromise });
+    if (applyForkReply) {
+      forkComposerReply.consume();
+    }
     // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
       promptRef.current = "";

@@ -411,7 +411,11 @@ import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
-import { ComposerDictationOff, FollowUpBehaviorOverride } from "./followUpBehaviorOverride";
+import {
+  ComposerDictationOff,
+  FollowUpBehaviorOverride,
+  ForkComposerReplyContext,
+} from "./followUpBehaviorOverride";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
@@ -1618,6 +1622,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isComposerApprovalState = activePendingApproval !== null;
   const followUpOverride = use(FollowUpBehaviorOverride);
   const forkDictationOff = use(ComposerDictationOff);
+  const forkComposerReply = use(ForkComposerReplyContext);
   const promptTodoEnabled = useForkFeature("composerPromptTodo");
   // A send declines the approvals shown here to redirect the agent, so it steers the waiting
   // turn instead of queueing behind it. Approvals the typing guard holds stay unseen and pending.
@@ -3505,7 +3510,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const commandRunsLocally = composerRunsDraftLocally({
     text: prompt,
     commandText: composerSendState.trimmedPrompt,
-    holdsOnlyText: holdsNoAttachedContext && replyTo === null,
+    holdsOnlyText: holdsNoAttachedContext && replyTo === null && forkComposerReply === null,
     sideChat: props.sideChatAvailable === true || (props.sideChatDisabledReason ?? null) !== null,
     usageLimits:
       props.onUsageLimitsCommand !== undefined && !composerDraftHasNonPromptContent(composerDraft),
@@ -3553,7 +3558,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }),
         },
       ]
-    : [];
+    : forkComposerReply
+      ? [forkComposerReply.bannerItem]
+      : [];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
       ? [...props.bannerItems, ...replyBannerItems]

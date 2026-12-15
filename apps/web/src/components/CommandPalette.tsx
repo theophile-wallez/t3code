@@ -92,6 +92,7 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { useDotStore } from "./dot/dotStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -937,9 +938,15 @@ function OpenCommandPaletteDialog(props: {
 
   const { projectByKey } = useProjectLookups();
 
+  const dot = useDotStore((state) => state.dot);
+  const dotFindThreadKey =
+    pathname === "/dot" && dot
+      ? scopedThreadKey(scopeThreadRef(dot.environmentId, dot.threadId))
+      : null;
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
+  const findTargetThreadKey = activeThreadKey ?? dotFindThreadKey;
   const previewPanelThreadRef = activeThread
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
     : activeDraftThread
@@ -949,6 +956,7 @@ function OpenCommandPaletteDialog(props: {
     (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
   );
   const supportsThreadFind =
+    dotFindThreadKey !== null ||
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)
       ?.serverConfig?.threadFind === true;
   const currentProjectEnvironmentId =
@@ -1712,7 +1720,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThreadKey !== null && supportsThreadFind) {
+  if (findTargetThreadKey !== null && supportsThreadFind) {
     actionItems.push({
       kind: "action",
       value: "find-current-thread",
@@ -1721,7 +1729,7 @@ function OpenCommandPaletteDialog(props: {
       icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.find",
       run: async () => {
-        openThreadFind(activeThreadKey);
+        openThreadFind(findTargetThreadKey);
       },
     });
   }
@@ -3282,11 +3290,11 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     // ChatView ignores shortcuts while the palette is open, so intercept find here.
-    if (command === "chat.find" && activeThreadKey !== null && !event.nativeEvent.isComposing) {
+    if (command === "chat.find" && findTargetThreadKey !== null && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
-      if (supportsThreadFind) openThreadFind(activeThreadKey);
+      if (supportsThreadFind) openThreadFind(findTargetThreadKey);
       else
         toastManager.add({
           id: "thread-find-unavailable",

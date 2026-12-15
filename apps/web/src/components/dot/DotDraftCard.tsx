@@ -33,6 +33,7 @@ import {
   isDraftCollapsedByDefault,
   nextDraftCollapsedState,
 } from "./dotDrafts.logic";
+import { dotTextMatchesQuery } from "./dotFind.logic";
 
 const POLL_MS = 4_000;
 const SAVE_AFTER_MS = 800;
@@ -107,6 +108,7 @@ export function DotDraftCard(props: {
   readonly environmentId: EnvironmentId;
   readonly dotThreadId: ThreadId;
   readonly avatarGutter?: boolean;
+  readonly findQuery?: string | undefined;
   readonly onChange: (draft: DotDraft) => void;
 }) {
   const { draft, onChange } = props;
@@ -118,6 +120,7 @@ export function DotDraftCard(props: {
   const [busy, setBusy] = useState<"send" | "discard" | "restore" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const pendingSave = useRef<{ timer: number; body: string } | null>(null);
+  const hiddenFoldRef = useRef<HTMLDivElement | null>(null);
   // The dot rewrote it: take its new text, unless I'm in the middle of my own edit.
   if (draft.body !== seenBody) {
     setSeenBody(draft.body);
@@ -190,6 +193,20 @@ export function DotDraftCard(props: {
   const Icon = draft.destination.kind === "slack" ? SlackIcon : GithubIcon;
   const error = problem ?? (draft.status === "failed" ? draft.error : null);
   const fromElsewhere = draft.threadId !== null && draft.threadId !== props.dotThreadId;
+  const mountHiddenBody =
+    collapsed &&
+    !editable &&
+    Boolean(props.findQuery) &&
+    dotTextMatchesQuery(draft.body, props.findQuery ?? "");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to DOM beforematch events dispatched by in-chat find to expand collapsed draft bodies on navigation
+  useEffect(() => {
+    const fold = hiddenFoldRef.current;
+    if (!fold || !mountHiddenBody) return;
+    const onBeforeMatch = () => setCollapsed(false);
+    fold.addEventListener("beforematch", onBeforeMatch);
+    return () => fold.removeEventListener("beforematch", onBeforeMatch);
+  }, [mountHiddenBody]);
 
   return (
     <div
@@ -210,11 +227,20 @@ export function DotDraftCard(props: {
         <div className="flex min-h-8.5 min-w-0 items-center gap-1.5 px-2.5 py-1.5 transition-colors hover:bg-accent/30">
           <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
             <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground">
+            <span
+              data-thread-find-text="true"
+              className="min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground"
+            >
               {action} <span className="font-medium text-foreground">{name}</span>
               {title ? <span> · {title}</span> : null}
               {collapsed && preview ? (
-                <span className="text-muted-foreground/70"> · {preview}</span>
+                <span
+                  data-thread-find-ignore={mountHiddenBody ? "" : undefined}
+                  className="text-muted-foreground/70"
+                >
+                  {" "}
+                  · {preview}
+                </span>
               ) : null}
             </span>
             <DraftStatus status={status} />
@@ -292,6 +318,7 @@ export function DotDraftCard(props: {
               />
             ) : (
               <p
+                data-thread-find-text="true"
                 className={cn(
                   "min-w-0 rounded-lg bg-foreground/4 px-3 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]",
                   status === "discarded" && "line-through decoration-muted-foreground/40",
@@ -302,7 +329,10 @@ export function DotDraftCard(props: {
             )}
 
             {error ? (
-              <p className="flex items-start gap-1.5 text-xs text-destructive-foreground">
+              <p
+                data-thread-find-text="true"
+                className="flex items-start gap-1.5 text-xs text-destructive-foreground"
+              >
                 <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
                 <span className="min-w-0 break-words [overflow-wrap:anywhere]">{error}</span>
               </p>
@@ -345,6 +375,11 @@ export function DotDraftCard(props: {
           </div>
         </CollapsiblePanel>
       </Collapsible>
+      {mountHiddenBody ? (
+        <div ref={hiddenFoldRef} hidden data-thread-find-fold="">
+          <p data-thread-find-text="true">{draft.body}</p>
+        </div>
+      ) : null}
     </div>
   );
 }
