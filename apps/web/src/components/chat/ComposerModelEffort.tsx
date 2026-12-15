@@ -568,9 +568,14 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
                 : gt({ context: "heading for reasoning effort levels" })`Effort`)}
           </span>
           {visibility?.modelIsUnavailable ? null : (
-            <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
+            <SharedTooltipTrigger
+              render={<span className="ms-auto min-w-0 truncate text-muted-foreground text-xs" />}
+              label={picker.modelLabel}
+              side="top"
+              align="end"
+            >
               {picker.modelLabel}
-            </span>
+            </SharedTooltipTrigger>
           )}
         </div>
       </div>
