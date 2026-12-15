@@ -33,6 +33,8 @@ export const ON_ACCENT_MICRO_PR_CHIP_CLASS_NAME =
   "mx-px inline-flex h-4.5 shrink-0 items-center gap-1 rounded-full bg-primary-foreground/15 pr-1.5 pl-1 align-middle font-mono text-2xs font-medium tabular-nums text-primary-foreground no-underline ring-1 ring-primary-foreground/25 transition-colors hover:bg-primary-foreground/25 hover:no-underline hover:ring-primary-foreground/40";
 export const ON_ACCENT_THREAD_CHIP_CLASS_NAME =
   "mx-0.5 inline-flex h-4.5 max-w-[min(16rem,calc(100vw-3rem))] items-center rounded-full bg-primary-foreground/15 px-2 align-middle text-xs font-medium text-primary-foreground ring-1 ring-primary-foreground/25 transition-colors hover:bg-primary-foreground/25 hover:ring-primary-foreground/40 [--context-chip-message-ink:currentColor]";
+export const ON_ACCENT_SKILL_CHIP_CLASS_NAME =
+  "mx-0.5 inline-flex h-4.5 max-w-[min(16rem,calc(100vw-3rem))] items-center rounded-full bg-primary-foreground/15 pr-2 pl-1.5 align-middle text-xs font-medium text-primary-foreground ring-1 ring-primary-foreground/25 transition-colors hover:bg-primary-foreground/25 hover:ring-primary-foreground/40 [--context-chip-message-ink:currentColor]";
 export const COMPACT_CHIP_CLASS_NAME =
   "inline-flex max-w-[min(16rem,calc(100vw-3rem))] items-center gap-1 align-bottom font-semibold text-foreground hover:underline";
 

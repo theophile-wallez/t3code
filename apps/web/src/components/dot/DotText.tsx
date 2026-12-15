@@ -1,9 +1,13 @@
 /* oxlint-disable t3code/no-untranslated-copy -- fork-only Pip UI, English only */
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
 import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import type { ServerProviderSkill } from "@t3tools/contracts";
+import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
+import { formatProviderSkillDisplayName, matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { createContext, useContext, type ReactNode } from "react";
 
 import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
+import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
   ChatMarkdownAssetImage,
@@ -16,6 +20,12 @@ import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
 import { MarkdownExternalLinkContent } from "../chat/MarkdownExternalLink";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
+import {
+  SkillChipIcon,
+  SkillChipPopover,
+  skillInstructionsOpener,
+  skillPopoverDescription,
+} from "../chat/SkillInlineText";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { ImageCompareSlider, type CompareImageInput } from "../media/ImageCompareSlider";
 import { pairBeforeAfterImages } from "../media/imageCompare.logic";
@@ -32,6 +42,7 @@ import {
   MICRO_PR_CHIP_CLASS_NAME,
   ON_ACCENT_CHIP_CLASS_NAME,
   ON_ACCENT_MICRO_PR_CHIP_CLASS_NAME,
+  ON_ACCENT_SKILL_CHIP_CLASS_NAME,
   ON_ACCENT_THREAD_CHIP_CLASS_NAME,
   LinearIssueChipFace,
   PullRequestChipFace,
@@ -51,9 +62,13 @@ import {
   type DotSegment,
 } from "./dot.logic";
 
+const EMPTY_DOT_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
+
 /** Pip's words as plain text, with links, and pull requests as chips that show their CI. */
 /** The repo a chat's bare `#123`s belong to, from the PR links it has. */
 export const DotRepoContext = createContext<string | null>(null);
+/** Active provider skills for turning `$skill` mentions into interactive skill chips. */
+export const DotSkillsContext = createContext<ReadonlyArray<ServerProviderSkill>>(EMPTY_DOT_SKILLS);
 
 export type DotTextTone = "default" | "user";
 
@@ -191,13 +206,14 @@ function DotSegmentsView(props: {
         props.compact ? undefined : "whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
       }
     >
-      {keyed(props.segments).map(({ key, segment }) => (
+      {keyed(props.segments).map(({ key, segment }, index) => (
         <DotSegmentView
           key={key}
           segment={segment}
           compact={props.compact}
           compactPullRequests={props.compactPullRequests}
           onAccent={onAccent}
+          startsAfterSegment={index > 0}
         />
       ))}
     </span>
@@ -226,9 +242,21 @@ function DotSegmentView(props: {
   readonly compact: boolean;
   readonly compactPullRequests: boolean;
   readonly onAccent: boolean;
+  readonly startsAfterSegment: boolean;
 }) {
   const { segment, onAccent } = props;
-  if (segment.kind === "text") return segment.text;
+  const skills = useContext(DotSkillsContext);
+  if (segment.kind === "text") {
+    return (
+      <DotInlineSkillText
+        text={segment.text}
+        skills={skills}
+        compact={props.compact}
+        onAccent={onAccent}
+        startsAfterSegment={props.startsAfterSegment}
+      />
+    );
+  }
   if (segment.kind === "image" || segment.kind === "video" || segment.kind === "audio") {
     return (
       <span className="rounded-md bg-current/10 px-1.5 py-px font-medium">
@@ -250,6 +278,22 @@ function DotSegmentView(props: {
   if (segment.kind === "thread")
     return <DotThreadChip segment={segment} compact={props.compact} onAccent={onAccent} />;
   if (segment.kind === "context") {
+    const contextRef = parseComposerContextHref(segment.url);
+    if (contextRef?.kind === "skill") {
+      const rawName = segment.label.startsWith("$") ? segment.label.slice(1) : segment.label;
+      const skill = skills.find((candidate) => candidate.name === rawName);
+      return (
+        <DotSkillChip
+          label={skill ? formatProviderSkillDisplayName(skill) : rawName || segment.label}
+          description={skill ? skillPopoverDescription(skill) : null}
+          copyMarkdown={segment.label}
+          skillPath={skill?.path}
+          compact={props.compact}
+          onAccent={onAccent}
+          flushStart={!props.startsAfterSegment}
+        />
+      );
+    }
     return (
       <span className="rounded-md bg-current/12 px-1.5 py-px font-medium">{segment.label}</span>
     );
@@ -480,6 +524,99 @@ function DotBubbleMedia(props: {
         </figcaption>
       ) : null}
     </figure>
+  );
+}
+
+/** Inline `$skill` mentions matched against the active provider's skill catalog, as in regular threads. */
+function DotInlineSkillText(props: {
+  readonly text: string;
+  readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly compact: boolean;
+  readonly onAccent: boolean;
+  readonly startsAfterSegment: boolean;
+}) {
+  if (props.skills.length === 0) return props.text;
+  const nodes: Array<ReactNode> = [];
+  let cursor = 0;
+  for (const { start, end, skill, rawText } of matchInlineSkills(props.text, props.skills)) {
+    // A token glued right onto a preceding link or chip (`[docs](url)$video`) has no leading boundary.
+    if (props.startsAfterSegment && start === 0) continue;
+    if (start < cursor) continue;
+    if (start > cursor) {
+      nodes.push(props.text.slice(cursor, start));
+    }
+    const flushStart =
+      (!props.startsAfterSegment && start === 0) || props.text.charAt(start - 1) === "\n";
+    nodes.push(
+      <DotSkillChip
+        key={`${start}:${skill.name}`}
+        label={formatProviderSkillDisplayName(skill)}
+        description={skillPopoverDescription(skill)}
+        copyMarkdown={rawText}
+        skillPath={skill.path}
+        compact={props.compact}
+        onAccent={props.onAccent}
+        flushStart={flushStart}
+      />,
+    );
+    cursor = end;
+  }
+  if (nodes.length === 0) return props.text;
+  if (cursor < props.text.length) {
+    nodes.push(props.text.slice(cursor));
+  }
+  return <>{nodes}</>;
+}
+
+function DotSkillChip(props: {
+  readonly label: string;
+  readonly description: string | null;
+  readonly copyMarkdown: string;
+  readonly skillPath: string | undefined;
+  readonly compact: boolean;
+  readonly onAccent: boolean;
+  readonly flushStart?: boolean;
+}) {
+  const thread = useReferenceThread();
+  if (props.compact) {
+    return (
+      <span
+        data-skill-chip=""
+        data-chip-tone="compact"
+        data-markdown-copy={props.copyMarkdown}
+        className="inline-flex max-w-full items-center gap-[0.2em] align-baseline font-medium text-foreground [&_svg]:block [&_svg]:size-[1em] [&_svg]:shrink-0"
+      >
+        <SkillChipIcon />
+        <span className="truncate">{props.label}</span>
+      </span>
+    );
+  }
+  const chip = (
+    <SkillChipPopover
+      label={props.label}
+      description={props.description}
+      copyMarkdown={props.copyMarkdown}
+      onViewInstructions={skillInstructionsOpener(
+        thread,
+        props.skillPath ? { path: props.skillPath } : undefined,
+      )}
+    />
+  );
+  if (props.onAccent) {
+    return (
+      <span
+        data-skill-chip=""
+        data-chip-tone="on-accent"
+        className={cn(ON_ACCENT_SKILL_CHIP_CLASS_NAME, props.flushStart && "ml-0")}
+      >
+        {chip}
+      </span>
+    );
+  }
+  return (
+    <span data-skill-chip="" data-chip-tone="default" className="contents">
+      {chip}
+    </span>
   );
 }
 
