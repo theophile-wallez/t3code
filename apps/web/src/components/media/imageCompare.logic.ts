@@ -3,6 +3,10 @@ import type { Element, ElementContent, Root, RootContent } from "hast";
 
 const BEFORE_ALT = /^before(?:\s*[:—–-]\s*|\s+|$)(.*)$/i;
 const AFTER_ALT = /^after(?:\s*[:—–-]\s*|\s+|$)(.*)$/i;
+const BEFORE_SUFFIX_ALT = /^(.+?)(?:\s*[:—–-]\s*|\s+)before$/i;
+const AFTER_SUFFIX_ALT = /^(.+?)(?:\s*[:—–-]\s*|\s+)after$/i;
+const COMBINED_BEFORE_AFTER_ALT =
+  /\bbefore\b[\s\S]{0,16}(?:\b(?:vs\.?|versus|and)\b|[/→]|->)[\s\S]{0,16}\bafter\b/i;
 
 export interface ParsedCompareAlt {
   readonly role: "before" | "after";
@@ -17,6 +21,7 @@ function unwrapParens(text: string): string {
 
 export function parseCompareAlt(alt: string): ParsedCompareAlt | null {
   const trimmed = alt.trim();
+  if (!trimmed || COMBINED_BEFORE_AFTER_ALT.test(trimmed)) return null;
   const before = BEFORE_ALT.exec(trimmed);
   if (before) {
     return { role: "before", subject: unwrapParens(before[1]?.trim() ?? "") };
@@ -24,6 +29,14 @@ export function parseCompareAlt(alt: string): ParsedCompareAlt | null {
   const after = AFTER_ALT.exec(trimmed);
   if (after) {
     return { role: "after", subject: unwrapParens(after[1]?.trim() ?? "") };
+  }
+  const beforeSuffix = BEFORE_SUFFIX_ALT.exec(trimmed);
+  if (beforeSuffix) {
+    return { role: "before", subject: unwrapParens(beforeSuffix[1]?.trim() ?? "") };
+  }
+  const afterSuffix = AFTER_SUFFIX_ALT.exec(trimmed);
+  if (afterSuffix) {
+    return { role: "after", subject: unwrapParens(afterSuffix[1]?.trim() ?? "") };
   }
   return null;
 }

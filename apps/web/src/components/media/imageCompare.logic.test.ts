@@ -35,6 +35,16 @@ describe("imageCompare.logic", () => {
     expect(parseCompareAlt("After — dark mode")).toEqual({ role: "after", subject: "dark mode" });
     expect(parseCompareAlt("After (dark mode)")).toEqual({ role: "after", subject: "dark mode" });
     expect(parseCompareAlt("Before dark mode")).toEqual({ role: "before", subject: "dark mode" });
+    expect(parseCompareAlt("Delete group before")).toEqual({
+      role: "before",
+      subject: "Delete group",
+    });
+    expect(parseCompareAlt("Delete group after")).toEqual({
+      role: "after",
+      subject: "Delete group",
+    });
+    expect(parseCompareAlt("Before vs. after")).toBeNull();
+    expect(parseCompareAlt("Letter avatars dark mode before vs. after")).toBeNull();
     expect(parseCompareAlt("Beforehand")).toBeNull();
     expect(parseCompareAlt("Aftermath")).toBeNull();
     expect(parseCompareAlt("Dark mode")).toBeNull();
