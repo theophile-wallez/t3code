@@ -34,6 +34,10 @@ export interface ForkConfig {
     readonly workspaceSlug: string;
     readonly teamKeys: ReadonlyArray<string>;
   };
+  readonly groupContext: {
+    readonly baseDir: string;
+    readonly obsidianVaultName: string;
+  };
 }
 
 /** Browser-safe subset served on `/__fork/config.json`; gateway paths stay server-side. */
@@ -44,7 +48,10 @@ export interface ForkClientConfig {
   readonly github: ForkConfig["github"];
   readonly slack: ForkConfig["slack"];
   readonly linear: ForkConfig["linear"];
+  readonly groupContext: ForkConfig["groupContext"];
 }
+
+export const DEFAULT_GROUP_CONTEXT_DIR = "~/Documents/T3 Groups";
 
 export const DEFAULT_FORK_CONFIG: ForkConfig = {
   connectors: {
@@ -64,6 +71,10 @@ export const DEFAULT_FORK_CONFIG: ForkConfig = {
   linear: {
     workspaceSlug: "",
     teamKeys: [],
+  },
+  groupContext: {
+    baseDir: DEFAULT_GROUP_CONTEXT_DIR,
+    obsidianVaultName: "",
   },
 };
 
@@ -95,6 +106,7 @@ export function sanitizeForkConfig(raw: unknown): ForkConfig {
   const github = asRecord(root.github);
   const slack = asRecord(root.slack);
   const linear = asRecord(root.linear);
+  const groupContext = asRecord(root.groupContext);
 
   const orgs = Array.isArray(github.orgs)
     ? [
@@ -142,6 +154,13 @@ export function sanitizeForkConfig(raw: unknown): ForkConfig {
       ]
     : [];
 
+  const groupContextBaseDirRaw = cleanString(groupContext.baseDir);
+  const groupContextBaseDir =
+    groupContextBaseDirRaw.length > 0 && !groupContextBaseDirRaw.includes("\0")
+      ? groupContextBaseDirRaw
+      : DEFAULT_GROUP_CONTEXT_DIR;
+  const obsidianVaultName = cleanString(groupContext.obsidianVaultName).replaceAll("\0", "");
+
   return {
     connectors: {
       gatewayUrl: cleanUrl(connectors.gatewayUrl),
@@ -161,6 +180,10 @@ export function sanitizeForkConfig(raw: unknown): ForkConfig {
       workspaceSlug,
       teamKeys,
     },
+    groupContext: {
+      baseDir: groupContextBaseDir,
+      obsidianVaultName,
+    },
   };
 }
 
@@ -172,6 +195,7 @@ export function toForkClientConfig(config: ForkConfig): ForkClientConfig {
     github: config.github,
     slack: config.slack,
     linear: config.linear,
+    groupContext: config.groupContext,
   };
 }
 
@@ -253,6 +277,8 @@ export function forkConfigPlugin(): Plugin {
                 github: patch.github !== undefined ? patch.github : current.github,
                 slack: patch.slack !== undefined ? patch.slack : current.slack,
                 linear: patch.linear !== undefined ? patch.linear : current.linear,
+                groupContext:
+                  patch.groupContext !== undefined ? patch.groupContext : current.groupContext,
               });
               await writeForkConfig(next);
               send(response, toForkClientConfig(next));

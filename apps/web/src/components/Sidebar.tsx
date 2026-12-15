@@ -265,6 +265,7 @@ import {
   SidebarThreadGroup,
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
+import { useSidebarGroupContextSync } from "./sidebar/SidebarGroupContext";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -1229,6 +1230,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const threads = useQuietThreadShells(isSearchingThreads);
+  useSidebarGroupContextSync(threads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   // Fork: the dot's home thread lives on its own page, not in the thread list.
   const dotHome = useDotStore((state) => state.dot);

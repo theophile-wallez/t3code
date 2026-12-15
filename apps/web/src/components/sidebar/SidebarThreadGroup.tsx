@@ -72,6 +72,7 @@ import {
   MenuSubPopup,
   MenuItemDetail,
 } from "../ui/menu";
+import { SidebarGroupContextMenuItems } from "./SidebarGroupContext";
 
 type Thread = EnvironmentThreadShell;
 interface Outline {
@@ -584,6 +585,7 @@ export function SidebarThreadGroup(props: {
               </MenuSubPopup>
             </MenuSub>
           )}
+          <SidebarGroupContextMenuItems group={group} />
           <MenuSeparator />
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
             <PencilIcon />

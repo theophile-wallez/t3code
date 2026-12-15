@@ -22,5 +22,9 @@
   "linear": {
     "workspaceSlug": "acme",
     "teamKeys": ["ENG"]
+  },
+  "groupContext": {
+    "baseDir": "~/Documents/T3 Groups",
+    "obsidianVaultName": ""
   }
 }
