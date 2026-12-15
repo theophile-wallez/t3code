@@ -209,6 +209,15 @@ export function forkGroupContextPlugin(options: ForkGroupContextPluginOptions = 
     name: "t3code-fork:group-context",
     apply: "serve",
     configureServer(server) {
+      // Never touch the user's real group context folder when Vitest runs browser tests unless
+      // an explicit test baseDir or T3CODE_GROUP_CONTEXT_DIR override is configured.
+      if (
+        server.config?.mode === "test" &&
+        !options.baseDir &&
+        !process.env.T3CODE_GROUP_CONTEXT_DIR?.trim()
+      ) {
+        return;
+      }
       server.middlewares.use(ROUTE_PREFIX, (request, response, next) => {
         const parsedUrl = URL.parse(request.url ?? "/", "http://127.0.0.1");
         const pathname = parsedUrl?.pathname ?? "/";
