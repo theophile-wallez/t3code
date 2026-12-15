@@ -590,6 +590,109 @@ describe("buildDotFeed", () => {
     expect(buildDotChat(feed, "Pip").at(-1)).toMatchObject({ kind: "dot", session });
   });
 
+  it("hides T3 launch-completion and server system notifications from user bubbles while handling quiet/fyi replies cleanly", () => {
+    const launchedId = ThreadId.make("mcp:launch:abc123");
+    const noticeText = `The thread you launched, [Fix #42 merge conflicts](t3-thread://v2/env-1/${launchedId}), ended: completed. Read it with t3_thread_read threadId ${launchedId}.`;
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [run("a", 1), run("b", 2), run("c", 3), run("d", 4), run("e", 5)],
+      messages: [
+        { id: "u-a", role: "user", text: "You are Pip…", runId: "a", streaming: false },
+        { id: "m-a", role: "assistant", text: "[fyi] Hi!", runId: "a", streaming: false },
+        // Run b: launch-notice with [fyi] reply -> no blue user bubble, shows Pip's [fyi] linked to launched thread.
+        {
+          id: `message:launch-notice:here:${launchedId}:run-1`,
+          role: "user",
+          text: noticeText,
+          runId: "b",
+          createdBy: "agent",
+          creationSource: "server",
+          streaming: false,
+        },
+        {
+          id: "m-b",
+          role: "assistant",
+          text: "[fyi] Rebased #42 and checks are running.",
+          runId: "b",
+          streaming: false,
+        },
+        // Run c: launch-notice matched by text alone (no server metadata) with [quiet] reply -> both prompt and reply hidden.
+        {
+          id: "u-c",
+          role: "user",
+          text: `The thread you launched, [Fix #42 merge conflicts](t3-thread://v2/env-1/${launchedId}), ended: completed. Read it with t3_thread_read threadId ${launchedId} environmentId env-2.`,
+          runId: "c",
+          streaming: false,
+        },
+        {
+          id: "m-c",
+          role: "assistant",
+          text: "[quiet] Already noted.",
+          runId: "c",
+          streaming: false,
+        },
+        // Run d: other server-injected system notice steered into a real user run -> real user message stays, system notice hidden.
+        {
+          id: "u-d",
+          role: "user",
+          text: "What's the status of #42?",
+          runId: "d",
+          createdBy: "user",
+          creationSource: "web",
+          streaming: false,
+        },
+        {
+          id: "sys-steered",
+          role: "user",
+          text: noticeText,
+          runId: "d",
+          createdBy: "agent",
+          creationSource: "server",
+          streaming: false,
+        },
+        {
+          id: "m-d",
+          role: "assistant",
+          text: "[fyi] All green now!",
+          runId: "d",
+          streaming: false,
+        },
+        // Run e: generic server notification (not a launch notice) with [ping] reply -> no user bubble, [ping] shown.
+        {
+          id: "u-e",
+          role: "user",
+          text: "Pull request #42 checks failed.",
+          runId: "e",
+          createdBy: "system",
+          creationSource: "server",
+          streaming: false,
+        },
+        {
+          id: "m-e",
+          role: "assistant",
+          text: "[ping] CI broke on #42.",
+          runId: "e",
+          streaming: false,
+        },
+      ],
+    });
+
+    const chat = buildDotChat(feed, "Pip");
+    const youTexts = chat.filter((item) => item.kind === "you").map((item) => item.text);
+    expect(youTexts).toEqual(["What's the status of #42?"]);
+
+    const dotItems = chat.filter((item) => item.kind === "dot");
+    expect(dotItems).toEqual([
+      expect.objectContaining({ bubbles: ["Hi!"], session: null }),
+      expect.objectContaining({
+        bubbles: ["Rebased #42 and checks are running."],
+        session: launchedId,
+      }),
+      expect.objectContaining({ bubbles: ["All green now!"], session: null }),
+      expect.objectContaining({ bubbles: ["CI broke on #42."], level: "ping", session: null }),
+    ]);
+  });
+
   it("does not duplicate a mid-turn attachment message promoted from a deferred-steer run", () => {
     const image = {
       type: "image" as const,
