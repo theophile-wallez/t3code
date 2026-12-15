@@ -13,6 +13,10 @@ import { getComposerProviderState } from "./components/chat/composerProviderStat
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
 import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "./providerInstances";
 import { resolveModelPickerSelectedModel } from "./components/chat/ModelPickerContent";
+import {
+  getDisplayModelName,
+  resolveModelRowDisambiguation,
+} from "./components/chat/providerIconUtils";
 import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
   getAppModelOptionsForInstance,
@@ -756,5 +760,76 @@ describe("composer fallback to another instance of the same driver", () => {
     expect(state.selectedModel).toBe("claude-opus-5-5");
     expect(traits.promptEffort).toBe("medium");
     expect(traits.modelOptionsForDispatch).toBeUndefined();
+  });
+});
+
+describe("model picker display names and disambiguation", () => {
+  it("preserves hyphenated model IDs while still stripping spaced or delimited sub-provider prefixes", () => {
+    expect(
+      getDisplayModelName({
+        slug: "acme/acme-large-2512",
+        name: "acme-large-2512",
+        subProvider: "acme",
+      }),
+    ).toBe("acme-large-2512");
+    expect(
+      getDisplayModelName({
+        slug: "openai/gpt-5",
+        name: "OpenAI: GPT-5",
+        subProvider: "OpenAI",
+      }),
+    ).toBe("GPT-5");
+    expect(
+      getDisplayModelName({
+        slug: "openai/gpt-5",
+        name: "OpenAI - GPT-5",
+        subProvider: "OpenAI",
+      }),
+    ).toBe("GPT-5");
+  });
+
+  it("disambiguates intra-instance alias collisions by slug and cross-instance collisions by provider name", () => {
+    const allModels = [
+      {
+        key: "pi::acme/glm-5-3",
+        instanceId: "pi",
+        instanceDisplayName: "Pi",
+        slug: "acme/glm-5-3",
+        name: "glm-5-3",
+        subProvider: "acme",
+      },
+      {
+        key: "pi::acme/glm-5-latest",
+        instanceId: "pi",
+        instanceDisplayName: "Pi",
+        slug: "acme/glm-5-latest",
+        name: "glm-5-3",
+        subProvider: "acme",
+      },
+      {
+        key: "claude-work::claude-opus-5-5",
+        instanceId: "claude-work",
+        instanceDisplayName: "Claude Work",
+        slug: "claude-opus-5-5",
+        name: "Claude Opus 5.5",
+      },
+      {
+        key: "claude-personal::claude-opus-5-5",
+        instanceId: "claude-personal",
+        instanceDisplayName: "Claude Personal",
+        slug: "claude-opus-5-5",
+        name: "Claude Opus 5.5",
+      },
+    ];
+
+    const { disambiguatorByKey, providerSubtitleByKey } = resolveModelRowDisambiguation(
+      allModels,
+      allModels,
+    );
+
+    expect(disambiguatorByKey.get("pi::acme/glm-5-3")).toBeUndefined();
+    expect(disambiguatorByKey.get("pi::acme/glm-5-latest")).toBe("glm-5-latest");
+    expect(providerSubtitleByKey.get("claude-work::claude-opus-5-5")).toBe("Claude Work");
+    expect(providerSubtitleByKey.get("claude-personal::claude-opus-5-5")).toBe("Claude Personal");
   });
 });

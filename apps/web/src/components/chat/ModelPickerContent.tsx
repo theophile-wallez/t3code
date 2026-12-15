@@ -47,7 +47,7 @@ import {
   ComboboxItem,
   ComboboxListVirtualized,
 } from "../ui/combobox";
-import { ModelEsque } from "./providerIconUtils";
+import { type ModelEsque, resolveModelRowDisambiguation } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
@@ -905,9 +905,29 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           [entry.instanceId, resolveProviderInstanceInitials(entry, instanceEntries)] as const,
       ),
   );
+  const { disambiguatorByKey, providerSubtitleByKey } = resolveModelRowDisambiguation(
+    flatModels.map((model) => ({
+      key: modelPickerModelKey(model.instanceId, model.slug),
+      instanceId: model.instanceId,
+      instanceDisplayName: model.instanceDisplayName,
+      slug: model.slug,
+      name: model.name,
+      subProvider: model.subProvider,
+    })),
+    visibleModels.map((model) => ({
+      key: modelPickerModelKey(model.instanceId, model.slug),
+      instanceId: model.instanceId,
+      instanceDisplayName: model.instanceDisplayName,
+      slug: model.slug,
+      name: model.name,
+      subProvider: model.subProvider,
+    })),
+  );
   const modelListExtraData = {
     badgedInstanceIds,
     badgeTextByInstanceId,
+    disambiguatorByKey,
+    providerSubtitleByKey,
     favoritesSet,
     modelJumpLabelByKey,
     activeModelKey,
@@ -977,7 +997,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
+          "relative flex w-screen max-w-116 flex-row overflow-hidden",
           props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
@@ -1235,7 +1255,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     index={index}
                     slug={model.slug}
                     name={model.name}
+                    disambiguator={disambiguatorByKey.get(modelKey)}
                     subProvider={model.subProvider}
+                    providerSubtitle={providerSubtitleByKey.get(modelKey)}
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}
                     providerDisplayName={model.instanceDisplayName}
