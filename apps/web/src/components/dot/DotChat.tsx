@@ -37,6 +37,7 @@ import { ChatCanvasTimelineContext } from "../chat/ChatCanvasContext";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { openExpandedImagePreview } from "../chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import {
   ComposerDictationOff,
   FollowUpBehaviorOverride,
@@ -801,7 +802,9 @@ export function ChatItems(props: {
         const hasPrBatch = pullRequestRollup && isPullRequestBatch(bubble, repo);
         const blocks = dotBubbleBlocks(dotSegments(bubble, repo, props.cwd));
         const mediaOnly =
-          !hasPrBatch && blocks.length > 0 && blocks.every((block) => block.kind === "images");
+          !hasPrBatch &&
+          blocks.length > 0 &&
+          blocks.every((block) => block.kind === "images" || block.kind === "media");
         const visualPrs = hasPrBatch ? [] : (visualPrsPerBubble?.[bubbleIndex] ?? []);
         return { text: bubble, hasPrBatch, blocks, mediaOnly, visualPrs };
       });
@@ -841,7 +844,10 @@ export function ChatItems(props: {
         : null;
     const highlighted = props.highlightedItemId === item.id;
     const newlyArrived =
-      item.at > props.openedAt && item.kind !== "typing" && item.kind !== "draft";
+      item.at > props.openedAt &&
+      item.kind !== "typing" &&
+      item.kind !== "draft" &&
+      item.kind !== "html-render";
     const rowMarginClass = consecutiveDraft
       ? "mt-0"
       : grouping.groupedWithPrevious
@@ -1133,23 +1139,50 @@ function ChatItem(props: {
           openedAt={props.openedAt}
         />
       );
+    case "html-render":
+      return (
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <DotSourceHeader
+            dot={dot}
+            source={item.source}
+            session={item.session}
+            showAvatars={false}
+          />
+          <div data-slot="dot-html-render-lane" className="html-preview-lane min-w-0">
+            <div
+              data-slot="dot-html-render"
+              className="min-w-0 overflow-hidden rounded-2xl border border-border/60 bg-background shadow-2xs"
+            >
+              <HtmlRenderFrame
+                key={item.htmlRender.attachmentId}
+                environmentId={dot.environmentId}
+                htmlRender={item.htmlRender}
+                threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
+              />
+            </div>
+          </div>
+        </div>
+      );
     case "dot": {
       const moreHasBatch =
         moreText !== null && pullRequestRollup && isPullRequestBatch(moreText, repo);
       const moreBlocks =
         item.more !== null ? dotBubbleBlocks(dotSegments(item.more, repo, props.cwd)) : [];
       const moreHasCompare = compareEnabled && hasCompareImagePair(moreBlocks);
+      const moreHasVideo = hasVideoBlock(moreBlocks);
       const moreMediaOnly =
         !moreHasBatch &&
         moreBlocks.length > 0 &&
-        moreBlocks.every((block) => block.kind === "images");
+        moreBlocks.every((block) => block.kind === "images" || block.kind === "media");
       const analyzedBubbles =
         props.analyzedBubbles ??
         item.bubbles.map((bubble): AnalyzedDotBubble => {
           const hasPrBatch = pullRequestRollup && isPullRequestBatch(bubble, repo);
           const blocks = dotBubbleBlocks(dotSegments(bubble, repo, props.cwd));
           const mediaOnly =
-            !hasPrBatch && blocks.length > 0 && blocks.every((block) => block.kind === "images");
+            !hasPrBatch &&
+            blocks.length > 0 &&
+            blocks.every((block) => block.kind === "images" || block.kind === "media");
           return { text: bubble, hasPrBatch, blocks, mediaOnly, visualPrs: [] };
         });
       const lastBubbleEntry = analyzedBubbles.at(-1);
@@ -1164,32 +1197,15 @@ function ChatItem(props: {
       const morePosition = dotBubblePosition(moreConnectsToLastBubble, false);
       return (
         <div className="flex min-w-0 flex-col gap-0.5" data-image-gallery>
-          {item.source ? (
-            <p
-              data-thread-find-text="true"
-              className={cn("mb-0.5 text-2xs text-muted-foreground", showAvatars && "pl-10")}
-            >
-              {routineEmoji(item.source)} {item.source}
-            </p>
-          ) : null}
-          {item.session ? (
-            <p
-              data-thread-find-text="true"
-              className={cn(
-                "mb-0.5 flex items-center gap-1 text-2xs text-muted-foreground",
-                showAvatars && "pl-10",
-              )}
-            >
-              After a report from
-              <MarkdownThreadLink
-                environmentId={dot.environmentId}
-                link={{ environmentId: dot.environmentId, threadId: item.session }}
-                label={null}
-              />
-            </p>
-          ) : null}
+          <DotSourceHeader
+            dot={dot}
+            source={item.source}
+            session={item.session}
+            showAvatars={showAvatars}
+          />
           {analyzedBubbles.map((entry, index) => {
             const hasCompare = compareEnabled && hasCompareImagePair(entry.blocks);
+            const hasVideo = hasVideoBlock(entry.blocks);
             const isLastBubbleInItem = index === analyzedBubbles.length - 1;
             const baseBubbleGroup = grouping.bubbles[index] ?? {
               groupedWithPrevious: false,
@@ -1215,7 +1231,17 @@ function ChatItem(props: {
                 <DotRow
                   dot={dot}
                   showAvatars={showAvatars}
-                  wide={hasCompare ? "full" : entry.hasPrBatch ? "batch" : undefined}
+                  wide={
+                    hasCompare
+                      ? "full"
+                      : entry.hasPrBatch
+                        ? "batch"
+                        : hasVideo
+                          ? entry.mediaOnly
+                            ? "video"
+                            : "batch"
+                          : undefined
+                  }
                   avatar={showRowAvatar}
                   onReply={
                     item.response === null || !props.onReply
@@ -1231,6 +1257,7 @@ function ChatItem(props: {
                     ping={item.level === "ping"}
                     hasPrBatch={entry.hasPrBatch}
                     hasCompare={hasCompare}
+                    hasVideo={hasVideo}
                     cwd={props.cwd}
                     onImageExpand={props.onImageExpand}
                   />
@@ -1267,11 +1294,24 @@ function ChatItem(props: {
                   <DotRow
                     dot={dot}
                     showAvatars={showAvatars}
-                    wide={moreHasCompare ? "full" : moreHasBatch ? "batch" : undefined}
+                    wide={
+                      moreHasCompare
+                        ? "full"
+                        : moreHasBatch
+                          ? "batch"
+                          : moreHasVideo
+                            ? moreMediaOnly
+                              ? "video"
+                              : "batch"
+                            : undefined
+                    }
                   >
                     {moreMediaOnly ? (
                       <div
-                        className={cn("min-w-0 max-w-full", moreHasCompare ? "w-full" : "w-fit")}
+                        className={cn(
+                          "min-w-0 max-w-full",
+                          moreHasCompare || moreHasVideo ? "w-full" : "w-fit",
+                        )}
                       >
                         <div
                           data-thread-find-text="true"
@@ -1289,7 +1329,7 @@ function ChatItem(props: {
                       <Bubble
                         ping={false}
                         position={morePosition}
-                        fullWidth={moreHasBatch || moreHasCompare}
+                        fullWidth={moreHasBatch || moreHasCompare || moreHasVideo}
                       >
                         <div
                           data-thread-find-text="true"
@@ -1421,6 +1461,42 @@ function DotAttachments(props: {
   );
 }
 
+function DotSourceHeader(props: {
+  readonly dot: DotIdentity;
+  readonly source: string | null;
+  readonly session: DotIdentity["threadId"] | null;
+  readonly showAvatars: boolean;
+}) {
+  return (
+    <>
+      {props.source ? (
+        <p
+          data-thread-find-text="true"
+          className={cn("mb-0.5 text-2xs text-muted-foreground", props.showAvatars && "pl-10")}
+        >
+          {routineEmoji(props.source)} {props.source}
+        </p>
+      ) : null}
+      {props.session ? (
+        <p
+          data-thread-find-text="true"
+          className={cn(
+            "mb-0.5 flex items-center gap-1 text-2xs text-muted-foreground",
+            props.showAvatars && "pl-10",
+          )}
+        >
+          After a report from
+          <MarkdownThreadLink
+            environmentId={props.dot.environmentId}
+            link={{ environmentId: props.dot.environmentId, threadId: props.session }}
+            label={null}
+          />
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 function hasCompareImagePair(blocks: ReturnType<typeof dotBubbleBlocks>) {
   return blocks.some(
     (block) =>
@@ -1431,11 +1507,15 @@ function hasCompareImagePair(blocks: ReturnType<typeof dotBubbleBlocks>) {
   );
 }
 
+function hasVideoBlock(blocks: ReturnType<typeof dotBubbleBlocks>) {
+  return blocks.some((block) => block.kind === "media" && block.media.kind === "video");
+}
+
 function DotRow(props: {
   readonly dot: DotIdentity;
   readonly avatar?: boolean;
   readonly showAvatars?: boolean;
-  readonly wide?: "batch" | "full" | undefined;
+  readonly wide?: "batch" | "full" | "video" | undefined;
   readonly onReply?: (() => void) | undefined;
   readonly children: React.ReactNode;
 }) {
@@ -1455,7 +1535,9 @@ function DotRow(props: {
             ? "flex-1"
             : props.wide === "batch"
               ? "w-full max-w-[min(88%,42rem)]"
-              : "max-w-[82%]",
+              : props.wide === "video"
+                ? "w-full max-w-[min(82%,30rem)]"
+                : "max-w-[82%]",
         )}
       >
         {props.children}
@@ -1483,6 +1565,7 @@ function DotBubble(props: {
   readonly ping: boolean;
   readonly hasPrBatch: boolean;
   readonly hasCompare: boolean;
+  readonly hasVideo?: boolean;
   readonly cwd: string | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
@@ -1493,7 +1576,10 @@ function DotBubble(props: {
       <div
         data-dot-frameless-media=""
         data-thread-find-text="true"
-        className={cn("min-w-0 max-w-full", props.hasCompare ? "w-full" : "w-fit")}
+        className={cn(
+          "min-w-0 max-w-full",
+          props.hasCompare || props.hasVideo ? "w-full" : "w-fit",
+        )}
       >
         <DotBubbleContent
           blocks={props.blocks}
@@ -1507,7 +1593,7 @@ function DotBubble(props: {
     <Bubble
       ping={props.ping}
       position={props.position}
-      fullWidth={props.hasPrBatch || props.hasCompare}
+      fullWidth={props.hasPrBatch || props.hasCompare || Boolean(props.hasVideo)}
     >
       <div data-thread-find-text="true" className="min-w-0">
         <DotBubbleContent

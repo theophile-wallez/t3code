@@ -114,9 +114,10 @@ function DotReader(props: {
     // A ping always reaches me; an answer to something I asked does too, once I've left the chat.
     const pings = fresh.filter(
       (entry) =>
-        entry.reply !== null &&
-        (entry.reply.level === "ping" ||
-          ((entry.trigger.kind === "you" || entry.steered.length > 0) && !entry.failed)),
+        entry.reply?.level === "ping" ||
+        ((entry.trigger.kind === "you" || entry.steered.length > 0) &&
+          !entry.failed &&
+          (entry.reply !== null || entry.htmlRenders.length > 0)),
     );
     if (pings.length === 0) return;
     notifyPings(props.dot, pings, () => void navigate({ to: DOT_PATH }));
@@ -137,6 +138,7 @@ function toReport(entry: DotFeedEntry): DotReport {
             : entry.trigger.kind === "system"
               ? "System update"
               : "Reply";
+  const hasHtmlRender = entry.htmlRenders.length > 0;
   return {
     runId: entry.runId,
     level:
@@ -144,15 +146,23 @@ function toReport(entry: DotFeedEntry): DotReport {
       entry.reply?.level !== "fyi" &&
       entry.reply?.level !== "ping"
         ? "quiet"
-        : (entry.reply?.level ?? (entry.failed ? "fyi" : "quiet")),
-    headline: entry.reply?.headline || (entry.failed ? `Couldn't finish: ${title}` : title),
+        : (entry.reply?.level ?? (entry.failed || hasHtmlRender ? "fyi" : "quiet")),
+    headline:
+      entry.reply?.headline ||
+      entry.htmlRenders[0]?.htmlRender.title ||
+      (entry.failed ? `Couldn't finish: ${title}` : title),
     at: entry.completedAt ?? entry.at,
   };
 }
 
 function notifyPings(dot: DotIdentity, pings: ReadonlyArray<DotFeedEntry>, open: () => void) {
   const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
-  const text = pings[0]!.reply!.lead || pings[0]!.reply!.headline;
+  const first = pings[0]!;
+  const text =
+    first.reply?.lead ||
+    first.reply?.headline ||
+    first.htmlRenders[0]?.htmlRender.title ||
+    "Rendered view";
   const headline = notificationText(text);
   const title = pings.length > 1 ? `${dot.name} sent ${pings.length} messages` : dot.name;
   if (hasNotificationSound(notificationMode)) {

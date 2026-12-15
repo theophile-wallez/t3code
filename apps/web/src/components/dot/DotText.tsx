@@ -4,16 +4,19 @@ import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { createContext, useContext, type ReactNode } from "react";
 
 import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
+import { useRightPanelStore } from "../../rightPanelStore";
 import {
   ChatMarkdownAssetImage,
   ChatMarkdownImage,
   ChatMarkdownImageFallback,
+  ChatMarkdownVideo,
   markdownImageCopy,
 } from "../chat/ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
 import { MarkdownExternalLinkContent } from "../chat/MarkdownExternalLink";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
+import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { ImageCompareSlider, type CompareImageInput } from "../media/ImageCompareSlider";
 import { pairBeforeAfterImages } from "../media/imageCompare.logic";
 import type { MediaActionSource } from "../media/MediaActions";
@@ -40,10 +43,11 @@ import {
 import { useLinearIssue, usePullRequestChip } from "../references/referenceHooks";
 import { labelIsReference, parseReferenceLink } from "../references/references.logic";
 import {
-  dotImageLabel,
+  dotMediaLabel,
   dotSegments,
   type DotBubbleBlock,
   type DotImageSegment,
+  type DotMediaSegment,
   type DotSegment,
 } from "./dot.logic";
 
@@ -119,6 +123,16 @@ export function DotBubbleContent(props: {
                 compactPullRequests={compactPullRequests}
               />
             </p>
+          );
+        }
+        if (block.kind === "media") {
+          return (
+            <DotBubbleMedia
+              // oxlint-disable-next-line react/no-array-index-key -- ordered static media blocks within one bubble
+              key={`media:${index}:${block.media.src}`}
+              segment={block.media}
+              cwd={props.cwd}
+            />
           );
         }
         const entries = compareEnabled
@@ -198,7 +212,7 @@ function keyed<T extends DotSegment>(segments: ReadonlyArray<T>) {
         ? segment.text
         : segment.kind === "linear"
           ? segment.id
-          : segment.kind === "image"
+          : segment.kind === "image" || segment.kind === "video" || segment.kind === "audio"
             ? segment.src
             : segment.url;
     const count = seen.get(base) ?? 0;
@@ -215,10 +229,10 @@ function DotSegmentView(props: {
 }) {
   const { segment, onAccent } = props;
   if (segment.kind === "text") return segment.text;
-  if (segment.kind === "image") {
+  if (segment.kind === "image" || segment.kind === "video" || segment.kind === "audio") {
     return (
       <span className="rounded-md bg-current/10 px-1.5 py-px font-medium">
-        {dotImageLabel(segment.alt)}
+        {dotMediaLabel(segment.alt, segment.kind)}
       </span>
     );
   }
@@ -356,7 +370,112 @@ function DotBubbleImage(props: {
     <figure className="m-0 flex min-w-0 max-w-full flex-col [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full">
       {media}
       {caption ? (
-        <figcaption className="mt-1 max-w-full px-1 text-2xs leading-snug text-muted-foreground break-words">
+        <figcaption className="mt-1 max-w-full px-1 text-2xs leading-snug text-muted-foreground wrap-anywhere">
+          {caption}
+        </figcaption>
+      ) : null}
+    </figure>
+  );
+}
+
+function DotBubbleMedia(props: {
+  readonly segment: DotMediaSegment;
+  readonly cwd?: string | undefined;
+}) {
+  const { segment } = props;
+  const thread = useReferenceThread();
+  const caption = segment.alt.trim();
+  const copyMarkdown = markdownImageCopy(segment.alt, segment.src, undefined);
+
+  if (segment.kind === "audio") {
+    const filePath = segment.source._tag === "WorkspaceFile" ? segment.source.path : null;
+    const name =
+      (filePath ?? segment.src.split(/[?#]/, 1)[0] ?? "").split(/[\\/]/).at(-1) ||
+      caption ||
+      "Audio";
+    if (segment.source._tag === "Direct") {
+      return (
+        <div className="min-w-0 max-w-full">
+          <InlineAudioPreview
+            name={name}
+            variant="bubble"
+            copyMarkdown={copyMarkdown}
+            src={resolveProtocolRelativeMediaUrl(segment.source.uri)}
+          />
+        </div>
+      );
+    }
+    if (filePath && thread !== null) {
+      return (
+        <div className="min-w-0 max-w-full">
+          <InlineAudioPreview
+            name={name}
+            variant="bubble"
+            copyMarkdown={copyMarkdown}
+            environmentId={thread.environmentId}
+            resource={{
+              _tag: "media-file",
+              threadId: thread.threadId,
+              path: filePath,
+              ...(segment.source.relative ? { hostOnly: true as const } : {}),
+            }}
+            onOpen={() => useRightPanelStore.getState().openFile(thread, filePath)}
+          />
+        </div>
+      );
+    }
+    return <ChatMarkdownImageFallback alt={segment.alt} copyMarkdown={copyMarkdown} kind="audio" />;
+  }
+
+  let video: ReactNode;
+  if (segment.source._tag === "Direct") {
+    const mediaSrc = resolveProtocolRelativeMediaUrl(segment.source.uri);
+    const originalUrl =
+      resolveExternalWebLinkHost(segment.source.uri) !== null ? segment.source.uri : undefined;
+    const reference = mediaUrlReference(segment.source.uri);
+    const actionsSource: MediaActionSource = {
+      kind: "video",
+      name: caption || "video",
+      src: mediaSrc,
+      ...(reference ? { reference } : {}),
+    };
+    video = (
+      <ChatMarkdownVideo
+        src={mediaSrc}
+        alt={segment.alt}
+        copyMarkdown={copyMarkdown}
+        originalUrl={originalUrl}
+        actionsSource={actionsSource}
+      />
+    );
+  } else if (thread !== null) {
+    video = (
+      <ChatMarkdownAssetImage
+        environmentId={thread.environmentId}
+        kind="video"
+        resource={{
+          _tag: "media-file",
+          threadId: thread.threadId,
+          path: segment.source.path,
+          ...(segment.source.relative ? { hostOnly: true as const } : {}),
+        }}
+        alt={segment.alt}
+        copyMarkdown={copyMarkdown}
+        srcFragment={markdownImageSourceFragment(segment.src)}
+        workspaceRoot={props.cwd}
+      />
+    );
+  } else {
+    video = (
+      <ChatMarkdownImageFallback alt={segment.alt} copyMarkdown={copyMarkdown} kind="video" />
+    );
+  }
+
+  return (
+    <figure className="m-0 flex w-full min-w-0 max-w-[30rem] flex-col">
+      {video}
+      {caption ? (
+        <figcaption className="mt-1 max-w-full px-1 text-2xs leading-snug text-muted-foreground wrap-anywhere">
           {caption}
         </figcaption>
       ) : null}

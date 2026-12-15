@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import type { ScheduledTask } from "@t3tools/contracts";
+import type { ScheduledTask, TurnItemId } from "@t3tools/contracts";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { useMessages } from "gt-react";
 
@@ -9,7 +10,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { serverEnvironment } from "../../state/server";
-import { buildDotFeed, dotMood, type DotReplyContext } from "./dot.logic";
+import { buildDotFeed, dotMood, type DotFeedHtmlRender, type DotReplyContext } from "./dot.logic";
 import { unreadDotReports, useDotStore, type DotIdentity } from "./dotStore";
 
 const HOME_GRACE_MS = 2 * 60_000;
@@ -89,18 +90,31 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
   const thread = useThreadProjection(dot ? scopeThreadRef(dot.environmentId, dot.threadId) : null);
   if (!thread) return null;
   const taskTitles = new Map(jobs.map((job) => [job.id as string, job.title]));
-  const itemIds = new Map(
-    thread.projection.turnItems.flatMap((item) =>
-      item.type === "assistant_message" ? [[item.messageId as string, item.id] as const] : [],
-    ),
-  );
-  const userOrdinals = new Map(
-    thread.projection.turnItems.flatMap((item) =>
-      item.type === "user_message" ? [[item.messageId as string, item.ordinal] as const] : [],
-    ),
-  );
+  const itemIds = new Map<string, TurnItemId>();
+  const messageOrdinals = new Map<string, number>();
+  const htmlRenders: Array<DotFeedHtmlRender> = [];
+  for (const item of thread.projection.turnItems) {
+    if (item.type === "assistant_message") {
+      itemIds.set(item.messageId as string, item.id);
+      messageOrdinals.set(item.messageId as string, item.ordinal);
+    } else if (item.type === "user_message") {
+      messageOrdinals.set(item.messageId as string, item.ordinal);
+    } else if (item.type === "dynamic_tool" && item.status === "completed") {
+      const htmlRender = htmlRenderFromToolItem(item);
+      if (htmlRender !== undefined) {
+        htmlRenders.push({
+          id: item.id,
+          runId: item.runId,
+          htmlRender,
+          ordinal: item.ordinal,
+          at: DateTime.toEpochMillis(item.completedAt ?? item.startedAt ?? item.updatedAt),
+        });
+      }
+    }
+  }
   return buildDotFeed({
     taskTitles,
+    htmlRenders,
     runs: thread.projection.runs.map((run) => ({
       id: run.id,
       userMessageId: run.userMessageId,
@@ -123,7 +137,7 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
       attachments: message.attachments,
       replyContext: replyContextOf(message.context?.records),
       itemId: itemIds.get(message.id),
-      ordinal: userOrdinals.get(message.id),
+      ordinal: messageOrdinals.get(message.id),
       streaming: message.streaming,
       at: DateTime.toEpochMillis(message.createdAt),
     })),

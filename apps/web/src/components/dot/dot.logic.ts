@@ -6,6 +6,7 @@ import {
 } from "../references/references.logic";
 import { isBeforeAfterPair } from "../media/imageCompare.logic";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import {
   classifyMarkdownImageSource,
   normalizeMarkdownLinkDestination,
@@ -65,7 +66,8 @@ function firstSentence(text: string) {
       ?.trim() ?? "";
   const plain = stripFormatting(line.replace(/^[#>*\-\s]+/, "")).replace(
     MARKDOWN_IMAGE,
-    (_, alt: string) => dotImageLabel(alt),
+    (_, alt: string, dest: string) =>
+      dotMediaLabel(alt, mediaKindFromPath(normalizeMarkdownLinkDestination(dest)) ?? "image"),
   );
   return plain.length > 120 ? `${plain.slice(0, 117)}...` : plain;
 }
@@ -477,6 +479,21 @@ export interface DotFeedMessage {
   readonly at?: number;
 }
 
+export interface DotFeedHtmlRender {
+  readonly id: string;
+  readonly runId: string | null;
+  readonly htmlRender: HtmlRenderReference;
+  readonly ordinal?: number | undefined;
+  readonly at: number;
+}
+
+export interface DotFeedEntryHtmlRender {
+  readonly id: string;
+  readonly htmlRender: HtmlRenderReference;
+  readonly at: number;
+  readonly placement: "before-reply" | "after-reply";
+}
+
 export interface DotFeedRun {
   readonly id: string;
   readonly userMessageId: string;
@@ -552,6 +569,7 @@ export interface DotFeedEntry {
   readonly steered: ReadonlyArray<DotSteered>;
   readonly reply: DotReply | null;
   readonly response: DotResponse | null;
+  readonly htmlRenders: ReadonlyArray<DotFeedEntryHtmlRender>;
 }
 
 const WORKING_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
@@ -593,15 +611,39 @@ function compareRunUserMessages(a: DotFeedMessage, b: DotFeedMessage): number {
   return (a.at ?? 0) - (b.at ?? 0);
 }
 
+/** Chronological order for HTML renders within the same run: turn-item ordinal first, then timestamp. */
+function compareRunHtmlRenders(a: DotFeedHtmlRender, b: DotFeedHtmlRender): number {
+  if (a.ordinal !== undefined && b.ordinal !== undefined && a.ordinal !== b.ordinal) {
+    return a.ordinal - b.ordinal;
+  }
+  return a.at - b.at;
+}
+
+function htmlRenderPlacement(
+  render: DotFeedHtmlRender,
+  reply: DotFeedMessage | undefined,
+): "before-reply" | "after-reply" {
+  if (!reply) return "after-reply";
+  if (render.ordinal !== undefined && reply.ordinal !== undefined) {
+    return render.ordinal < reply.ordinal ? "before-reply" : "after-reply";
+  }
+  if (reply.at !== undefined) {
+    return render.at < reply.at ? "before-reply" : "after-reply";
+  }
+  return "after-reply";
+}
+
 /** One entry per run of the dot's thread, newest first: what started it and what it said. */
 export function buildDotFeed(input: {
   readonly runs: ReadonlyArray<DotFeedRun>;
   readonly messages: ReadonlyArray<DotFeedMessage>;
+  readonly htmlRenders?: ReadonlyArray<DotFeedHtmlRender> | undefined;
   readonly taskTitles: ReadonlyMap<string, string>;
 }): Array<DotFeedEntry> {
   const byId = new Map(input.messages.map((message) => [message.id, message]));
   const lastReply = new Map<string, DotFeedMessage>();
   const userMessagesByRun = new Map<string, Array<DotFeedMessage>>();
+  const htmlRendersByRun = new Map<string, Array<DotFeedHtmlRender>>();
   for (const message of input.messages) {
     if (message.role === "user" && message.runId !== null) {
       const list = userMessagesByRun.get(message.runId) ?? [];
@@ -611,6 +653,12 @@ export function buildDotFeed(input: {
     if (message.role === "assistant" && message.runId !== null && message.text.trim()) {
       lastReply.set(message.runId, message);
     }
+  }
+  for (const render of input.htmlRenders ?? []) {
+    if (render.runId === null) continue;
+    const list = htmlRendersByRun.get(render.runId) ?? [];
+    list.push(render);
+    htmlRendersByRun.set(render.runId, list);
   }
   const sortedRuns = input.runs.toSorted(compareDotRunsOldestFirst);
   const entries = sortedRuns.flatMap((run, index): Array<DotFeedEntry> => {
@@ -626,6 +674,14 @@ export function buildDotFeed(input: {
     const prompt = runUserMessages[0] ?? fallbackPrompt;
     const reply = lastReply.get(run.id);
     const working = WORKING_STATUSES.has(run.status);
+    const runHtmlRenders: Array<DotFeedEntryHtmlRender> = (htmlRendersByRun.get(run.id) ?? [])
+      .toSorted(compareRunHtmlRenders)
+      .map((render) => ({
+        id: render.id,
+        htmlRender: render.htmlRender,
+        at: render.at,
+        placement: htmlRenderPlacement(render, reply),
+      }));
     // The app's setup notes, jobs and sessions' reports can be steered into a busy run too; they aren't mine.
     const runSteered: Array<DotSteered> = [];
     for (const message of runUserMessages) {
@@ -650,11 +706,19 @@ export function buildDotFeed(input: {
       });
     }
     // Queued runs cancelled before starting (promoted to steer or discarded) never executed.
-    if (run.status === "cancelled" && run.startedAt === null && !reply && runSteered.length === 0) {
+    if (
+      run.status === "cancelled" &&
+      run.startedAt === null &&
+      !reply &&
+      runSteered.length === 0 &&
+      runHtmlRenders.length === 0
+    ) {
       return [];
     }
     // Long threads page old messages out while keeping their runs; those have nothing to show.
-    if (!prompt && !reply && !working && runSteered.length === 0) return [];
+    if (!prompt && !reply && !working && runSteered.length === 0 && runHtmlRenders.length === 0) {
+      return [];
+    }
     return [
       {
         runId: run.id,
@@ -671,6 +735,7 @@ export function buildDotFeed(input: {
           reply?.itemId === undefined
             ? null
             : { messageId: reply.id, itemId: reply.itemId, text: reply.text },
+        htmlRenders: runHtmlRenders,
       },
     ];
   });
@@ -1012,6 +1077,16 @@ export type DotChatItem =
       readonly response: DotResponse | null;
     }
   | {
+      readonly kind: "html-render";
+      readonly id: string;
+      readonly at: number;
+      readonly htmlRender: HtmlRenderReference;
+      /** The routine that prompted it, when it wasn't me and no text bubble preceded it. */
+      readonly source: string | null;
+      /** The session whose report prompted it, when no text bubble preceded it. */
+      readonly session: ThreadId | null;
+    }
+  | {
       readonly kind: "typing";
       readonly id: string;
       readonly at: number;
@@ -1095,46 +1170,80 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
         ...(entryAck ? { ack: entryAck } : {}),
       });
     });
-    const at = entry.completedAt ?? entry.at;
+    const runFloorAt = Math.max(entry.at, ...entry.steered.map((message) => message.at));
+    const replyAt = Math.max(entry.completedAt ?? entry.at, runFloorAt);
+    const source = sourceOf(entry.trigger);
+    const session = entry.trigger.kind === "session" ? entry.trigger.threadId : null;
+    const htmlRenders = entry.htmlRenders;
+    let attributedHeader = false;
+    const takeHeader = () => {
+      if (attributedHeader) return { source: null, session: null };
+      attributedHeader = true;
+      return { source, session };
+    };
+    const pushHtmlRender = (render: DotFeedEntryHtmlRender, renderAt: number) => {
+      const header = takeHeader();
+      items.push({
+        kind: "html-render",
+        id: `${entry.runId}:html-render:${render.id}`,
+        at: renderAt,
+        htmlRender: render.htmlRender,
+        source: header.source,
+        session: header.session,
+      });
+    };
     if (entry.working) {
+      for (const render of htmlRenders) {
+        pushHtmlRender(render, Math.max(render.at, runFloorAt));
+      }
       if (askedAt !== null) typingSince = Math.min(typingSince ?? askedAt, askedAt);
       continue;
     }
-    if (entry.failed || !entry.reply) {
-      if (entry.failed && asked) {
+    const beforeRenders = htmlRenders.filter((render) => render.placement === "before-reply");
+    const afterRenders = htmlRenders.filter((render) => render.placement === "after-reply");
+    const showTextReply =
+      !entry.failed &&
+      entry.reply !== null &&
+      !(entry.reply.level === "quiet" && !asked) &&
+      // Its answers to the app's setup notes are bookkeeping, unless it tagged news for me.
+      !(
+        entry.trigger.kind === "setup" &&
+        entry.steered.length === 0 &&
+        entry.reply.level !== "fyi" &&
+        entry.reply.level !== "ping"
+      );
+    for (const render of beforeRenders) {
+      pushHtmlRender(render, Math.min(Math.max(render.at, runFloorAt), replyAt));
+    }
+    if (showTextReply && entry.reply !== null) {
+      const { bubbles, more } = dotBubbles(entry.reply);
+      if (bubbles.length > 0 || more) {
+        const header = takeHeader();
         items.push({
-          kind: "note",
-          id: `${entry.runId}:failed`,
-          at,
-          text: `${name} couldn't answer that one.`,
-          retry: entry.trigger.kind === "you" ? entry.trigger.text : null,
+          kind: "dot",
+          id: `${entry.runId}:dot`,
+          at: replyAt,
+          level: entry.reply.level,
+          bubbles: bubbles.length > 0 ? bubbles : [entry.reply.headline || "👍"],
+          more,
+          source: header.source,
+          session: header.session,
+          response: entry.response,
         });
       }
-      continue;
     }
-    if (entry.reply.level === "quiet" && !asked) continue;
-    // Its answers to the app's setup notes are bookkeeping, unless it tagged news for me.
-    if (
-      entry.trigger.kind === "setup" &&
-      entry.steered.length === 0 &&
-      entry.reply.level !== "fyi" &&
-      entry.reply.level !== "ping"
-    ) {
-      continue;
+    for (const render of afterRenders) {
+      pushHtmlRender(render, Math.max(render.at, replyAt));
     }
-    const { bubbles, more } = dotBubbles(entry.reply);
-    if (bubbles.length === 0 && !more) continue;
-    items.push({
-      kind: "dot",
-      id: `${entry.runId}:dot`,
-      at,
-      level: entry.reply.level,
-      bubbles: bubbles.length > 0 ? bubbles : [entry.reply.headline || "👍"],
-      more,
-      source: sourceOf(entry.trigger),
-      session: entry.trigger.kind === "session" ? entry.trigger.threadId : null,
-      response: entry.response,
-    });
+    if (entry.failed && asked) {
+      items.push({
+        kind: "note",
+        id: `${entry.runId}:failed`,
+        at: replyAt,
+        text: `${name} couldn't answer that one.`,
+        retry: entry.trigger.kind === "you" ? entry.trigger.text : null,
+      });
+    }
   }
   if (typingSince !== null) {
     // One stable id, so the bubble stays put while one run hands over to the next.
@@ -1176,10 +1285,15 @@ const MARKDOWN_IMAGE = new RegExp(
   "g",
 );
 
+/** Short plain-text stand-in for Markdown media in notifications and compact quotes. */
+export function dotMediaLabel(alt: string, kind: "image" | "video" | "audio"): string {
+  const clean = alt.trim();
+  return clean ? `[${clean}]` : `[${kind}]`;
+}
+
 /** Short plain-text stand-in for a Markdown image in notifications and compact quotes. */
 export function dotImageLabel(alt: string): string {
-  const clean = alt.trim();
-  return clean ? `[${clean}]` : "[image]";
+  return dotMediaLabel(alt, "image");
 }
 
 /** A dot message as plain text: Markdown links and image destinations stay intact, formatting goes, line breaks hold. */
@@ -1207,10 +1321,12 @@ function stripFormatting(text: string) {
   );
 }
 
-/** For the system's notifications, which show plain text: links read as their labels, images as `[caption]`. */
+/** For the system's notifications, which show plain text: links read as their labels, media as `[caption]`. */
 export function notificationText(text: string) {
   return stripFormatting(text)
-    .replace(MARKDOWN_IMAGE, (_, alt: string) => dotImageLabel(alt))
+    .replace(MARKDOWN_IMAGE, (_, alt: string, dest: string) =>
+      dotMediaLabel(alt, mediaKindFromPath(normalizeMarkdownLinkDestination(dest)) ?? "image"),
+    )
     .replace(/\[([^\]\n]+)\]\((?:<[^>\n]+>|[^\s)]+)\)/g, "$1")
     .replace(/t3-thread:\/\/\S+/g, "a session")
     .replace(/\s+/g, " ")
@@ -1250,13 +1366,27 @@ export type DotSegment =
       readonly alt: string;
       readonly src: string;
       readonly source: DotImageSource;
+    }
+  | {
+      readonly kind: "video";
+      readonly alt: string;
+      readonly src: string;
+      readonly source: DotImageSource;
+    }
+  | {
+      readonly kind: "audio";
+      readonly alt: string;
+      readonly src: string;
+      readonly source: DotImageSource;
     };
 
 export type DotImageSegment = Extract<DotSegment, { readonly kind: "image" }>;
+export type DotMediaSegment = Extract<DotSegment, { readonly kind: "video" | "audio" }>;
 
 export type DotBubbleBlock =
   | { readonly kind: "text"; readonly segments: ReadonlyArray<DotSegment> }
-  | { readonly kind: "images"; readonly images: ReadonlyArray<DotImageSegment> };
+  | { readonly kind: "images"; readonly images: ReadonlyArray<DotImageSegment> }
+  | { readonly kind: "media"; readonly media: DotMediaSegment };
 
 const TOKEN = new RegExp(
   [
@@ -1270,16 +1400,20 @@ const PULL_REQUEST = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:
 const LINEAR_ISSUE =
   /^https:\/\/linear\.app\/[\w-]+\/issue\/([A-Z][A-Z0-9]{1,9}-\d{1,6})(?:[/?#]\S*)?$/;
 
-function dotImageSource(rawDest: string, cwd: string | null): DotImageSource | null {
+function dotMediaSource(
+  rawDest: string,
+  cwd: string | null,
+): { readonly kind: "image" | "video" | "audio"; readonly source: DotImageSource } | null {
   const classified = classifyMarkdownImageSource(rawDest, cwd);
   if (classified._tag === "WorkspaceFile") {
-    return mediaKindFromPath(classified.path) === "image" ? classified : null;
+    const kind = mediaKindFromPath(classified.path);
+    return kind !== null ? { kind, source: classified } : null;
   }
   if (classified._tag === "Direct") {
     if (!/^https?:\/\//i.test(classified.uri)) return null;
     if (PULL_REQUEST.test(classified.uri) || LINEAR_ISSUE.test(classified.uri)) return null;
     const kind = mediaKindFromPath(classified.uri);
-    return kind === null || kind === "image" ? classified : null;
+    return { kind: kind ?? "image", source: classified };
   }
   return null;
 }
@@ -1532,9 +1666,9 @@ export function dotSegments(
       if (dest.startsWith("t3-context://")) {
         segments.push({ kind: "context", label: alt || dest, url: dest });
       } else {
-        const source = dotImageSource(imageDest, cwd);
-        if (source !== null) {
-          segments.push({ kind: "image", alt, src: dest, source });
+        const media = dotMediaSource(imageDest, cwd);
+        if (media !== null) {
+          segments.push({ kind: media.kind, alt, src: dest, source: media.source });
         } else if (/^(?:https?|t3-thread):\/\//i.test(dest)) {
           pushLinkSegment(segments, alt || dest, dest);
         } else {
@@ -1585,15 +1719,19 @@ function trimTextBlock(segments: ReadonlyArray<DotSegment>, edge: "start" | "end
   return copy;
 }
 
-/** Splits a bubble's segments into text paragraphs and image groups, trimming whitespace around images. */
+/** Splits a bubble's segments into text paragraphs, image groups, and standalone media blocks. */
 export function dotBubbleBlocks(segments: ReadonlyArray<DotSegment>): Array<DotBubbleBlock> {
-  if (!segments.some((segment) => segment.kind === "image")) {
+  if (
+    !segments.some(
+      (segment) => segment.kind === "image" || segment.kind === "video" || segment.kind === "audio",
+    )
+  ) {
     return segments.length > 0 ? [{ kind: "text", segments }] : [];
   }
   const blocks: Array<DotBubbleBlock> = [];
   let pendingText: Array<DotSegment> = [];
   let pendingImages: Array<DotImageSegment> = [];
-  let seenImage = false;
+  let seenMedia = false;
 
   const flushText = (edge: "start" | "end" | "both") => {
     if (pendingText.length === 0) return;
@@ -1614,10 +1752,20 @@ export function dotBubbleBlocks(segments: ReadonlyArray<DotSegment>): Array<DotB
         pendingText = [];
       } else {
         flushImages();
-        flushText(seenImage ? "both" : "end");
+        flushText(seenMedia ? "both" : "end");
       }
       pendingImages.push(segment);
-      seenImage = true;
+      seenMedia = true;
+    } else if (segment.kind === "video" || segment.kind === "audio") {
+      if (isWhitespaceOnly(pendingText)) {
+        pendingText = [];
+      } else {
+        flushImages();
+        flushText(seenMedia ? "both" : "end");
+      }
+      flushImages();
+      blocks.push({ kind: "media", media: segment });
+      seenMedia = true;
     } else if (pendingImages.length > 0 && segment.kind === "text" && segment.text.trim() === "") {
       pendingText.push(segment);
     } else {
@@ -1626,7 +1774,7 @@ export function dotBubbleBlocks(segments: ReadonlyArray<DotSegment>): Array<DotB
     }
   }
   if (pendingImages.length > 0) flushImages();
-  if (!isWhitespaceOnly(pendingText)) flushText(seenImage ? "start" : "both");
+  if (!isWhitespaceOnly(pendingText)) flushText(seenMedia ? "start" : "both");
   return blocks;
 }
 
