@@ -1,5 +1,9 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  EMPTY_THREAD_HISTORY_META,
+  type ThreadHistoryMeta,
+} from "@t3tools/client-runtime/state/threads";
+import {
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -21,7 +25,12 @@ import { ThreadFindBar } from "../chat/ThreadFindBar";
 import { closeThreadFind, openThreadFind } from "../chat/threadFindStore";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
-import { ChatItems, DotConversationScroll } from "./DotChat";
+import {
+  ChatItems,
+  DotConversationScroll,
+  DotHistoryControl,
+  useDotHistoryAutoLoad,
+} from "./DotChat";
 import { DotDraftCard } from "./DotDraftCard";
 import { DotMessageAvatarSetting } from "./DotSettings";
 import { DotSkillsContext } from "./DotText";
@@ -1602,6 +1611,151 @@ describe("Inline HTML embeds in Dot chat", () => {
     } finally {
       mockedHtmlRenderUrls.delete("render-sidebar-logic");
       URL.revokeObjectURL(blobUrl);
+      resetStores();
+    }
+  });
+
+  it("auto-backfills sparse initial Dot history and prefetches older pages on scroll-to-top", async () => {
+    resetStores();
+    const makeDotItem = (index: number): DotTimelineItem => ({
+      id: `hist-${index}`,
+      kind: "dot",
+      at: NOW - (100 - index) * 60_000,
+      level: "fyi",
+      source: null,
+      session: null,
+      bubbles: [`Historical message #${index}`],
+      more: null,
+      response: null,
+    });
+
+    const pages: ReadonlyArray<ReadonlyArray<DotTimelineItem>> = [
+      // Initial bounded 10-turn snapshot: 9 [quiet] Live events + 1 visible message
+      [makeDotItem(30)],
+      // First older page: 25 earlier messages (triggers initial backfill to settle)
+      Array.from({ length: 25 }, (_, i) => makeDotItem(5 + i)),
+      // Second older page: 5 even older messages (loaded only when user scrolls up)
+      Array.from({ length: 5 }, (_, i) => makeDotItem(i)),
+    ];
+
+    const loadCalls: Array<number> = [];
+
+    function Harness() {
+      const [pageIndex, setPageIndex] = useState(0);
+      const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(null);
+      const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null);
+
+      const loadedItems: Array<DotTimelineItem> = [];
+      for (let idx = pageIndex; idx >= 0; idx--) {
+        loadedItems.push(...pages[idx]!);
+      }
+
+      const hasMoreHistory = pageIndex < pages.length - 1;
+      const history: ThreadHistoryMeta = {
+        ...EMPTY_THREAD_HISTORY_META,
+        hasMoreHistory,
+        historyCursor: hasMoreHistory ? `cursor-${pageIndex + 1}` : null,
+      };
+
+      const loadNext = () => {
+        loadCalls.push(pageIndex + 1);
+        setPageIndex((current) => Math.min(current + 1, pages.length - 1));
+      };
+
+      const onManualLoad = useDotHistoryAutoLoad({
+        threadKey: scopedThreadKey(scopeThreadRef(DOT.environmentId, DOT.threadId)),
+        ready: true,
+        feedLoaded: true,
+        visibleCount: loadedItems.length,
+        history,
+        scrollContainer,
+        sentinel,
+        onLoadEarlier: loadNext,
+      });
+
+      return (
+        <SharedTooltipProvider>
+          <ReferenceThreadContext
+            value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}
+          >
+            <div className="flex h-[320px] w-[640px] flex-col">
+              <DotConversationScroll composerInset={16} containerRef={setScrollContainer}>
+                <DotHistoryControl
+                  history={history}
+                  sentinelRef={setSentinel}
+                  onLoadEarlier={onManualLoad}
+                />
+                <ChatItems
+                  items={loadedItems}
+                  dot={DOT}
+                  showAvatars={false}
+                  onDraftChange={vi.fn()}
+                  cwd="/workspace/app"
+                  openedAt={NOW + 60_000}
+                  onRetry={vi.fn()}
+                  onReply={undefined}
+                  onImageExpand={vi.fn()}
+                />
+              </DotConversationScroll>
+            </div>
+          </ReferenceThreadContext>
+        </SharedTooltipProvider>
+      );
+    }
+
+    try {
+      await using screen = await render(<Harness />);
+
+      // Initial auto-backfill fetches page 1 immediately so older messages appear without scrolling,
+      // then stops once the minimum visible item threshold (25) is reached.
+      await expect
+        .poll(() => screen.container.textContent ?? "")
+        .toContain("Historical message #5");
+      expect(screen.container.textContent).toContain("Historical message #30");
+      expect(screen.container.textContent).not.toContain("Historical message #0");
+      expect(loadCalls).toEqual([1]);
+
+      const scrollEl = screen.container.querySelector<HTMLElement>(
+        '[data-slot="dot-chat-scroll"]',
+      )!;
+      expect(scrollEl.scrollTop).toBe(0);
+      expect(scrollEl.scrollHeight).toBeGreaterThan(scrollEl.clientHeight);
+
+      // Scrolling up toward the top prefetches page 2 and reveals the earliest messages.
+      scrollEl.scrollTop = -(scrollEl.scrollHeight - scrollEl.clientHeight);
+      scrollEl.dispatchEvent(new Event("scroll"));
+
+      await expect
+        .poll(() => screen.container.textContent ?? "")
+        .toContain("Historical message #0");
+      expect(loadCalls).toEqual([1, 2]);
+      // Once all history is loaded, the Load earlier control disappears.
+      expect(screen.container.querySelector('[data-slot="dot-history-control"]')).toBeNull();
+    } finally {
+      resetStores();
+    }
+  });
+
+  it("renders manual Load earlier messages control and surfaces load errors", async () => {
+    resetStores();
+    const onLoadEarlier = vi.fn();
+    const history: ThreadHistoryMeta = {
+      ...EMPTY_THREAD_HISTORY_META,
+      hasMoreHistory: true,
+      historyCursor: "cursor-err",
+      error: "Could not load earlier history.",
+    };
+
+    try {
+      await using screen = await render(
+        <DotHistoryControl history={history} onLoadEarlier={onLoadEarlier} />,
+      );
+
+      const button = screen.getByRole("button", { name: "Load earlier messages" }).element();
+      expect(screen.container.textContent).toContain("Could not load earlier history.");
+      await userEvent.click(button);
+      expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+    } finally {
       resetStores();
     }
   });
