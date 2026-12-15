@@ -62,8 +62,8 @@ import { StandaloneLinkCards } from "../references/StandaloneLinkCard";
 import { parseStandaloneLinks } from "../references/standaloneLink.logic";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
 import {
-  extractPullRequests,
   isPullRequestBatch,
+  pullRequestKey,
   type PullRequestBatchRef,
 } from "../references/pullRequestBatch.logic";
 import { PullRequestRollup } from "../references/ReferenceSummary";
@@ -656,9 +656,34 @@ function dayLabel(at: number, now: number) {
 const PR_VISUAL_DEDUPE_WINDOW = 5;
 
 /**
- * Picks which 1–2 PRs each Pip bubble should preview with a `PullRequestVisualCard`.
- * Skips 3+ PR batch bubbles (handled by `PullRequestRollup`) and avoids repeating the same PR's
- * visual card if it was already previewed in the last ~5 timeline items.
+ * Extracts PR links from a bubble that explicitly opted into an inline showcase card via the
+ * `#dot-preview` (or `#preview`) URL hash. Casual inline mentions in prose stay compact chips.
+ */
+function extractOptInVisualPullRequests(
+  text: string,
+  repo: string | null,
+): Array<PullRequestBatchRef> {
+  const seen = new Set<string>();
+  const result: Array<PullRequestBatchRef> = [];
+  for (const segment of dotSegments(text, repo)) {
+    if (segment.kind !== "pr" || !segment.preview) continue;
+    const key = pullRequestKey(segment.repo, segment.number);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      repo: segment.repo,
+      number: segment.number,
+      url: segment.url,
+      key,
+    });
+  }
+  return result;
+}
+
+/**
+ * Picks which explicitly opted-in PRs (`#dot-preview` / `#preview`) should render an inline
+ * `PullRequestVisualCard` beneath a Pip bubble. Casual inline PR mentions are never auto-expanded.
+ * Still dedupes identical PRs across recent messages unless re-requested after the window passes.
  */
 function selectVisualPullRequestsByItem(
   items: ReadonlyArray<DotTimelineItem>,
@@ -673,10 +698,10 @@ function selectVisualPullRequestsByItem(
     if (item.kind !== "dot") return;
     const perBubble = item.bubbles.map((bubble) => {
       if (isPullRequestBatch(bubble, repo)) return [];
-      const extracted = extractPullRequests(bubble, repo);
-      if (extracted.length === 0 || extracted.length > 2) return [];
+      const optedIn = extractOptInVisualPullRequests(bubble, repo);
+      if (optedIn.length === 0 || optedIn.length > 2) return [];
       const fresh: Array<PullRequestBatchRef> = [];
-      for (const pr of extracted) {
+      for (const pr of optedIn) {
         const prev = lastPreviewedAt.get(pr.key);
         if (prev !== undefined && index - prev <= PR_VISUAL_DEDUPE_WINDOW) continue;
         lastPreviewedAt.set(pr.key, index);
@@ -1071,7 +1096,7 @@ function ChatItem(props: {
                     className={cn(
                       "flex min-w-0 flex-col gap-1.5",
                       showAvatars && "pl-10",
-                      "max-w-[min(88%,36rem)]",
+                      "max-w-[min(86%,30rem)]",
                     )}
                   >
                     {visualPrs.map((pr) => (

@@ -255,39 +255,39 @@ describe("Pull request visuals & Dot chat polish", () => {
     expect(onImageExpand).toHaveBeenCalledTimes(1);
   });
 
-  it("dedupes visual PR cards across recent Pip bubbles and animates only newly arrived items", async () => {
+  it("keeps casual inline PR mentions compact with a clickable media trigger, and opens the Before/After lightbox on click", async () => {
     useForkFeatureStore.setState({ values: {}, pausedPipJobs: [] });
-    seedPr("acme/app", 820);
-    seedMedia("acme/app", 820, [
+    seedPr("acme/app", 819);
+    seedMedia("acme/app", 819, [
       {
-        id: "2222222222222222",
-        alt: "Visual PR",
-        proxyUrl: `${TINY_PNG}#dedupe`,
+        id: "3333333333333333",
+        alt: "Header before",
+        proxyUrl: `${TINY_PNG}#casual-b`,
         width: 800,
         height: 450,
+        role: "before",
+      },
+      {
+        id: "4444444444444444",
+        alt: "Header after",
+        proxyUrl: `${TINY_PNG}#casual-a`,
+        width: 800,
+        height: 450,
+        role: "after",
       },
     ]);
 
     const items: ReadonlyArray<DotTimelineItem> = [
       {
-        id: "dot-old",
+        id: "dot-casual",
         kind: "dot",
-        at: NOW - 10_000,
+        at: NOW - 5_000,
         level: "chat",
         source: null,
         session: null,
-        bubbles: ["Check out [#820](https://github.com/acme/app/pull/820)."],
-        more: null,
-        response: null,
-      },
-      {
-        id: "dot-new",
-        kind: "dot",
-        at: NOW + 5_000,
-        level: "chat",
-        source: null,
-        session: null,
-        bubbles: ["Still watching [#820](https://github.com/acme/app/pull/820)."],
+        bubbles: [
+          "On rootMargin in [#819](https://github.com/acme/app/pull/819), it's a string only because IntersectionObserver requires it.",
+        ],
         more: null,
         response: null,
       },
@@ -315,9 +315,85 @@ describe("Pull request visuals & Dot chat polish", () => {
       </SharedTooltipProvider>,
     );
 
-    // Mentioned in two adjacent messages, but preview card renders once (deduped).
-    expect(screen.container.querySelectorAll('[data-pr-visual-card="acme/app#820"]')).toHaveLength(
-      1,
+    // No inline visual card on casual mention.
+    expect(screen.container.querySelector('[data-pr-visual-card="acme/app#819"]')).toBeNull();
+
+    // Subtle clickable media trigger appears beside the inline chip.
+    const trigger = screen.container.querySelector("[data-pr-chip-media-trigger]");
+    expect(trigger).not.toBeNull();
+    expect(trigger?.textContent).toBe("2");
+
+    // Clicking the media trigger opens the interactive Before/After lightbox.
+    await userEvent.click(trigger!);
+    await expect.poll(() => document.querySelector("[data-pr-media-lightbox]")).not.toBeNull();
+    expect(document.querySelector('[data-pr-media-lightbox] [role="slider"]')).not.toBeNull();
+  });
+
+  it("renders inline visual PR cards only on #dot-preview opt-in, dedupes recent repeats, and animates only newly arrived items", async () => {
+    useForkFeatureStore.setState({ values: {}, pausedPipJobs: [] });
+    seedPr("acme/app", 820);
+    seedMedia("acme/app", 820, [
+      {
+        id: "2222222222222222",
+        alt: "Visual PR",
+        proxyUrl: `${TINY_PNG}#dedupe`,
+        width: 800,
+        height: 450,
+      },
+    ]);
+
+    const items: ReadonlyArray<DotTimelineItem> = [
+      {
+        id: "dot-old",
+        kind: "dot",
+        at: NOW - 10_000,
+        level: "chat",
+        source: null,
+        session: null,
+        bubbles: ["Check out [#820](https://github.com/acme/app/pull/820#dot-preview)."],
+        more: null,
+        response: null,
+      },
+      {
+        id: "dot-new",
+        kind: "dot",
+        at: NOW + 5_000,
+        level: "chat",
+        source: null,
+        session: null,
+        bubbles: ["Still watching [#820](https://github.com/acme/app/pull/820#dot-preview)."],
+        more: null,
+        response: null,
+      },
+    ];
+
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <DotRepoContext value="acme/app">
+          <ReferenceThreadContext
+            value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}
+          >
+            <ChatItems
+              items={items}
+              dot={DOT}
+              showAvatars
+              onDraftChange={vi.fn()}
+              cwd="/workspace/app"
+              openedAt={NOW}
+              onRetry={vi.fn()}
+              onReply={undefined}
+              onImageExpand={vi.fn()}
+            />
+          </ReferenceThreadContext>
+        </DotRepoContext>
+      </SharedTooltipProvider>,
+    );
+
+    // Opted in across two adjacent messages, but preview card renders once (deduped) and strips #dot-preview from the card link.
+    const cards = screen.container.querySelectorAll('[data-pr-visual-card="acme/app#820"]');
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.querySelector("a")?.getAttribute("href")).toBe(
+      "https://github.com/acme/app/pull/820",
     );
 
     const oldRow = screen.container.querySelector('[data-dot-item-id="dot-old"]');

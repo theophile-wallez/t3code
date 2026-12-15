@@ -2,6 +2,17 @@
 
 // Links worth a chip. A PR link to a comment or file keeps its own label.
 const PULL_REQUEST_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?(?:[?#]\S*)?$/;
+const PR_PREVIEW_HASH = /#(?:dot-preview|preview)$/i;
+
+/** Whether a PR URL carries the opt-in `#dot-preview` (or `#preview`) showcase hash. */
+export function hasPullRequestPreviewHash(url: string): boolean {
+  return PR_PREVIEW_HASH.test(url.trim());
+}
+
+/** Strips the synthetic `#dot-preview` / `#preview` opt-in hash before opening GitHub or displaying. */
+export function stripPullRequestPreviewHash(url: string): string {
+  return url.replace(PR_PREVIEW_HASH, "");
+}
 const LINEAR_URL =
   /^https:\/\/linear\.app\/[\w-]+\/issue\/([A-Z][A-Z0-9]{1,9}-\d{1,6})(?:[/?#]\S*)?$/;
 const SLACK_MESSAGE_URL =
@@ -21,7 +32,14 @@ export type ReferenceLink =
 
 export function parseReferenceLink(url: string): ReferenceLink | null {
   const pull = PULL_REQUEST_URL.exec(url);
-  if (pull) return { kind: "pr", repo: pull[1] ?? "", number: Number(pull[2]), url };
+  if (pull) {
+    return {
+      kind: "pr",
+      repo: pull[1] ?? "",
+      number: Number(pull[2]),
+      url: stripPullRequestPreviewHash(url),
+    };
+  }
   const issue = LINEAR_URL.exec(url);
   if (issue) return { kind: "linear", id: issue[1] ?? "", url };
   const slack = SLACK_MESSAGE_URL.exec(url);

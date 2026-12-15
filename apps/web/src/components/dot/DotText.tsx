@@ -19,7 +19,10 @@ import { pairBeforeAfterImages } from "../media/imageCompare.logic";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 import { openOutside, useReferenceThread } from "../references/ReferenceCards";
-import { usePhasePulseClassName } from "../references/PullRequestVisualCard";
+import {
+  PullRequestChipMediaTrigger,
+  usePhasePulseClassName,
+} from "../references/PullRequestVisualCard";
 import {
   CHIP_CLASS_NAME,
   COMPACT_CHIP_CLASS_NAME,
@@ -429,7 +432,17 @@ function DotPullRequestChip(props: {
   return props.compact ? (
     button
   ) : (
-    <ReferenceHoverCard reference={{ kind: "pr", repo, number, url }} trigger={button} />
+    <span className="inline-flex max-w-full items-center align-middle">
+      <ReferenceHoverCard reference={{ kind: "pr", repo, number, url }} trigger={button} />
+      {!props.micro ? (
+        <PullRequestChipMediaTrigger
+          repo={repo}
+          number={number}
+          url={url}
+          onAccent={props.onAccent}
+        />
+      ) : null}
+    </span>
   );
 }
 

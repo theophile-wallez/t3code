@@ -1413,6 +1413,42 @@ describe("the chat", () => {
     expect(dotSegments("#101", null)).toEqual([{ kind: "text", text: "#101" }]);
   });
 
+  it("recognizes #dot-preview and #preview hashes on PR links and strips them from the href", () => {
+    expect(
+      dotSegments(
+        "Check [#55](https://github.com/acme/app/pull/55#dot-preview) and https://github.com/acme/app/pull/56#preview, plus [#57](https://github.com/acme/app/pull/57#discussion_r12).",
+      ),
+    ).toEqual([
+      { kind: "text", text: "Check " },
+      {
+        kind: "pr",
+        label: "#55",
+        url: "https://github.com/acme/app/pull/55",
+        repo: "acme/app",
+        number: 55,
+        preview: true,
+      },
+      { kind: "text", text: " and " },
+      {
+        kind: "pr",
+        label: "https://github.com/acme/app/pull/56#preview",
+        url: "https://github.com/acme/app/pull/56",
+        repo: "acme/app",
+        number: 56,
+        preview: true,
+      },
+      { kind: "text", text: ", plus " },
+      {
+        kind: "pr",
+        label: "#57",
+        url: "https://github.com/acme/app/pull/57#discussion_r12",
+        repo: "acme/app",
+        number: 57,
+      },
+      { kind: "text", text: "." },
+    ]);
+  });
+
   it("reads T3 thread links as threads, with their label or none", () => {
     const url = "t3-thread://v2/env-1/thread-1";
     expect(dotSegments(`Have your [train session](${url}) fix it, or ${url}.`)).toEqual([
