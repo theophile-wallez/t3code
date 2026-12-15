@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -9,13 +10,17 @@ import type { DotDraft } from "../../../vite/dotDraftsModel";
 import type { DotReactionsMap } from "../../../vite/dotReactionsModel";
 import { useForkFeatureStore } from "../../forkFeatures/forkFeatureStore";
 import { useForkNetworkStore } from "../../forkFeatures/forkNetworkStore";
+import { ThreadFindBar } from "../chat/ThreadFindBar";
+import { closeThreadFind, openThreadFind } from "../chat/threadFindStore";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
-import { ChatItems } from "./DotChat";
+import { ChatItems, DotConversationScroll } from "./DotChat";
 import { DotDraftCard } from "./DotDraftCard";
 import { DotMessageAvatarSetting } from "./DotSettings";
+import { withReply } from "./dot.logic";
 import type { DotIdentity } from "./dotStore";
 import type { DotTimelineItem } from "./dotDrafts.logic";
+import { useDotFind } from "./useDotFind";
 
 const TINY_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -805,5 +810,372 @@ describe("Inline reference chips inside Pip user vs dot bubbles", () => {
     expect(dotChip!.dataset.chipTone).toBe("default");
     expect(dotChip!.className).toContain("bg-background/70");
     expect(dotChip!.className).not.toContain("bg-primary-foreground/15");
+  });
+});
+
+describe("Replying to own user messages in Pip chat", () => {
+  it("renders a reply action on user bubbles without shifting right alignment or colliding with reactions, and labels self-replies vs Pip replies", async () => {
+    resetStores();
+    const onReplyYou = vi.fn();
+    const onJumpToItem = vi.fn();
+    try {
+      const items: ReadonlyArray<DotTimelineItem> = [
+        {
+          id: "r1:you",
+          messageId: "u1",
+          kind: "you",
+          at: NOW,
+          text: "Please check PR #42 before lunch",
+          attachments: [],
+          ack: "handled",
+        },
+        {
+          id: "r1:dot",
+          kind: "dot",
+          at: NOW + 1_000,
+          level: "fyi",
+          source: null,
+          session: null,
+          bubbles: ["Checks are green on #42."],
+          more: null,
+          response: {
+            messageId: "a1",
+            itemId: TurnItemId.make("item-a1"),
+            text: "[fyi] Checks are green on #42.",
+          },
+        },
+        {
+          id: "r2:you",
+          messageId: "u2",
+          kind: "you",
+          at: NOW + 2_000,
+          text: withReply("Please check PR #42 before lunch", "Actually check #43 too", {
+            author: "you",
+          }),
+          attachments: [],
+          ack: "handled",
+        },
+        {
+          id: "r3:you",
+          messageId: "u3",
+          kind: "you",
+          at: NOW + 3_000,
+          text: "[Checks are green on #42.](t3-context://v1/response/response_a1) Awesome, thanks!",
+          attachments: [],
+          ack: "handled",
+        },
+        {
+          id: "r4:you",
+          messageId: "u4",
+          kind: "you",
+          at: NOW + 4_000,
+          text: "https://github.com/acme/app/pull/42",
+          attachments: [],
+          ack: "handled",
+        },
+      ];
+      const reactions: DotReactionsMap = {
+        u1: { messageId: "u1", emoji: "👀", updatedAt: NOW + 500, threadId: DOT.threadId },
+      };
+
+      await using screen = await render(
+        <SharedTooltipProvider>
+          <ReferenceThreadContext
+            value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}
+          >
+            <div className="w-[640px] px-4">
+              <div
+                data-testid="reply-lane"
+                className="mx-auto flex w-full min-w-0 flex-col gap-1 overflow-x-hidden"
+              >
+                <ChatItems
+                  items={items}
+                  dot={DOT}
+                  showAvatars={true}
+                  reactions={reactions}
+                  onDraftChange={vi.fn()}
+                  cwd="/workspace/app"
+                  openedAt={NOW}
+                  onRetry={vi.fn()}
+                  onReply={vi.fn()}
+                  onReplyYou={onReplyYou}
+                  onJumpToItem={onJumpToItem}
+                  onImageExpand={vi.fn()}
+                />
+              </div>
+            </div>
+          </ReferenceThreadContext>
+        </SharedTooltipProvider>,
+      );
+
+      const lane = screen.container.querySelector('[data-testid="reply-lane"]') as HTMLElement;
+      const laneRect = lane.getBoundingClientRect();
+
+      // Every user message row (plain text, self-reply, response-reply, standalone link) has a Reply button.
+      const userRows = [
+        ...screen.container.querySelectorAll<HTMLElement>('[data-slot="dot-you-row"]'),
+      ];
+      expect(userRows).toHaveLength(4);
+
+      const firstBubble = userRows[0]!.querySelector('[data-slot="dot-you-bubble"]') as HTMLElement;
+      const firstReplyBtn = userRows[0]!.querySelector(
+        '[data-slot="dot-reply-button"]',
+      ) as HTMLButtonElement;
+      const reactionPill = userRows[0]!.querySelector(
+        '[data-slot="dot-reaction-pill"]',
+      ) as HTMLElement;
+      expect(firstReplyBtn).not.toBeNull();
+      expect(reactionPill).not.toBeNull();
+
+      // User bubble stays flush-right and the reply button sits to the left without overlapping the Tapback pill.
+      expect(
+        Math.abs(firstBubble.getBoundingClientRect().right - laneRect.right),
+      ).toBeLessThanOrEqual(1);
+      expect(firstReplyBtn.getBoundingClientRect().right).toBeLessThanOrEqual(
+        reactionPill.getBoundingClientRect().left + 1,
+      );
+      expect(lane.scrollWidth).toBeLessThanOrEqual(lane.clientWidth);
+
+      // Clicking Reply on a self-reply message quotes its clean body (never the nested quote).
+      const secondReplyBtn = userRows[1]!.querySelector(
+        '[data-slot="dot-reply-button"]',
+      ) as HTMLButtonElement;
+      await userEvent.click(secondReplyBtn);
+      expect(onReplyYou).toHaveBeenCalledWith("Actually check #43 too", "r2:you");
+
+      // Clicking Reply on a standalone-link user message quotes the link text.
+      const linkReplyBtn = userRows[3]!.querySelector(
+        '[data-slot="dot-reply-button"]',
+      ) as HTMLButtonElement;
+      await userEvent.click(linkReplyBtn);
+      expect(onReplyYou).toHaveBeenCalledWith("https://github.com/acme/app/pull/42", "r4:you");
+
+      // Rendered quote labels distinguish self-replies from assistant replies, and clicking jumps to original.
+      expect(screen.container.textContent).toContain("You replied to yourself");
+      expect(screen.container.textContent).toContain("You replied to Pip");
+
+      const quoteButtons = [
+        ...screen.container.querySelectorAll<HTMLButtonElement>('[data-slot="dot-reply-quote"]'),
+      ];
+      expect(quoteButtons).toHaveLength(2);
+      expect(quoteButtons[0]!.dataset.replyAuthor).toBe("you");
+      expect(quoteButtons[1]!.dataset.replyAuthor).toBe("dot");
+
+      await userEvent.click(quoteButtons[0]!);
+      expect(onJumpToItem).toHaveBeenCalledWith("r1:you");
+
+      await userEvent.click(quoteButtons[1]!);
+      expect(onJumpToItem).toHaveBeenCalledWith("r1:dot");
+    } finally {
+      resetStores();
+    }
+  });
+});
+
+function DotFindHarness(props: {
+  readonly items: ReadonlyArray<DotTimelineItem>;
+  readonly composerInset?: number;
+}) {
+  const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(null);
+  const threadRef = scopeThreadRef(DOT.environmentId, DOT.threadId);
+  const composerInset = props.composerInset ?? 80;
+  const find = useDotFind({
+    thread: threadRef,
+    container: scrollContainer,
+    bottomInset: composerInset,
+  });
+  return (
+    <ReferenceThreadContext value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}>
+      <div className="relative flex h-[320px] w-[640px] flex-col overflow-hidden bg-background">
+        <ThreadFindBar {...find.barProps} />
+        <DotConversationScroll
+          composerInset={composerInset}
+          containerRef={setScrollContainer}
+          findHighlights={find.open && find.trimmedQuery.length > 0}
+        >
+          <ChatItems
+            items={props.items}
+            dot={DOT}
+            showAvatars={true}
+            onDraftChange={vi.fn()}
+            cwd="/workspace/app"
+            openedAt={NOW}
+            onRetry={vi.fn()}
+            onReply={undefined}
+            findQuery={find.trimmedQuery}
+            onImageExpand={vi.fn()}
+          />
+        </DotConversationScroll>
+      </div>
+    </ReferenceThreadContext>
+  );
+}
+
+describe("Pip in-chat search", () => {
+  it("finds, highlights, auto-expands hidden More/draft details, and scrolls flex-col-reverse to every match", async () => {
+    resetStores();
+    closeThreadFind();
+    const threadRef = scopeThreadRef(DOT.environmentId, DOT.threadId);
+    const threadKey = scopedThreadKey(threadRef);
+
+    const fillerItems: Array<DotTimelineItem> = Array.from({ length: 14 }, (_, index) => ({
+      id: `filler-${index}`,
+      kind: index % 2 === 0 ? "you" : "dot",
+      at: NOW + (index + 1) * 1_000,
+      ...(index % 2 === 0
+        ? {
+            text: `Routine check-in message number ${index} with padding text to create real vertical scroll height.`,
+            attachments: [],
+          }
+        : {
+            level: "fyi" as const,
+            source: null,
+            session: null,
+            bubbles: [
+              `Everything looks calm for round ${index}, continuing to watch your open pull requests.`,
+            ],
+            more: null,
+            response: null,
+          }),
+    })) as Array<DotTimelineItem>;
+
+    const items: ReadonlyArray<DotTimelineItem> = [
+      {
+        id: "old:you",
+        kind: "you",
+        at: NOW,
+        text: "Can you inspect the kaleidoscope token rotation?",
+        attachments: [],
+      },
+      {
+        id: "old:dot-more",
+        kind: "dot",
+        at: NOW + 500,
+        level: "fyi",
+        source: null,
+        session: null,
+        bubbles: ["Checked the cluster logs."],
+        more: "Detailed trace: kaleidoscope pod-3 returned 503.",
+        response: null,
+      },
+      ...fillerItems,
+      {
+        id: "draft:sent-kaleidoscope",
+        kind: "draft",
+        at: NOW + 20_000,
+        draft: makeDraft({
+          id: "d_find01",
+          status: "sent",
+          sentAt: NOW + 20_500,
+          body: "First line of the message.\n\nSecond paragraph mentions kaleidoscope in the hidden draft body.",
+        }),
+      },
+      {
+        id: "recent:dot",
+        kind: "dot",
+        at: NOW + 21_000,
+        level: "chat",
+        source: null,
+        session: null,
+        bubbles: ["All clear on kaleidoscope now."],
+        more: null,
+        response: null,
+      },
+    ];
+
+    try {
+      await using screen = await render(<DotFindHarness items={items} composerInset={80} />);
+      const scrollEl = screen.container.querySelector(
+        '[data-slot="dot-chat-scroll"]',
+      ) as HTMLElement;
+      expect(scrollEl.scrollHeight).toBeGreaterThan(scrollEl.clientHeight);
+
+      // Open find via the shared threadFindStore (same path as Cmd+F and header Search button).
+      openThreadFind(threadKey);
+      const searchBox = screen.getByRole("searchbox", { name: "Find in thread" });
+      await expect.element(searchBox).toBeVisible();
+      await userEvent.fill(searchBox, "kaleidoscope");
+
+      // Should find all 4 occurrences (old user bubble, hidden More, collapsed sent draft, recent dot bubble)
+      // and pick the first match in the visible viewport (the collapsed sent draft, 3/4), auto-expanding it.
+      await expect
+        .poll(() => screen.container.querySelector("[data-thread-find-bar]")?.textContent)
+        .toContain("3/4");
+      expect(scrollEl.hasAttribute("data-thread-find-highlights")).toBe(true);
+      const draftCard = screen.container.querySelector(
+        '[data-slot="dot-draft-card"]',
+      ) as HTMLElement;
+      await expect.poll(() => draftCard.dataset.collapsed).toBe("false");
+      await expect.poll(() => CSS.highlights.get("t3-thread-find-active")?.size ?? 0).toBe(1);
+
+      const nextBtn = screen.getByRole("button", { name: "Next match" }).element();
+      const prevBtn = screen.getByRole("button", { name: "Previous match" }).element();
+
+      // Stepping Next lands on the newest dot bubble (4/4).
+      await userEvent.click(nextBtn);
+      await expect
+        .poll(() => screen.container.querySelector("[data-thread-find-bar]")?.textContent)
+        .toContain("4/4");
+
+      // Stepping Previous twice lands on the hidden --- More detail (2/4), auto-expands More, and scrolls up!
+      await userEvent.click(prevBtn);
+      await expect
+        .poll(() => screen.container.querySelector("[data-thread-find-bar]")?.textContent)
+        .toContain("3/4");
+      await userEvent.click(prevBtn);
+      await expect
+        .poll(() => screen.container.querySelector("[data-thread-find-bar]")?.textContent)
+        .toContain("2/4");
+      await expect
+        .poll(() => {
+          const active = [...(CSS.highlights.get("t3-thread-find-active") ?? [])][0] as
+            | Range
+            | undefined;
+          if (!active) return false;
+          const rect = active.getBoundingClientRect();
+          const viewport = scrollEl.getBoundingClientRect();
+          return (
+            rect.height > 0 && rect.top >= viewport.top - 2 && rect.bottom <= viewport.bottom - 70
+          );
+        })
+        .toBe(true);
+      expect(screen.container.textContent).toContain(
+        "Detailed trace: kaleidoscope pod-3 returned 503.",
+      );
+
+      // Stepping Previous again lands on the oldest user bubble (1/4) and scrolls it into view.
+      await userEvent.click(prevBtn);
+      await expect
+        .poll(() => screen.container.querySelector("[data-thread-find-bar]")?.textContent)
+        .toContain("1/4");
+      await expect
+        .poll(() => {
+          const active = [...(CSS.highlights.get("t3-thread-find-active") ?? [])][0] as
+            | Range
+            | undefined;
+          if (!active) return false;
+          const rect = active.getBoundingClientRect();
+          const viewport = scrollEl.getBoundingClientRect();
+          return (
+            rect.height > 0 && rect.top >= viewport.top - 2 && rect.bottom <= viewport.bottom - 70
+          );
+        })
+        .toBe(true);
+
+      // Stepping Next moves forward to 2/4 cleanly.
+      await userEvent.click(nextBtn);
+      await expect
+        .poll(() => screen.container.querySelector("[data-thread-find-bar]")?.textContent)
+        .toContain("2/4");
+
+      // Closing find clears highlights and hides the bar.
+      await userEvent.click(screen.getByRole("button", { name: "Close find" }).element());
+      await expect.poll(() => screen.container.querySelector("[data-thread-find-bar]")).toBeNull();
+      expect(CSS.highlights.get("t3-thread-find")?.size ?? 0).toBe(0);
+      expect(CSS.highlights.get("t3-thread-find-active")?.size ?? 0).toBe(0);
+    } finally {
+      closeThreadFind();
+      resetStores();
+    }
   });
 });

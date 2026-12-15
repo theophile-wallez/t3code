@@ -9,7 +9,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { serverEnvironment } from "../../state/server";
-import { buildDotFeed, dotMood } from "./dot.logic";
+import { buildDotFeed, dotMood, type DotReplyContext } from "./dot.logic";
 import { unreadDotReports, useDotStore, type DotIdentity } from "./dotStore";
 
 const HOME_GRACE_MS = 2 * 60_000;
@@ -59,6 +59,31 @@ export function useDot() {
 
 export type DotState = ReturnType<typeof useDot>;
 
+function replyContextOf(records: ReadonlyArray<unknown> | undefined): DotReplyContext | undefined {
+  if (!records) return undefined;
+  for (const record of records) {
+    if (typeof record !== "object" || record === null) continue;
+    const candidate = record as {
+      kind?: unknown;
+      contextId?: unknown;
+      citation?: { messageId?: unknown; text?: unknown } | null;
+    };
+    if (
+      candidate.kind === "response" &&
+      typeof candidate.contextId === "string" &&
+      typeof candidate.citation?.messageId === "string" &&
+      typeof candidate.citation?.text === "string"
+    ) {
+      return {
+        contextId: candidate.contextId,
+        messageId: candidate.citation.messageId,
+        text: candidate.citation.text,
+      };
+    }
+  }
+  return undefined;
+}
+
 /** Reads the whole home thread, so only the dot page and the ping reader mount it. */
 export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<ScheduledTask>) {
   const thread = useThreadProjection(dot ? scopeThreadRef(dot.environmentId, dot.threadId) : null);
@@ -89,6 +114,7 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
       scheduledTaskId: message.scheduledTaskId,
       senderThreadId: message.senderThreadId,
       attachments: message.attachments,
+      replyContext: replyContextOf(message.context?.records),
       itemId: itemIds.get(message.id),
       streaming: message.streaming,
       at: DateTime.toEpochMillis(message.createdAt),

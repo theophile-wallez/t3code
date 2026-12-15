@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -10,6 +10,7 @@ import {
   dotJobTitle,
   dotMood,
   dotRunAck,
+  findReplyTargetItemId,
   friendlyCadence,
   buildDotChat,
   notificationText,
@@ -20,6 +21,7 @@ import {
   dotSegments,
   parseDotReply,
   plainText,
+  replyBannerPreview,
   splitReply,
   TYPING_DELAY_MS,
   typingDelayMs,
@@ -924,15 +926,170 @@ describe("the chat", () => {
     ]);
   });
 
-  it("quotes the bubble I reply to, and reads it back", () => {
+  it("quotes the bubble I reply to, and reads it back for both dot and user replies", () => {
     const sent = withReply("Hitting Re-run\nshould start it.", "Done, thanks!");
     expect(sent).toBe("> Hitting Re-run should start it.\n\nDone, thanks!");
     expect(splitReply(sent)).toEqual({
       quote: "Hitting Re-run should start it.",
+      author: "dot",
+      targetMessageId: null,
       text: "Done, thanks!",
     });
     expect(withReply(null, "hi")).toBe("hi");
-    expect(splitReply("> no answer")).toEqual({ quote: null, text: "> no answer" });
+    expect(splitReply("> no answer")).toEqual({
+      quote: null,
+      author: null,
+      targetMessageId: null,
+      text: "> no answer",
+    });
+
+    // Replying to my own message prefixes `> You: ` so the agent knows I quoted myself.
+    const selfSent = withReply("Check PR #42\nwhen CI finishes", "Any update?", { author: "you" });
+    expect(selfSent).toBe("> You: Check PR #42 when CI finishes\n\nAny update?");
+    expect(splitReply(selfSent)).toEqual({
+      quote: "Check PR #42 when CI finishes",
+      author: "you",
+      targetMessageId: null,
+      text: "Any update?",
+    });
+
+    // Image-only reply to own message keeps the quote line intact after askText().trim().
+    const imageOnlySelf = withReply("Check PR #42", "", { author: "you" });
+    expect(imageOnlySelf).toBe("> You: Check PR #42");
+    expect(splitReply(imageOnlySelf)).toEqual({
+      quote: "Check PR #42",
+      author: "you",
+      targetMessageId: null,
+      text: "",
+    });
+
+    // Composer replyToResponse sends a leading t3-context://v1/response/ link.
+    const responseRef = "[All checks are green.](t3-context://v1/response/response_m9) Ship it!";
+    expect(splitReply(responseRef)).toEqual({
+      quote: "All checks are green.",
+      author: "dot",
+      targetMessageId: "m9",
+      text: "Ship it!",
+    });
+    expect(
+      splitReply(responseRef, {
+        contextId: "response_m9",
+        messageId: "m9",
+        text: "All checks are green on PR #42 and ready to merge.",
+      }),
+    ).toEqual({
+      quote: "All checks are green on PR #42 and ready to merge.",
+      author: "dot",
+      targetMessageId: "m9",
+      text: "Ship it!",
+    });
+
+    expect(replyBannerPreview("  line one\n\nline   two  ")).toBe("line one line two");
+    expect(replyBannerPreview("a".repeat(150))).toBe(`${"a".repeat(119)}…`);
+  });
+
+  it("resolves jump targets for replies to own messages and assistant messages", () => {
+    const selfReplyText = withReply("Can you rebase PR #42?", "Also check #43 please", {
+      author: "you",
+    });
+    const nestedSelfReplyText = withReply("Also check #43 please", "Still waiting on #43", {
+      author: "you",
+    });
+    const assistantReplyText = "[Rebased #42](t3-context://v1/response/response_a1) Thanks!";
+    const items = [
+      {
+        kind: "you" as const,
+        id: "r1:you",
+        messageId: "u1",
+        at: 1,
+        text: "Can you rebase PR #42?",
+        attachments: [],
+      },
+      {
+        kind: "dot" as const,
+        id: "r1:dot",
+        at: 2,
+        level: "fyi" as const,
+        bubbles: ["Rebased #42 and pushed."],
+        more: null,
+        source: null,
+        session: null,
+        response: {
+          messageId: "a1",
+          itemId: TurnItemId.make("item-a1"),
+          text: "[fyi] Rebased #42 and pushed.",
+        },
+      },
+      {
+        kind: "you" as const,
+        id: "r2:you",
+        messageId: "u2",
+        at: 3,
+        text: selfReplyText,
+        attachments: [],
+      },
+      {
+        kind: "you" as const,
+        id: "r3:you",
+        messageId: "u3",
+        at: 4,
+        text: nestedSelfReplyText,
+        attachments: [],
+      },
+      {
+        kind: "you" as const,
+        id: "r4:you",
+        messageId: "u4",
+        at: 5,
+        text: assistantReplyText,
+        attachments: [],
+      },
+    ];
+
+    expect(findReplyTargetItemId(items, 2, splitReply(selfReplyText))).toBe("r1:you");
+    expect(findReplyTargetItemId(items, 3, splitReply(nestedSelfReplyText))).toBe("r2:you");
+    expect(findReplyTargetItemId(items, 4, splitReply(assistantReplyText))).toBe("r1:dot");
+    expect(
+      findReplyTargetItemId(items, 2, {
+        quote: "Paged out message",
+        author: "you",
+        targetMessageId: null,
+      }),
+    ).toBeNull();
+  });
+
+  it("preserves replyContext on user messages through buildDotFeed and buildDotChat", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [
+        { id: "r0", userMessageId: "u0", status: "completed", requestedAt: 1, completedAt: 2 },
+        { id: "r1", userMessageId: "u1", status: "completed", requestedAt: 10, completedAt: 12 },
+      ],
+      messages: [
+        { id: "u0", role: "user", text: "hatch", runId: "r0", streaming: false, at: 1 },
+        { id: "a0", role: "assistant", text: "[fyi] Hi!", runId: "r0", streaming: false, at: 2 },
+        {
+          id: "u1",
+          role: "user",
+          text: "[Hi!](t3-context://v1/response/response_a0) Hey there",
+          runId: "r1",
+          replyContext: {
+            contextId: "response_a0",
+            messageId: "a0",
+            text: "Hi! Watching your PRs.",
+          },
+          streaming: false,
+          at: 10,
+        },
+      ],
+    });
+    const chat = buildDotChat(feed, "Pip");
+    const youItem = chat.find((item) => item.kind === "you");
+    expect(youItem?.kind === "you" && youItem.replyContext).toEqual({
+      contextId: "response_a0",
+      messageId: "a0",
+      text: "Hi! Watching your PRs.",
+    });
   });
 
   it("reads bare #numbers as PRs of the repo the chat links to", () => {

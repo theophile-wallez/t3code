@@ -1,4 +1,6 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DotCoordinator } from "../components/dot/DotCoordinator";
+import { useDotStore } from "../components/dot/dotStore";
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
@@ -40,22 +42,34 @@ export const Route = createFileRoute("/_chat")({
     ) {
       throw redirect({ to: "/pair", replace: true });
     }
-    return { appModalPage: isAppModalPage(location.pathname) };
+    return {
+      appModalPage: isAppModalPage(location.pathname),
+      isDotRoute: location.pathname === "/dot",
+    };
   },
   component: ChatRouteLayout,
   // Every match carries the whole location's params, so this layout sees the thread route's too.
-  onEnter: ({ context, params }) => retainThreadFindForRouteMatch(context.appModalPage, params),
-  onStay: ({ context, params }) => retainThreadFindForRouteMatch(context.appModalPage, params),
+  onEnter: ({ context, params }) =>
+    retainThreadFindForRouteMatch(context.appModalPage, context.isDotRoute, params),
+  onStay: ({ context, params }) =>
+    retainThreadFindForRouteMatch(context.appModalPage, context.isDotRoute, params),
   onLeave: () => retainThreadFindForRoute({ modalPage: false, threadRef: null }),
 });
 
 function retainThreadFindForRouteMatch(
   modalPage: boolean,
+  isDotRoute: boolean,
   params: Partial<Record<"environmentId" | "threadId", string>>,
 ) {
   const target = resolveThreadRouteTarget(params);
+  const dot = isDotRoute ? useDotStore.getState().dot : null;
   retainThreadFindForRoute({
     modalPage,
-    threadRef: target?.kind === "server" ? target.threadRef : null,
+    threadRef:
+      target?.kind === "server"
+        ? target.threadRef
+        : dot
+          ? scopeThreadRef(dot.environmentId, dot.threadId)
+          : null,
   });
 }

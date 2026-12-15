@@ -3352,7 +3352,8 @@ export default function ChatView(props: ChatViewProps) {
   const timelineSkills = activeProviderStatus
     ? resolveProviderMentionSkillsForCwd(activeProviderStatus, gitCwd, retainedSkillMentions)
     : EMPTY_PROVIDER_SKILLS;
-  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
+  const isForkTimeline = props.forkTimeline !== undefined;
+  const threadFindEnabled = isForkTimeline || (isServerThread && serverConfig?.threadFind === true);
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
@@ -3402,8 +3403,7 @@ export default function ChatView(props: ChatViewProps) {
         event.keyCode !== 229 &&
         turnNavigationRef.current?.step("next") === true,
       "chat.find": () => {
-        if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
-          return false;
+        if (!threadFindEnabled || activeThreadKey === null) return false;
         openThreadFind(activeThreadKey);
       },
       "composer.cycleHost": ({ event }) => {
@@ -4174,7 +4174,7 @@ export default function ChatView(props: ChatViewProps) {
                 aria-hidden
                 className={cn(
                   "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] [-webkit-app-region:no-drag]",
-                  props.forkHeaderActions ? "w-44" : "w-28",
+                  props.forkHeaderActions ? "w-52" : "w-28",
                 )}
               />
             ) : null}
@@ -4184,7 +4184,7 @@ export default function ChatView(props: ChatViewProps) {
               <div
                 className={cn(
                   "flex min-w-0 flex-1 items-center",
-                  !rightPanelControlsInPanel && (inlineRightPanelOwnsTitleBar ? "pr-28" : "pr-44"),
+                  !rightPanelControlsInPanel && (inlineRightPanelOwnsTitleBar ? "pr-28" : "pr-52"),
                 )}
               >
                 {props.forkHeader}
@@ -4225,7 +4225,7 @@ export default function ChatView(props: ChatViewProps) {
               serverSkills: serverConfig?.threadFindServerSkills === true,
               providerInstanceId: activeProviderInstanceId,
               thread: activeThreadRef,
-              enabled: threadFindEnabled,
+              enabled: threadFindEnabled && !isForkTimeline,
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
@@ -4239,7 +4239,9 @@ export default function ChatView(props: ChatViewProps) {
             onDragLeave={workspaceFileDropHandlers.onDragLeave}
             onDrop={workspaceFileDropHandlers.onDrop}
           >
-            <ThreadFind stepRef={findStepRef} onClose={focusComposerStable} />
+            {isForkTimeline ? null : (
+              <ThreadFind stepRef={findStepRef} onClose={focusComposerStable} />
+            )}
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}
