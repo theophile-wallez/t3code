@@ -1911,3 +1911,366 @@ describe("bubble corner grouping", () => {
     ]);
   });
 });
+
+describe("buildDotFeed and buildDotChat HTML renders", () => {
+  const sidebarDiagram = {
+    attachmentId: "render-sidebar-logic.html",
+    title: "Sidebar Logic",
+    height: 420,
+  };
+  const metricsChart = {
+    attachmentId: "render-metrics-chart.html",
+    title: "Metrics Chart",
+    height: 300,
+  };
+
+  it("places html_render items in chronological order before and after multi-bubble replies", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map([["job-1", "Morning briefing"]]),
+      runs: [
+        { id: "r0", userMessageId: "u0", status: "completed", requestedAt: 1, completedAt: 2 },
+        { id: "r1", userMessageId: "u1", status: "completed", requestedAt: 100, completedAt: 150 },
+        { id: "r2", userMessageId: "u2", status: "completed", requestedAt: 200, completedAt: 240 },
+      ],
+      messages: [
+        { id: "u0", role: "user", text: "hatch", runId: "r0", ordinal: 1, streaming: false, at: 1 },
+        {
+          id: "a0",
+          role: "assistant",
+          text: "[fyi] Hi!",
+          runId: "r0",
+          ordinal: 2,
+          streaming: false,
+          at: 2,
+        },
+        {
+          id: "u1",
+          role: "user",
+          text: "Show me the sidebar logic",
+          runId: "r1",
+          ordinal: 10,
+          streaming: false,
+          at: 100,
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          text: "[fyi] Here is how the sidebar resolves sections.\n\nNotice how fallback items sort last.",
+          runId: "r1",
+          ordinal: 12,
+          streaming: false,
+          at: 140,
+        },
+        {
+          id: "u2",
+          role: "user",
+          text: "⏰ Job: Morning briefing",
+          runId: "r2",
+          scheduledTaskId: "job-1",
+          ordinal: 20,
+          streaming: false,
+          at: 200,
+        },
+        {
+          id: "a2",
+          role: "assistant",
+          text: "[fyi] Morning metrics look steady.",
+          runId: "r2",
+          ordinal: 22,
+          streaming: false,
+          at: 235,
+        },
+      ],
+      htmlRenders: [
+        {
+          id: "ti-sidebar",
+          runId: "r1",
+          htmlRender: sidebarDiagram,
+          ordinal: 11,
+          at: 120,
+        },
+        {
+          id: "ti-metrics",
+          runId: "r1",
+          htmlRender: metricsChart,
+          ordinal: 13,
+          at: 148,
+        },
+        {
+          id: "ti-job-chart",
+          runId: "r2",
+          htmlRender: metricsChart,
+          ordinal: 21,
+          at: 220,
+        },
+      ],
+    });
+
+    const chat = buildDotChat(feed, "Pip");
+    const r1Items = chat.filter((item) => item.id.startsWith("r1:"));
+    expect(r1Items.map((item) => item.kind)).toEqual(["you", "html-render", "dot", "html-render"]);
+    expect(r1Items[1]).toMatchObject({
+      kind: "html-render",
+      id: "r1:html-render:ti-sidebar",
+      at: 120,
+      htmlRender: sidebarDiagram,
+      source: null,
+      session: null,
+    });
+    expect(r1Items[2]).toMatchObject({
+      kind: "dot",
+      bubbles: [
+        "Here is how the sidebar resolves sections.",
+        "Notice how fallback items sort last.",
+      ],
+    });
+    expect(r1Items[3]).toMatchObject({
+      kind: "html-render",
+      id: "r1:html-render:ti-metrics",
+      at: 150,
+      htmlRender: metricsChart,
+    });
+
+    // Job header attaches only to the first assistant output of the run (the embed), not duplicated on text.
+    const r2Items = chat.filter((item) => item.id.startsWith("r2:"));
+    expect(r2Items.map((item) => item.kind)).toEqual(["html-render", "dot"]);
+    expect(r2Items[0]).toMatchObject({
+      kind: "html-render",
+      source: "Morning briefing",
+      session: null,
+    });
+    expect(r2Items[1]).toMatchObject({
+      kind: "dot",
+      source: null,
+      session: null,
+    });
+  });
+
+  it("keeps standalone and historical paged-prompt html_render runs visible", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [
+        // Historical run whose prompt and text were paged out or omitted, leaving only its html_render
+        {
+          id: "r-old",
+          userMessageId: "u-missing",
+          status: "completed",
+          requestedAt: 50,
+          completedAt: 60,
+        },
+        {
+          id: "r-standalone",
+          userMessageId: "u1",
+          status: "completed",
+          requestedAt: 100,
+          completedAt: 110,
+        },
+      ],
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          text: "Render the diagram only",
+          runId: "r-standalone",
+          ordinal: 10,
+          streaming: false,
+          at: 100,
+        },
+      ],
+      htmlRenders: [
+        { id: "ti-old", runId: "r-old", htmlRender: sidebarDiagram, ordinal: 2, at: 55 },
+        { id: "ti-only", runId: "r-standalone", htmlRender: metricsChart, ordinal: 11, at: 105 },
+      ],
+    });
+
+    expect(feed.map((entry) => entry.runId)).toEqual(["r-standalone", "r-old"]);
+    const chat = buildDotChat(feed, "Pip");
+    expect(chat.map((item) => [item.id, item.kind])).toEqual([
+      ["r-old:hatch", "note"],
+      ["r-old:html-render:ti-old", "html-render"],
+      ["r-standalone:you", "you"],
+      ["r-standalone:html-render:ti-only", "html-render"],
+    ]);
+  });
+
+  it("streams completed html_render embeds during an active run with a stable id", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [
+        { id: "r0", userMessageId: "u0", status: "completed", requestedAt: 1, completedAt: 2 },
+        { id: "r1", userMessageId: "u1", status: "running", requestedAt: 100, completedAt: null },
+      ],
+      messages: [
+        { id: "u0", role: "user", text: "hatch", runId: "r0", streaming: false, at: 1 },
+        { id: "a0", role: "assistant", text: "[fyi] Hi!", runId: "r0", streaming: false, at: 2 },
+        { id: "u1", role: "user", text: "Draw it", runId: "r1", streaming: false, at: 100 },
+      ],
+      htmlRenders: [
+        { id: "ti-live", runId: "r1", htmlRender: sidebarDiagram, ordinal: 5, at: 104 },
+      ],
+    });
+
+    const chat = buildDotChat(feed, "Pip");
+    expect(chat.slice(-3).map((item) => [item.id, item.kind])).toEqual([
+      ["r1:you", "you"],
+      ["r1:html-render:ti-live", "html-render"],
+      ["typing", "typing"],
+    ]);
+  });
+
+  it("falls back to timestamps when ordinals are absent", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [
+        { id: "r0", userMessageId: "u0", status: "completed", requestedAt: 1, completedAt: 2 },
+        { id: "r1", userMessageId: "u1", status: "completed", requestedAt: 100, completedAt: 130 },
+      ],
+      messages: [
+        { id: "u0", role: "user", text: "hatch", runId: "r0", streaming: false, at: 1 },
+        { id: "a0", role: "assistant", text: "[fyi] Hi!", runId: "r0", streaming: false, at: 2 },
+        { id: "u1", role: "user", text: "Chart please", runId: "r1", streaming: false, at: 100 },
+        {
+          id: "a1",
+          role: "assistant",
+          text: "[fyi] Here you go.",
+          runId: "r1",
+          streaming: false,
+          at: 120,
+        },
+      ],
+      htmlRenders: [
+        { id: "ti-before", runId: "r1", htmlRender: sidebarDiagram, at: 110 },
+        { id: "ti-after", runId: "r1", htmlRender: metricsChart, at: 125 },
+      ],
+    });
+
+    const r1 = buildDotChat(feed, "Pip").filter((item) => item.id.startsWith("r1:"));
+    expect(r1.map((item) => item.id)).toEqual([
+      "r1:you",
+      "r1:html-render:ti-before",
+      "r1:dot",
+      "r1:html-render:ti-after",
+    ]);
+  });
+
+  it("keeps html-render and typing timestamps monotonic when steered messages arrive mid-run", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [
+        { id: "r0", userMessageId: "u0", status: "completed", requestedAt: 1, completedAt: 2 },
+        { id: "r1", userMessageId: "u2", status: "running", requestedAt: 100, completedAt: null },
+      ],
+      messages: [
+        { id: "u0", role: "user", text: "hatch", runId: "r0", ordinal: 1, streaming: false, at: 1 },
+        {
+          id: "a0",
+          role: "assistant",
+          text: "[fyi] Hi!",
+          runId: "r0",
+          ordinal: 2,
+          streaming: false,
+          at: 2,
+        },
+        {
+          id: "u1",
+          role: "user",
+          text: "First",
+          runId: "r1",
+          ordinal: 10,
+          streaming: false,
+          at: 100,
+        },
+        {
+          id: "u2",
+          role: "user",
+          text: "Steered",
+          runId: "r1",
+          ordinal: 12,
+          streaming: false,
+          at: 150,
+        },
+      ],
+      htmlRenders: [
+        { id: "ti-early", runId: "r1", htmlRender: sidebarDiagram, ordinal: 11, at: 120 },
+      ],
+    });
+
+    const tail = buildDotChat(feed, "Pip").slice(-4);
+    expect(tail.map((item) => [item.id, item.at])).toEqual([
+      ["r1:you", 100],
+      ["r1:steered:0", 150],
+      ["r1:html-render:ti-early", 150],
+      ["typing", 150],
+    ]);
+  });
+});
+
+describe("markdown video and audio segments in Dot bubbles", () => {
+  it("labels untitled video and audio markdown properly in headlines and notifications", () => {
+    expect(notificationText("See ![](/tmp/demo.mp4) and ![](/tmp/voice.mp3)")).toBe(
+      "See [video] and [audio]",
+    );
+    expect(parseDotReply("[fyi]\n![](/tmp/demo.mp4)").headline).toBe("[video]");
+    expect(parseDotReply("[fyi]\n![](/tmp/voice.mp3)").headline).toBe("[audio]");
+  });
+
+  it("parses local and https video and audio embeds and splits them into media blocks", () => {
+    const segments = dotSegments(
+      "Watch this:\n![Demo clip](/tmp/demo.mp4)\n![Voice note](/tmp/note.mp3)\n![Web clip](https://example.com/clip.webm)",
+    );
+    expect(segments).toEqual([
+      { kind: "text", text: "Watch this:\n" },
+      {
+        kind: "video",
+        alt: "Demo clip",
+        src: "/tmp/demo.mp4",
+        source: { _tag: "WorkspaceFile", path: "/tmp/demo.mp4" },
+      },
+      { kind: "text", text: "\n" },
+      {
+        kind: "audio",
+        alt: "Voice note",
+        src: "/tmp/note.mp3",
+        source: { _tag: "WorkspaceFile", path: "/tmp/note.mp3" },
+      },
+      { kind: "text", text: "\n" },
+      {
+        kind: "video",
+        alt: "Web clip",
+        src: "https://example.com/clip.webm",
+        source: { _tag: "Direct", uri: "https://example.com/clip.webm" },
+      },
+    ]);
+
+    expect(dotBubbleBlocks(segments)).toEqual([
+      { kind: "text", segments: [{ kind: "text", text: "Watch this:" }] },
+      {
+        kind: "media",
+        media: {
+          kind: "video",
+          alt: "Demo clip",
+          src: "/tmp/demo.mp4",
+          source: { _tag: "WorkspaceFile", path: "/tmp/demo.mp4" },
+        },
+      },
+      {
+        kind: "media",
+        media: {
+          kind: "audio",
+          alt: "Voice note",
+          src: "/tmp/note.mp3",
+          source: { _tag: "WorkspaceFile", path: "/tmp/note.mp3" },
+        },
+      },
+      {
+        kind: "media",
+        media: {
+          kind: "video",
+          alt: "Web clip",
+          src: "https://example.com/clip.webm",
+          source: { _tag: "Direct", uri: "https://example.com/clip.webm" },
+        },
+      },
+    ]);
+  });
+});

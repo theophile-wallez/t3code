@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -27,12 +28,17 @@ const TINY_PNG =
 const FIXED_EXPIRES_AT = 4_102_444_800_000;
 const FIXED_IMAGE_DIMENSIONS = { width: 320, height: 180 } as const;
 
+const mockedHtmlRenderUrls = new Map<string, string>();
+
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- stubs asset URL resolution in isolated browser component test, matching upstream markdown browser tests.
 vi.mock(import("../../assets/assetUrls"), async (original) => {
   const actual = await original();
   return {
     ...actual,
-    useAssetUrlRefresh: () => async () => null,
+    useAssetUrlRefresh: (_envId, resource) => async () =>
+      resource !== null && resource._tag === "attachment"
+        ? (mockedHtmlRenderUrls.get(resource.attachmentId) ?? null)
+        : null,
     useAssetUrlState: (_envId, resource) =>
       resource && resource._tag === "media-file"
         ? {
@@ -42,6 +48,27 @@ vi.mock(import("../../assets/assetUrls"), async (original) => {
             imageDimensions: FIXED_IMAGE_DIMENSIONS,
           }
         : { _tag: "Loading" as const },
+  };
+});
+
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- stubs long-lived HTML render attachment URLs so HtmlRenderFrame renders real documents in browser tests.
+vi.mock(import("../../assets/longLivedAssetUrls"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useLongLivedAssetUrl: (_envId, resource) => {
+      if (resource._tag === "attachment") {
+        const url = mockedHtmlRenderUrls.get(resource.attachmentId);
+        if (url) {
+          return {
+            _tag: "Success" as const,
+            url,
+            expiresAt: FIXED_EXPIRES_AT,
+          };
+        }
+      }
+      return { _tag: "Loading" as const };
+    },
   };
 });
 
@@ -1366,6 +1393,115 @@ describe("Cohesive grouped bubble corner rounding", () => {
       ]);
       expect(radiiOf(expandedBubbles[2]!).bl).toBe(radiiOf(expandedBubbles[3]!).tl);
     } finally {
+      resetStores();
+    }
+  });
+});
+
+describe("Inline HTML embeds in Dot chat", () => {
+  it("renders HtmlRenderFrame inline with live auto-sizing, fullscreen pop-out, and clean bubble-grouping breaks", async () => {
+    resetStores();
+    const html = injectHtmlRenderBootstrap(
+      '<!doctype html><html><body><div style="height:310px">Sidebar logic diagram</div></body></html>',
+    );
+    const blobUrl = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    mockedHtmlRenderUrls.set("render-sidebar-logic", blobUrl);
+    try {
+      const items: ReadonlyArray<DotTimelineItem> = [
+        {
+          id: "d-before",
+          kind: "dot",
+          at: NOW,
+          level: "fyi",
+          source: null,
+          session: null,
+          bubbles: ["Before the diagram."],
+          more: null,
+          response: null,
+        },
+        {
+          id: "r1:html-render:ti-1",
+          kind: "html-render",
+          at: NOW + 1_000,
+          htmlRender: {
+            attachmentId: "render-sidebar-logic",
+            title: "Sidebar Logic",
+            height: 220,
+          },
+          source: "Morning briefing",
+          session: null,
+        },
+        {
+          id: "d-after",
+          kind: "dot",
+          at: NOW + 2_000,
+          level: "fyi",
+          source: null,
+          session: null,
+          bubbles: ["After the diagram."],
+          more: null,
+          response: null,
+        },
+      ];
+
+      await using screen = await render(
+        <SharedTooltipProvider>
+          <ReferenceThreadContext
+            value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}
+          >
+            <div className="w-[720px] px-4">
+              <div className="mx-auto flex w-full min-w-0 flex-col gap-1">
+                <ChatItems
+                  items={items}
+                  dot={DOT}
+                  showAvatars={true}
+                  onDraftChange={vi.fn()}
+                  cwd="/workspace/app"
+                  openedAt={NOW + 60_000}
+                  onRetry={vi.fn()}
+                  onReply={undefined}
+                  onImageExpand={vi.fn()}
+                />
+              </div>
+            </div>
+          </ReferenceThreadContext>
+        </SharedTooltipProvider>,
+      );
+
+      // The embed card breaks bubble grouping so neither adjacent Pip bubble flattens into it.
+      const bubbles = [
+        ...screen.container.querySelectorAll<HTMLElement>('[data-slot="dot-bubble"]'),
+      ];
+      expect(bubbles.map((el) => el.dataset.bubblePosition)).toEqual(["single", "single"]);
+
+      // Source header renders above the embed when attributed to it.
+      expect(screen.container.textContent).toContain("Morning briefing");
+
+      // The iframe loads the bootstrapped document and auto-sizes to its live height (> 310px).
+      const card = screen.container.querySelector<HTMLElement>('[data-slot="dot-html-render"]')!;
+      expect(card).not.toBeNull();
+      const iframe = card.querySelector<HTMLIFrameElement>('iframe[title="Sidebar Logic"]');
+      expect(iframe).not.toBeNull();
+      await expect
+        .poll(() =>
+          Number.parseFloat(getComputedStyle(card.firstElementChild as HTMLElement).height),
+        )
+        .toBeGreaterThanOrEqual(310);
+
+      // Fullscreen button opens HtmlRenderDialog with zoom controls and closes cleanly.
+      await userEvent.click(screen.getByRole("button", { name: "Open full screen" }).element());
+      await expect
+        .poll(() => document.querySelector('[role="dialog"]')?.textContent ?? "")
+        .toContain("Sidebar Logic");
+      const closeButton = document.querySelector<HTMLButtonElement>(
+        '[role="dialog"] button[aria-label="Close"]',
+      );
+      expect(closeButton).not.toBeNull();
+      await userEvent.click(closeButton!);
+      await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      mockedHtmlRenderUrls.delete("render-sidebar-logic");
+      URL.revokeObjectURL(blobUrl);
       resetStores();
     }
   });

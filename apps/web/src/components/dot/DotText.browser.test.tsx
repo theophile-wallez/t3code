@@ -132,6 +132,27 @@ describe("DotText and DotBubbleContent images", () => {
     }
   });
 
+  it("renders inline video and audio markdown embeds in DotBubbleContent and compact labels in DotText", async () => {
+    await using inlineScreen = await render(
+      <DotText text="See ![Demo](/tmp/demo.mp4), ![](/tmp/raw.webm), and ![](/tmp/voice.mp3)" />,
+    );
+    expect(inlineScreen.container.textContent).toBe("See [Demo], [video], and [audio]");
+
+    const blocks = dotBubbleBlocks(
+      dotSegments("Preview:\n![Demo](/tmp/demo.mp4)\n![Voice](/tmp/voice.mp3)"),
+    );
+    await using mediaScreen = await render(
+      <ReferenceThreadContext value={THREAD}>
+        <DotBubbleContent blocks={blocks} cwd="/workspace/app" />
+      </ReferenceThreadContext>,
+    );
+
+    expect(mediaScreen.container.querySelector("p")?.textContent).toBe("Preview:");
+    await expect.poll(() => mediaScreen.container.querySelector("video")).not.toBeNull();
+    expect(mediaScreen.container.querySelector("figcaption")?.textContent).toBe("Demo");
+    expect(mediaScreen.container.textContent).toContain("voice.mp3");
+  });
+
   it("keeps Pip chat bubbles, wide images, and Live Workers pills free of horizontal overflow", async () => {
     const longToken = `https://example.com/${"verylongsegment".repeat(25)}`;
     const longProse =
