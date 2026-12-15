@@ -71,6 +71,10 @@ describe("forkConfig", () => {
         workspaceSlug: "acme",
         teamKeys: ["ENG"],
       },
+      groupContext: {
+        baseDir: "~/Documents/T3 Groups",
+        obsidianVaultName: "",
+      },
     });
     const client = toForkClientConfig(config);
     expect(client.connectors).toEqual({ configured: true });
