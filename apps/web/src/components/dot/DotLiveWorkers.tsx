@@ -124,9 +124,9 @@ function WorkerPill(props: { readonly worker: LiveWorker<ShellLiveWorkerCandidat
         align="start"
         card={
           <ThreadChipHoverCard
+            threadRef={ref}
             title={worker.title}
             project={project}
-            shell={shell}
             unreadable={false}
           />
         }
