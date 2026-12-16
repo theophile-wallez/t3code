@@ -13,6 +13,8 @@ import {
   dotBubblePosition,
   dotJobInstructions,
   dotJobPrompt,
+  dotJobRoute,
+  rehomeDotJob,
   dotJobTitle,
   dotMood,
   dotRunAck,
@@ -72,6 +74,33 @@ describe("parseDotReply", () => {
 });
 
 describe("job prompts", () => {
+  it("keeps a routed webhook in Pip settings without moving it back into interactive chat", () => {
+    const dot = {
+      environmentId: "env",
+      threadId: "home",
+      projectId: "project",
+      eventsJobId: "live",
+    };
+    const job = {
+      id: "live",
+      projectId: "project",
+      threadId: ThreadId.make("dispatcher"),
+      schedule: { type: "webhook" as const },
+      prompt: "Send results to environmentId env threadId home, keep {{body.events}}",
+    };
+    const next = ThreadId.make("new");
+    expect(dotJobRoute(dot, job)).toBe("dispatcher");
+    expect(rehomeDotJob(dot, job, next)).toEqual({
+      threadId: "dispatcher",
+      prompt: "Send results to environmentId env threadId new, keep {{body.events}}",
+    });
+    expect(dotJobRoute(dot, { ...job, id: "unrelated" })).toBeNull();
+    expect(dotJobRoute(dot, { ...job, projectId: "other" })).toBeNull();
+    const routine = { ...job, id: "other", threadId: ThreadId.make("home") };
+    expect(dotJobRoute(dot, routine)).toBe("home");
+    expect(rehomeDotJob(dot, routine, next)).toEqual({ threadId: next });
+  });
+
   it("round-trips the title and the user's words through the rules", () => {
     const prompt = dotJobPrompt({
       name: "Pip",
