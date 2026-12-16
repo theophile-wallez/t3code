@@ -2,7 +2,14 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { AuthOrchestrationOperateScope, type CommandId } from "@t3tools/contracts";
+import { useEffect, useRef } from "react";
+
+import { useEnvironmentScope } from "../../state/session";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { nextDotQueueMove } from "./dotQueue.logic";
 
 import { getClientSettings } from "../../hooks/useSettings";
 import { isForkFeatureOn, useForkFeature } from "../../forkFeatures/forkFeatureStore";
@@ -70,10 +77,7 @@ function DotPumpKeeper(props: { readonly dot: DotIdentity }) {
   return null;
 }
 
-/**
- * Turns the dot's finished runs into reports, and notifies on a `[ping]`. It reads the home
- * thread only while a finished run is unread, so the thread isn't kept open all the time.
- */
+/** Only subscribe to the home thread while it's active or has an unread result. */
 function DotRunReports() {
   const dot = useDotStore((state) => state.dot);
   const handledAt = useDotStore((state) => state.handledAt);
@@ -81,9 +85,38 @@ function DotRunReports() {
   const completedAt = shell?.latestRun?.completedAt
     ? Date.parse(shell.latestRun.completedAt)
     : null;
-  if (!dot || !shell || completedAt === null || completedAt <= handledAt) return null;
-  if (threadRuntimeIsActive(shell.runtime)) return null;
+  if (!dot || !shell) return null;
+  if (threadRuntimeIsActive(shell.runtime)) return <DotQueuePriority dot={dot} />;
+  if (completedAt === null || completedAt <= handledAt) return null;
   return <DotReader dot={dot} completedAt={completedAt} latestRunId={shell.latestRun!.runId} />;
+}
+
+/** A steer can become a queued run after the send returns, even after leaving Pip's page. */
+function DotQueuePriority({ dot }: { readonly dot: DotIdentity }) {
+  const { environmentId, threadId } = dot;
+  const ref = scopeThreadRef(environmentId, threadId);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const status = useThreadStatus(ref);
+  const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
+  const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, { reportFailure: false });
+  const lastAttempt = useRef<CommandId | null>(null);
+  const move =
+    canOperate && status === "live" && workflow?.activeRun && !workflow.isHeld
+      ? nextDotQueueMove(workflow.queuedRuns)
+      : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize Pip's priority with the server's live, reorderable queue.
+  useEffect(() => {
+    if (!move || lastAttempt.current === move.commandId) return;
+    lastAttempt.current = move.commandId;
+    void reorder({ environmentId, input: { threadId, ...move } }).then((result) => {
+      if (result._tag === "Failure") {
+        // The target may already have started. Never retry the send or resume a held queue.
+        console.warn("[pip] Could not prioritize queued message", result.cause);
+      }
+    });
+  }, [environmentId, threadId, move, reorder]);
+  return null;
 }
 
 function DotReader(props: {
