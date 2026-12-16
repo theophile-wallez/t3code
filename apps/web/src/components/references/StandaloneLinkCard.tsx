@@ -23,6 +23,7 @@ import { Skeleton } from "../ui/skeleton";
 import { buildPrExpandedImagePreview, usePhasePulseClassName } from "./PullRequestVisualCard";
 import { openOutside, useReferenceImageExpand, type ReferenceThread } from "./ReferenceCards";
 import { pullRequestChipLabel, ReferenceHoverCard, SlackGlyph } from "./ReferenceChips";
+import { BuildkiteBuildStatus } from "./BuildkiteBuildStatus";
 import { BuildkiteGlyph, CheckRing, LinearStatusIcon } from "./ReferenceIcons";
 import {
   useLinearIssue,
@@ -617,6 +618,13 @@ function BuildkiteStandaloneCard(props: {
       <p className="mt-1 line-clamp-2 text-sm leading-snug font-medium text-pretty text-message-foreground">
         {subtitle}
       </p>
+      {item.buildNumber !== null ? (
+        <BuildkiteBuildStatus
+          target={{ org: item.org, pipeline: item.pipeline, number: String(item.buildNumber) }}
+          linkJob={false}
+          className="ms-0 mt-1.5 flex empty:mt-0"
+        />
+      ) : null}
     </CardLinkAnchor>
   );
 }

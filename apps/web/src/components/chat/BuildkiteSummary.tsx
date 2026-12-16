@@ -9,6 +9,7 @@ import { observeIntersection } from "~/lib/observeIntersection";
 import { cn } from "~/lib/utils";
 import { useTurnItemDetail, type TurnItemDetailSource } from "~/state/queries";
 import { openOutside } from "../references/ReferenceCards";
+import { BuildkiteBuildStatus } from "../references/BuildkiteBuildStatus";
 import { BuildkiteGlyph } from "../references/ReferenceIcons";
 import { Button, InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -99,6 +100,39 @@ function BuildkiteResult(props: BuildkiteSummaryProps) {
   const state = summary?.state;
   const failures = summary?.failures;
   const frame = result == null ? null : props.children;
+  const live =
+    href && target?.org
+      ? { org: target.org, pipeline: target.pipeline, number: target.number }
+      : null;
+  const snapshot = (
+    <>
+      <span role="status" className="flex max-w-[50%] items-center gap-2">
+        <span
+          className={cn(
+            "max-w-24 truncate capitalize",
+            state === "failed" && "text-destructive-foreground",
+            state === "passed" && "text-success-foreground",
+            failures && state === "failed" && "@xs/build:hidden",
+          )}
+        >
+          {state ?? gt`Unavailable`}
+        </span>
+        {failures && (
+          <span className="hidden truncate text-destructive-foreground @xs/build:block">{gt`${{ failed: failures.failed }} of ${{ total: failures.total }} failed`}</span>
+        )}
+      </span>
+      {summary?.job && (
+        <SharedTooltipTrigger
+          label={summary.job}
+          render={
+            <span className="hidden max-w-52 truncate border-l border-border pl-2 @md/build:block">
+              {summary.job}
+            </span>
+          }
+        />
+      )}
+    </>
+  );
   return (
     <div className="@container/build min-w-0">
       <div
@@ -126,30 +160,10 @@ function BuildkiteResult(props: BuildkiteSummaryProps) {
             {label}
           </span>
         )}
-        <span role="status" className="flex max-w-[50%] items-center gap-2">
-          <span
-            className={cn(
-              "max-w-24 truncate capitalize",
-              state === "failed" && "text-destructive-foreground",
-              state === "passed" && "text-success-foreground",
-              failures && state === "failed" && "@xs/build:hidden",
-            )}
-          >
-            {state ?? gt`Unavailable`}
-          </span>
-          {failures && (
-            <span className="hidden truncate text-destructive-foreground @xs/build:block">{gt`${{ failed: failures.failed }} of ${{ total: failures.total }} failed`}</span>
-          )}
-        </span>
-        {summary?.job && (
-          <SharedTooltipTrigger
-            label={summary.job}
-            render={
-              <span className="hidden max-w-52 truncate border-l border-border pl-2 @md/build:block">
-                {summary.job}
-              </span>
-            }
-          />
+        {live ? (
+          <BuildkiteBuildStatus target={live} className="ms-0" fallback={snapshot} />
+        ) : (
+          snapshot
         )}
         {!tool && (
           <InlineButton
