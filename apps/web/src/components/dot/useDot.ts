@@ -50,6 +50,7 @@ export function useDot() {
     jobs,
     timeZone: tasksQuery.data?.timeZone,
     tasksError: tasksQuery.error,
+    jobsSynced: tasksQuery.isSuccess,
     jobsLoaded: tasksQuery.data !== undefined,
     running,
     needsInput,

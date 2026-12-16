@@ -22,6 +22,8 @@ export interface DotIdentity {
   readonly autonomy?: DotAutonomy;
   readonly heartbeatJobId?: ScheduledTaskId;
   readonly eventsJobId?: ScheduledTaskId;
+  /** Last confirmed binding, so the sidebar stays filtered while jobs reconnect. */
+  readonly dispatcherThreadId?: ThreadId | null;
   /** The charter the dot was last told about; absent means the first one. */
   readonly charterVersion?: number;
   readonly hatchedAt: number;

@@ -12,6 +12,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -28,6 +29,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import { useDotStore } from "~/components/dot/dotStore";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -138,6 +140,60 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
       return actual.prepareImageForAttachment(...args);
     },
   };
+});
+
+it("opens Pip's Live events dispatcher from settings without listing it in the sidebar", async () => {
+  const home = threadWithHistory("home", 1);
+  const dispatcher = threadWithHistory("dispatcher", 1);
+  const other = { ...threadWithHistory("unrelated", 1), title: dispatcher.title };
+  using _environment = installFakeEnvironment([home, dispatcher, other]);
+  using stack = new DisposableStack();
+  const previous = useDotStore.getState();
+  stack.defer(() => useDotStore.setState(previous, true));
+  const eventsJobId = ScheduledTaskId.make("events");
+  previous.hatch({
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+    threadId: home.id,
+    eventsJobId,
+    name: "Pip",
+    hue: "blue",
+    instructions: "",
+    memory: "pip.md",
+    hatchedAt: 1_700_000_000_000,
+  });
+  using _jobs = answerRpc(WS_METHODS.scheduledTasksSubscribe, () =>
+    Stream.make({
+      tasks: [
+        {
+          id: eventsJobId,
+          projectId: PROJECT_ID,
+          threadId: dispatcher.id,
+          title: "Live events",
+          enabled: true,
+          schedule: { type: "webhook" },
+        },
+      ],
+      timeZone: "UTC",
+    }).pipe(Stream.concat(Stream.never)),
+  );
+  await using app = await openApp("/dot-settings");
+  const row = (id: ThreadId) =>
+    document.querySelector(
+      `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, id))}"]`,
+    );
+  await userEvent.click(page.getByRole("button", { name: "Behind the scenes" }));
+  await vi.waitFor(() => expect(row(other.id)).not.toBeNull());
+  expect(row(home.id)).toBeNull();
+  await vi.waitFor(() => expect(row(dispatcher.id)).toBeNull());
+  const link = page.getByRole("link", { name: dispatcher.title });
+  await expect.element(link).toBeVisible();
+  await expect.element(page.getByText("Idle", { exact: true })).toBeVisible();
+  await userEvent.click(link);
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${dispatcher.id}`),
+  );
+  expect(row(dispatcher.id)).toBeNull();
 });
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {

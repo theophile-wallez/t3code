@@ -23,7 +23,7 @@ import {
 import { toastManager } from "../ui/toast";
 import { DotAvatar } from "./DotAvatar";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
-import { notificationText, type DotFeedEntry } from "./dot.logic";
+import { dotJobRoute, notificationText, type DotFeedEntry } from "./dot.logic";
 import { DotText } from "./DotText";
 import { useDotStore, type DotIdentity, type DotReport } from "./dotStore";
 import { useDot, useDotFeed } from "./useDot";
@@ -38,7 +38,7 @@ export function DotCoordinator() {
   if (!pip) return null;
   return (
     <>
-      {dot && liveEvents ? <DotPumpKeeper dot={dot} /> : null}
+      {dot ? <DotPumpKeeper dot={dot} liveEvents={liveEvents} /> : null}
       <DotRunReports />
     </>
   );
@@ -57,10 +57,18 @@ async function syncDotPump(patch: { ensureHookPath: string } | { pauseForDisable
 const PUMP_HEAL_MS = 5 * 60_000;
 
 /** Keeps the dev server's event pump in step with the dot's Live events job. */
-function DotPumpKeeper(props: { readonly dot: DotIdentity }) {
-  const { jobs } = useDot();
+function DotPumpKeeper(props: { readonly dot: DotIdentity; readonly liveEvents: boolean }) {
+  const { jobs, jobsSynced } = useDot();
   const events = jobs.find((job) => job.id === props.dot.eventsJobId);
-  const enabled = events?.enabled;
+  const dispatcherThreadId =
+    events && dotJobRoute(props.dot, events) === "dispatcher" ? events.threadId : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist the server binding across reloads, never a loading or failed snapshot.
+  useEffect(() => {
+    if (!jobsSynced || dispatcherThreadId === (props.dot.dispatcherThreadId ?? null)) return;
+    const store = useDotStore.getState();
+    if (store.dot === props.dot) store.update({ dispatcherThreadId });
+  }, [jobsSynced, dispatcherThreadId, props.dot]);
+  const enabled = props.liveEvents ? events?.enabled : undefined;
   const hookPath = events?.webhook?.path ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Syncs the dev server's pump config, outside React, with the job.
   useEffect(() => {
