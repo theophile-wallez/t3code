@@ -7,48 +7,22 @@ import {
 } from "@t3tools/contracts";
 import type { CSSProperties } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "../../index.css";
-import { useForkFeatureStore } from "../../forkFeatures/forkFeatureStore";
+import ChatMarkdown from "../ChatMarkdown";
 import { ChatCanvas } from "../chat/ChatCanvas";
 import { createChatCanvasStore } from "../chat/canvasStore";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
 import { DotConversationScroll } from "./DotChat";
 import { DotLookingAfter } from "./DotLookingAfter";
-import { DotBubbleContent, DotSkillsContext, DotText } from "./DotText";
-import { dotBubbleBlocks, dotSegments } from "./dot.logic";
-
-const TINY_PNG =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-const FIXED_EXPIRES_AT = 4_102_444_800_000;
-const FIXED_IMAGE_DIMENSIONS = { width: 320, height: 180 } as const;
-
-// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- stubs asset URL resolution in isolated browser component test, matching upstream markdown browser tests.
-vi.mock(import("../../assets/assetUrls"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    useAssetUrlRefresh: () => async () => null,
-    useAssetUrlState: (_envId, resource) =>
-      resource && resource._tag === "media-file"
-        ? {
-            _tag: "Success" as const,
-            url: `${TINY_PNG}#${encodeURIComponent(resource.path)}`,
-            expiresAt: FIXED_EXPIRES_AT,
-            imageDimensions: FIXED_IMAGE_DIMENSIONS,
-          }
-        : { _tag: "Loading" as const },
-  };
-});
-
+import { DotSkillsContext, DotText } from "./DotText";
 const THREAD = {
   environmentId: EnvironmentId.make("env-1"),
   threadId: ThreadId.make("thread-1"),
 };
 
-describe("DotText and DotBubbleContent images", () => {
+describe("Dot previews and layout", () => {
   it("renders short labels for images in inline DotText (toasts and reply quotes)", async () => {
     await using screen = await render(
       <DotText text="See ![Dark mode](/tmp/screens/dark.png) and ![](/tmp/screens/light.png)" />,
@@ -57,115 +31,11 @@ describe("DotText and DotBubbleContent images", () => {
     expect(screen.container.querySelector("img")).toBeNull();
   });
 
-  it("renders local images inline without empty paragraphs and expands into a gallery on click", async () => {
-    const onImageExpand = vi.fn();
-    const blocks = dotBubbleBlocks(
-      dotSegments(
-        "![Dark mode](/tmp/screens/dark.png)\n![](/tmp/screens/light.png)",
-        null,
-        "/workspace/app",
-      ),
-    );
-    await using screen = await render(
-      <ReferenceThreadContext value={THREAD}>
-        <div data-image-gallery>
-          <DotBubbleContent blocks={blocks} cwd="/workspace/app" onImageExpand={onImageExpand} />
-        </div>
-      </ReferenceThreadContext>,
-    );
-
-    expect(screen.container.querySelector("p")).toBeNull();
-    await expect.poll(() => screen.container.querySelectorAll('img[role="button"]').length).toBe(2);
-    const captions = [...screen.container.querySelectorAll("figcaption")].map(
-      (node) => node.textContent,
-    );
-    expect(captions).toEqual(["Dark mode"]);
-
-    const firstImage = screen.container.querySelectorAll('img[role="button"]')[0]!;
-    await userEvent.click(firstImage);
-    expect(onImageExpand).toHaveBeenCalledTimes(1);
-    const preview = onImageExpand.mock.calls[0]?.[0];
-    expect(preview.index).toBe(0);
-    expect(preview.images).toHaveLength(2);
-    expect(preview.images.map((item: { name: string }) => item.name)).toEqual([
-      "Dark mode",
-      "image",
-    ]);
-  });
-
-  it("renders mixed text and image bubbles with clean ordering", async () => {
-    const blocks = dotBubbleBlocks(
-      dotSegments("Contrast looks solid:\n![Dark mode](/tmp/screens/dark.png)"),
-    );
-    await using screen = await render(
-      <ReferenceThreadContext value={THREAD}>
-        <DotBubbleContent blocks={blocks} />
-      </ReferenceThreadContext>,
-    );
-
-    expect(screen.container.querySelector("p")?.textContent).toBe("Contrast looks solid:");
-    await expect
-      .poll(() => screen.container.querySelector("img")?.getAttribute("alt"))
-      .toBe("Dark mode");
-  });
-
-  it("pairs consecutive Before / After images into a compare slider and respects the fork toggle", async () => {
-    const blocks = dotBubbleBlocks(
-      dotSegments(
-        "![Before: dark mode](/tmp/screens/before.png)\n![After: dark mode](/tmp/screens/after.png)",
-      ),
-    );
-    useForkFeatureStore.setState({ values: {} });
-    await using onScreen = await render(
-      <ReferenceThreadContext value={THREAD}>
-        <DotBubbleContent blocks={blocks} />
-      </ReferenceThreadContext>,
-    );
-    expect(onScreen.container.querySelector('[role="slider"]')).not.toBeNull();
-    expect(onScreen.container.querySelector("figcaption")?.textContent).toBe("dark mode");
-
-    useForkFeatureStore.setState({ values: { imageCompareSlider: false } });
-    try {
-      await using offScreen = await render(
-        <ReferenceThreadContext value={THREAD}>
-          <DotBubbleContent blocks={blocks} />
-        </ReferenceThreadContext>,
-      );
-      expect(offScreen.container.querySelector('[role="slider"]')).toBeNull();
-      await expect.poll(() => offScreen.container.querySelectorAll("img").length).toBe(2);
-    } finally {
-      useForkFeatureStore.setState({ values: {} });
-    }
-  });
-
-  it("renders inline video and audio markdown embeds in DotBubbleContent and compact labels in DotText", async () => {
-    await using inlineScreen = await render(
-      <DotText text="See ![Demo](/tmp/demo.mp4), ![](/tmp/raw.webm), and ![](/tmp/voice.mp3)" />,
-    );
-    expect(inlineScreen.container.textContent).toBe("See [Demo], [video], and [audio]");
-
-    const blocks = dotBubbleBlocks(
-      dotSegments("Preview:\n![Demo](/tmp/demo.mp4)\n![Voice](/tmp/voice.mp3)"),
-    );
-    await using mediaScreen = await render(
-      <ReferenceThreadContext value={THREAD}>
-        <DotBubbleContent blocks={blocks} cwd="/workspace/app" />
-      </ReferenceThreadContext>,
-    );
-
-    expect(mediaScreen.container.querySelector("p")?.textContent).toBe("Preview:");
-    await expect.poll(() => mediaScreen.container.querySelector("video")).not.toBeNull();
-    expect(mediaScreen.container.querySelector("figcaption")?.textContent).toBe("Demo");
-    expect(mediaScreen.container.textContent).toContain("voice.mp3");
-  });
-
   it("keeps Pip chat bubbles, wide images, and Live Workers pills free of horizontal overflow", async () => {
     const longToken = `https://example.com/${"verylongsegment".repeat(25)}`;
     const longProse =
       "Standalone Before/After compare cards and images now render frameless in Pip chat with no outer bubble around them — live on your fork and pushed to origin/custom cleanly.";
     const wideSvg = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="400"><rect width="2560" height="400" fill="#444"/></svg>')}`;
-    const blocks = dotBubbleBlocks(dotSegments(`Check ${longToken}`));
-    const proseBlocks = dotBubbleBlocks(dotSegments(longProse));
 
     await using screen = await render(
       <div
@@ -238,7 +108,7 @@ describe("DotText and DotBubbleContent images", () => {
                       className="min-w-0 w-fit max-w-full rounded-3xl bg-foreground/8 px-3.5 py-2 text-sm"
                     >
                       <ReferenceThreadContext value={THREAD}>
-                        <DotBubbleContent blocks={proseBlocks} />
+                        <ChatMarkdown text={longProse} threadRef={THREAD} cwd={undefined} />
                       </ReferenceThreadContext>
                     </div>
                   </div>
@@ -250,7 +120,11 @@ describe("DotText and DotBubbleContent images", () => {
                   <div className="min-w-0 max-w-[82%]">
                     <div className="min-w-0 w-fit max-w-full rounded-3xl bg-foreground/8 px-3.5 py-2 text-sm">
                       <ReferenceThreadContext value={THREAD}>
-                        <DotBubbleContent blocks={blocks} />
+                        <ChatMarkdown
+                          text={`Check ${longToken}`}
+                          threadRef={THREAD}
+                          cwd={undefined}
+                        />
                       </ReferenceThreadContext>
                     </div>
                   </div>
@@ -424,12 +298,10 @@ describe("DotChat lane alignment with composer", () => {
                   <span className="flex w-8 shrink-0 justify-center" />
                   <div className="min-w-0 max-w-[82%]">
                     <div className="min-w-0 max-w-full w-fit rounded-3xl rounded-bl-lg bg-foreground/8 px-3.5 py-2 text-sm">
-                      <DotBubbleContent
-                        blocks={dotBubbleBlocks(
-                          dotSegments(
-                            `https://example.com/${"very-long-unbreakable-path-segment/".repeat(25)}`,
-                          ),
-                        )}
+                      <ChatMarkdown
+                        text={`https://example.com/${"very-long-unbreakable-path-segment/".repeat(25)}`}
+                        threadRef={THREAD}
+                        cwd={undefined}
                       />
                     </div>
                   </div>
@@ -441,7 +313,7 @@ describe("DotChat lane alignment with composer", () => {
                     data-testid="user-bubble"
                     className="max-w-[75%] min-w-0 wrap-anywhere rounded-3xl rounded-br-lg bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap text-primary-foreground"
                   >
-                    <DotText text="My messages should align with the composer" />
+                    My messages should align with the composer
                   </p>
                 </div>
               </div>
@@ -502,86 +374,16 @@ const TEST_SKILLS: ReadonlyArray<ServerProviderSkill> = [
   },
 ];
 
-describe("DotText and DotBubbleContent inline skill chips", () => {
-  it("renders known $skill mentions as interactive chips with on-accent pill styling in user bubbles and ignores money/env/unknown tokens", async () => {
+describe("Dot reply previews", () => {
+  it("keeps compact skill chips non-interactive inside reply buttons", async () => {
     await using screen = await render(
-      <ReferenceThreadContext value={THREAD}>
-        <DotSkillsContext value={TEST_SKILLS}>
-          <p className="bg-primary px-3.5 py-2 text-sm text-primary-foreground">
-            <DotText
-              tone="user"
-              text="$video sidebar layout shift on cmd r.mov — costs $100 or $50-100k, check $HOME, $unknown, [docs](https://example.com/$video)$video, and $plugin:review."
-            />
-          </p>
-        </DotSkillsContext>
-      </ReferenceThreadContext>,
+      <DotSkillsContext value={TEST_SKILLS}>
+        <DotText compact text="$video sidebar layout shift" />
+      </DotSkillsContext>,
     );
-
-    const chips = [...screen.container.querySelectorAll<HTMLElement>("[data-skill-chip]")];
-    expect(chips).toHaveLength(2);
-    expect(chips[0]!.dataset.chipTone).toBe("on-accent");
-    expect(chips[0]!.className).toContain("bg-primary-foreground/15");
-    expect(chips[0]!.className).toContain("ml-0");
-    expect(chips[1]!.dataset.chipTone).toBe("on-accent");
-    expect(chips[1]!.className).not.toContain("ml-0");
-
-    const buttons = [
-      ...screen.container.querySelectorAll<HTMLButtonElement>("[data-skill-chip] button"),
-    ];
-    expect(buttons).toHaveLength(2);
-    const bubble = screen.container.querySelector<HTMLElement>("p")!;
-    expect(getComputedStyle(buttons[0]!).color).toBe(getComputedStyle(bubble).color);
-    expect(buttons[0]!.textContent).toBe("video");
-    expect(buttons[0]!.getAttribute("data-markdown-copy")).toBe("$video");
-    expect(buttons[0]!.querySelector("svg")).not.toBeNull();
-    expect(buttons[1]!.textContent).toBe("Plugin Review");
-    expect(buttons[1]!.getAttribute("data-markdown-copy")).toBe("$plugin:review");
-
-    // Non-skill dollar tokens and glued/URL tokens remain plain text.
-    const fullText = screen.container.textContent ?? "";
-    expect(fullText).toContain("$100");
-    expect(fullText).toContain("$50-100k");
-    expect(fullText).toContain("$HOME");
-    expect(fullText).toContain("$unknown");
-    expect(fullText).toContain("docs$video");
-    expect(fullText).not.toContain("$video sidebar");
-
-    // Clicking the skill chip opens its details popover with description and instructions action.
-    await userEvent.click(buttons[0]!);
-    await expect
-      .element(page.getByText("Analyse a screen recording of a UI problem."))
-      .toBeVisible();
-    await expect.element(page.getByRole("button", { name: "View instructions" })).toBeVisible();
-  });
-
-  it("renders non-interactive skill chips in compact quotes and supports t3-context skill links", async () => {
-    await using screen = await render(
-      <ReferenceThreadContext value={THREAD}>
-        <DotSkillsContext value={TEST_SKILLS}>
-          <div data-testid="compact">
-            <DotText compact text="$video sidebar layout shift" />
-          </div>
-          <div data-testid="context-ref">
-            <DotText tone="user" text="Run [$video](t3-context://v1/skill/skill_video) now" />
-          </div>
-        </DotSkillsContext>
-      </ReferenceThreadContext>,
-    );
-
-    const compact = screen.container.querySelector<HTMLElement>('[data-testid="compact"]')!;
-    expect(compact.querySelector("button")).toBeNull();
-    const compactChip = compact.querySelector<HTMLElement>(
-      '[data-skill-chip][data-chip-tone="compact"]',
-    );
-    expect(compactChip).not.toBeNull();
-    expect(compactChip!.textContent).toBe("video");
-    expect(compactChip!.querySelector("svg")).not.toBeNull();
-
-    const contextRef = screen.container.querySelector<HTMLElement>('[data-testid="context-ref"]')!;
-    const contextChip = contextRef.querySelector<HTMLElement>(
-      '[data-skill-chip][data-chip-tone="on-accent"]',
-    );
-    expect(contextChip).not.toBeNull();
-    expect(contextChip!.querySelector<HTMLButtonElement>("button")?.textContent).toBe("video");
+    expect(screen.container.querySelector("button")).toBeNull();
+    const chip = screen.container.querySelector('[data-skill-chip][data-chip-tone="compact"]');
+    expect(chip?.textContent).toBe("video");
+    expect(chip?.querySelector("svg")).not.toBeNull();
   });
 });

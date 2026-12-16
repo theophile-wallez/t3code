@@ -6,8 +6,13 @@ import {
   threadErrorText,
   type ThreadHistoryMeta,
 } from "@t3tools/client-runtime/state/threads";
+import { classifyMarkdownImageSource } from "@t3tools/shared/markdownLinks";
+import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import type { RootContent } from "hast";
+import { markdownTree } from "../../markdown/wordsHast";
+import { hasPullRequestPreviewHash, parseReferenceLink } from "../references/references.logic";
 import { useNavigate } from "@tanstack/react-router";
-import { MessageId, type ChatAttachment, type ServerProviderSkill } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 import {
   CheckCheckIcon,
@@ -21,7 +26,8 @@ import {
 } from "lucide-react";
 import { type CSSProperties, useContext, useEffect, useRef, useState } from "react";
 
-import { useAssetUrls } from "../../assets/assetUrls";
+import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
+import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { isElectron } from "../../env";
@@ -34,11 +40,18 @@ import {
 import { responseContextRecord } from "../../lib/composerContextRecords";
 import { cn } from "../../lib/utils";
 import { selectMessageImageResources } from "../../session-logic";
-import { useProject, useThreadHistory, useThreadStatus } from "../../state/entities";
+import {
+  useTimelineVisibleTurnItems,
+  useThreadHistory,
+  useThreadStatus,
+} from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import ChatMarkdown from "../ChatMarkdown";
+import { AssistantMessageBody } from "../chat/TimelineAssistantRows";
+import { UserTimelineRow } from "../chat/TimelineUserMessageRow";
+import { MessageBodyContext, type MessageBodyState } from "../chat/timelineRowContext";
+import type { TimelineEntry } from "../../session-logic";
 import ChatView from "../ChatView";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ChatCanvasTimelineContext } from "../chat/ChatCanvasContext";
@@ -66,9 +79,11 @@ import { DotDraftCard, useDotDrafts } from "./DotDraftCard";
 import { DotHatch } from "./DotHatch";
 import { DotLiveWorkers } from "./DotLiveWorkers";
 import { ReferenceImageExpandContext, ReferenceThreadContext } from "../references/ReferenceCards";
-import { PullRequestVisualCard } from "../references/PullRequestVisualCard";
-import { StandaloneLinkCards } from "../references/StandaloneLinkCard";
-import { parseStandaloneLinks } from "../references/standaloneLink.logic";
+import { ReferenceChipContext } from "../references/ReferenceChips";
+import {
+  PullRequestChipMediaTrigger,
+  PullRequestVisualCard,
+} from "../references/PullRequestVisualCard";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
 import {
   isPullRequestBatch,
@@ -77,19 +92,16 @@ import {
 } from "../references/pullRequestBatch.logic";
 import { PullRequestRollup } from "../references/ReferenceSummary";
 import { pairBeforeAfterImages } from "../media/imageCompare.logic";
-import { DotBubbleContent, DotRepoContext, DotSkillsContext, DotText } from "./DotText";
+import { DotRepoContext, DotSkillsContext, DotText } from "./DotText";
 import {
   buildDotChat,
   CHARTER_VERSION,
   computeDotBubbleGrouping,
   DOT_STAMP_GAP_MS,
-  dotBubbleBlocks,
   dotBubbleCornerClassName,
   dotBubblePosition,
   dotHue,
-  dotSegments,
   findReplyTargetItemId,
-  plainText,
   replyBannerPreview,
   routineEmoji,
   splitReply,
@@ -166,7 +178,7 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   });
   const feed = useDotFeed(dot, state.jobs);
   const { mood, unread } = useDotMood(state);
-  const project = useProject({ environmentId: dot.environmentId, projectId: dot.projectId });
+  const openPullRequest = useOpenPrLink(threadRef);
   // T3's own composer, through ChatView; replying to a bubble goes through its handle.
   const composer = useRef<ChatComposerHandle | null>(null);
   const replyEnabled = useForkFeature("pipReplyToBubble");
@@ -407,43 +419,48 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   );
 
   // The composer floats over the conversation's bottom edge, so the conversation pads for it.
-  const conversation = (composerInset: number, skills: ReadonlyArray<ServerProviderSkill>) => (
-    <DotSkillsContext value={skills}>
-      <DotConversationArea
-        composerInset={composerInset}
-        dot={dot}
-        threadRef={threadRef}
-        liveWorkersEnabled={liveWorkersEnabled}
-        items={items}
-        timeline={timeline}
-        threadHistory={threadHistory}
-        threadReady={threadStatus === "live"}
-        onLoadEarlierHistory={loadEarlierHistory}
-        showMessageAvatars={showMessageAvatars}
-        acksEnabled={acksEnabled}
-        reactions={reactions}
-        onDraftChange={drafts.replace}
-        cwd={project?.workspaceRoot}
-        openedAt={openedAt}
-        onRetry={(text) => void actions.ask(dot, text)}
-        onReply={replyEnabled ? reply : undefined}
-        onReplyYou={replyEnabled ? replyToYou : undefined}
-        onImageExpand={expandImage}
-        onFocusComposer={() => composer.current?.focusAtEnd()}
-        onJumpToItem={jumpToItem}
-        highlightedItemId={highlightedItemId}
-        onScrollContainer={(node) => {
-          scrollContainerRef.current = node;
-        }}
-        needsInput={state.needsInput}
-        onOpenThread={openThread}
-        autonomous={autonomous}
-        waking={waking}
-        onWake={() => void wake()}
-        askedSomething={askedSomething}
-        onQuickAsk={(ask) => void actions.ask(dot, ask)}
-      />
-    </DotSkillsContext>
+  const conversation = (
+    composerInset: number,
+    context: Omit<MessageBodyState, "openPullRequest">,
+  ) => (
+    <MessageBodyContext value={{ ...context, openPullRequest }}>
+      <DotSkillsContext value={context.skills}>
+        <DotConversationArea
+          composerInset={composerInset}
+          dot={dot}
+          threadRef={threadRef}
+          liveWorkersEnabled={liveWorkersEnabled}
+          items={items}
+          timeline={timeline}
+          threadHistory={threadHistory}
+          threadReady={threadStatus === "live"}
+          onLoadEarlierHistory={loadEarlierHistory}
+          showMessageAvatars={showMessageAvatars}
+          acksEnabled={acksEnabled}
+          reactions={reactions}
+          onDraftChange={drafts.replace}
+          cwd={context.markdownCwd}
+          openedAt={openedAt}
+          onRetry={(text) => void actions.ask(dot, text)}
+          onReply={replyEnabled ? reply : undefined}
+          onReplyYou={replyEnabled ? replyToYou : undefined}
+          onImageExpand={expandImage}
+          onFocusComposer={() => composer.current?.focusAtEnd()}
+          onJumpToItem={jumpToItem}
+          highlightedItemId={highlightedItemId}
+          onScrollContainer={(node) => {
+            scrollContainerRef.current = node;
+          }}
+          needsInput={state.needsInput}
+          onOpenThread={openThread}
+          autonomous={autonomous}
+          waking={waking}
+          onWake={() => void wake()}
+          askedSomething={askedSomething}
+          onQuickAsk={(ask) => void actions.ask(dot, ask)}
+        />
+      </DotSkillsContext>
+    </MessageBodyContext>
   );
 
   return (
@@ -903,29 +920,63 @@ function dayLabel(at: number, now: number) {
 
 const PR_VISUAL_DEDUPE_WINDOW = 5;
 
-/**
- * Extracts PR links from a bubble that explicitly opted into an inline showcase card via the
- * `#dot-preview` (or `#preview`) URL hash. Casual inline mentions in prose stay compact chips.
- */
-function extractOptInVisualPullRequests(
-  text: string,
-  repo: string | null,
-): Array<PullRequestBatchRef> {
-  const seen = new Set<string>();
-  const result: Array<PullRequestBatchRef> = [];
-  for (const segment of dotSegments(text, repo)) {
-    if (segment.kind !== "pr" || !segment.preview) continue;
-    const key = pullRequestKey(segment.repo, segment.number);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push({
-      repo: segment.repo,
-      number: segment.number,
-      url: segment.url,
-      key,
-    });
+/** Inspect only the envelope decorations. The body always gets the unmodified Markdown. */
+function bubbleMedia(text: string, cwd: string | undefined) {
+  const images: string[] = [];
+  let video = false;
+  let media = false;
+  let prose = false;
+  function visit(node: RootContent): void {
+    if (node.type === "text" && !node.value.trim()) return;
+    if (node.type === "element") {
+      if (node.tagName === "br") return;
+      if (node.tagName === "p") {
+        node.children.forEach(visit);
+        return;
+      }
+      if (node.tagName === "img" && typeof node.properties.src === "string") {
+        const source = classifyMarkdownImageSource(node.properties.src, cwd ?? null);
+        if (source._tag !== "Blocked") {
+          const kind =
+            source._tag === "Direct"
+              ? (mediaKindFromPath(source.uri) ?? "image")
+              : mediaKindFromPath(source.path);
+          if (kind) {
+            media = true;
+            if (kind === "video") video = true;
+            if (kind === "image") images.push(String(node.properties.alt ?? ""));
+            return;
+          }
+        }
+      }
+    }
+    prose = true;
   }
-  return result;
+  if (text.includes("![")) markdownTree(text, { escapeHtml: true }).children.forEach(visit);
+  return {
+    mediaOnly: media && !prose,
+    video,
+    compare: pairBeforeAfterImages(images, (alt) => alt).some((entry) => entry.kind === "compare"),
+  };
+}
+
+function extractOptInVisualPullRequests(text: string): Array<PullRequestBatchRef> {
+  if (!/#(?:dot-preview|preview)/i.test(text)) return [];
+  const result = new Map<string, PullRequestBatchRef>();
+  function visit(node: RootContent): void {
+    if (node.type !== "element") return;
+    const href = node.properties.href;
+    if (node.tagName === "a" && typeof href === "string" && hasPullRequestPreviewHash(href)) {
+      const ref = parseReferenceLink(href);
+      if (ref?.kind === "pr") {
+        const key = pullRequestKey(ref.repo, ref.number);
+        result.set(key, { repo: ref.repo, number: ref.number, url: ref.url, key });
+      }
+    }
+    node.children.forEach(visit);
+  }
+  markdownTree(text, { escapeHtml: true }).children.forEach(visit);
+  return [...result.values()];
 }
 
 /**
@@ -946,7 +997,7 @@ function selectVisualPullRequestsByItem(
     if (item.kind !== "dot") return;
     const perBubble = item.bubbles.map((bubble) => {
       if (isPullRequestBatch(bubble, repo)) return [];
-      const optedIn = extractOptInVisualPullRequests(bubble, repo);
+      const optedIn = extractOptInVisualPullRequests(bubble);
       if (optedIn.length === 0 || optedIn.length > 2) return [];
       const fresh: Array<PullRequestBatchRef> = [];
       for (const pr of optedIn) {
@@ -966,7 +1017,8 @@ function selectVisualPullRequestsByItem(
 interface AnalyzedDotBubble {
   readonly text: string;
   readonly hasPrBatch: boolean;
-  readonly blocks: ReturnType<typeof dotBubbleBlocks>;
+  readonly compare: boolean;
+  readonly video: boolean;
   readonly mediaOnly: boolean;
   readonly visualPrs: ReadonlyArray<PullRequestBatchRef>;
 }
@@ -977,6 +1029,8 @@ const EMPTY_GROUPING: DotItemBubbleGrouping = {
   afterReaction: false,
   bubbles: [],
 };
+
+type MessageEntry = Extract<TimelineEntry, { kind: "message" }>;
 
 export function ChatItems(props: {
   readonly items: ReadonlyArray<DotTimelineItem>;
@@ -995,6 +1049,18 @@ export function ChatItems(props: {
   readonly findQuery?: string | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
+  const threadRef = scopeThreadRef(props.dot.environmentId, props.dot.threadId);
+  const visible = useTimelineVisibleTurnItems(threadRef);
+  const entries = useIncrementalTimelineEntries(scopedThreadKey(threadRef), {
+    visibleTurnItems: visible.filter(
+      ({ item }) => item.type === "user_message" || item.type === "assistant_message",
+    ),
+    optimisticMessages: [],
+  });
+  const messages = new Map<string, MessageEntry>();
+  for (const entry of entries) {
+    if (entry.kind === "message") messages.set(entry.message.id, entry);
+  }
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
   const repo = useContext(DotRepoContext);
   const defaultAcksEnabled = useForkFeature("pipMessageAcks");
@@ -1041,13 +1107,9 @@ export function ChatItems(props: {
       const visualPrsPerBubble = visualPrsByItem.get(item.id);
       const analyzed = item.bubbles.map((bubble, bubbleIndex): AnalyzedDotBubble => {
         const hasPrBatch = pullRequestRollup && isPullRequestBatch(bubble, repo);
-        const blocks = dotBubbleBlocks(dotSegments(bubble, repo, props.cwd));
-        const mediaOnly =
-          !hasPrBatch &&
-          blocks.length > 0 &&
-          blocks.every((block) => block.kind === "images" || block.kind === "media");
+        const media = bubbleMedia(bubble, props.cwd);
         const visualPrs = hasPrBatch ? [] : (visualPrsPerBubble?.[bubbleIndex] ?? []);
-        return { text: bubble, hasPrBatch, blocks, mediaOnly, visualPrs };
+        return { text: bubble, hasPrBatch, ...media, visualPrs };
       });
       analyzedBubblesByItem.set(item.id, analyzed);
       return {
@@ -1129,6 +1191,13 @@ export function ChatItems(props: {
         ) : (
           <ChatItem
             item={item}
+            message={
+              item.kind === "you" && item.messageId
+                ? messages.get(item.messageId)
+                : item.kind === "dot" && item.response
+                  ? messages.get(item.response.messageId)
+                  : undefined
+            }
             dot={props.dot}
             showAvatars={props.showAvatars}
             acksEnabled={acksEnabled}
@@ -1158,6 +1227,7 @@ function side(item: DotTimelineItem) {
 
 function ChatItem(props: {
   readonly item: DotChatItem;
+  readonly message: MessageEntry | undefined;
   readonly dot: DotIdentity;
   readonly showAvatars: boolean;
   readonly acksEnabled: boolean;
@@ -1181,8 +1251,7 @@ function ChatItem(props: {
   const repo = useContext(DotRepoContext);
   const pullRequestRollup = useForkFeature("chatPullRequestRollup");
   const compareEnabled = useForkFeature("imageCompareSlider");
-  const referenceChipsEnabled = useForkFeature("chatReferenceChips");
-  const moreText = item.kind === "dot" && item.more ? plainText(item.more) : null;
+  const moreText = item.kind === "dot" ? item.more : null;
   const mountHiddenMore =
     item.kind === "dot" &&
     moreText !== null &&
@@ -1203,7 +1272,16 @@ function ChatItem(props: {
     case "you": {
       const { quote, author: replyAuthor, text } = splitReply(item.text, item.replyContext);
       const hasImages = selectMessageImageResources(item.attachments).length > 0;
-      const standaloneLinks = referenceChipsEnabled && text ? parseStandaloneLinks(text) : null;
+      const createdAt = new Date(item.at).toISOString();
+      const message = props.message?.message ?? {
+        id: MessageId.make(item.messageId ?? item.id),
+        role: "user" as const,
+        runId: null,
+        attachments: item.attachments,
+        createdAt,
+        updatedAt: createdAt,
+        streaming: false,
+      };
       const canJumpToQuote = props.replyTargetId !== null && props.onJumpToItem !== undefined;
       const replyLabel =
         replyAuthor === "you" ? "You replied to yourself" : `You replied to ${dot.name}`;
@@ -1269,76 +1347,71 @@ function ChatItem(props: {
               )}
             </>
           )}
-          {hasImages ? (
-            text ? (
-              <DotAttachments environmentId={dot.environmentId} attachments={item.attachments} />
-            ) : (
-              <div
-                data-slot="dot-you-bubble-wrap"
-                className="relative flex min-w-0 max-w-[80%] justify-end"
-              >
-                <DotAttachments
-                  environmentId={dot.environmentId}
-                  attachments={item.attachments}
-                  fullWidth
-                />
-                {reactionPill}
-              </div>
-            )
-          ) : null}
-          {text ? (
-            <div
-              data-slot="dot-you-row"
-              className="group/row flex w-full min-w-0 items-center justify-end gap-2.5"
-            >
-              {props.onReplyYou ? (
-                <button
-                  type="button"
-                  data-slot="dot-reply-button"
-                  aria-label="Reply"
-                  onClick={() => props.onReplyYou?.(text, item.id)}
-                  className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:opacity-100"
+          <UserTimelineRow
+            row={{
+              kind: "message",
+              id: item.id,
+              createdAt: message.createdAt,
+              message: { ...message, text },
+              showAssistantMeta: false,
+              showAssistantCopyButton: false,
+              assistantCopyStreaming: false,
+              groupedWithPrevious: bubbleGroupedPrev,
+              groupedWithNext: bubbleGroupedNext,
+            }}
+            note={null}
+            renderBubble={({ above, body, standalone }) => (
+              <>
+                {above}
+                <div
+                  data-slot="dot-you-row"
+                  className="group/row flex w-full min-w-0 items-center justify-end gap-2.5"
                 >
-                  <ReplyIcon className="size-3.5" />
-                </button>
-              ) : null}
-              <div
-                data-slot="dot-you-bubble-wrap"
-                className="relative flex min-w-0 max-w-[75%] justify-end"
-              >
-                {standaloneLinks ? (
+                  {text && props.onReplyYou ? (
+                    <button
+                      type="button"
+                      data-slot="dot-reply-button"
+                      aria-label="Reply"
+                      onClick={() => props.onReplyYou?.(text, item.id)}
+                      className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:opacity-100"
+                    >
+                      <ReplyIcon className="size-3.5" />
+                    </button>
+                  ) : null}
                   <div
-                    data-slot="dot-you-bubble"
-                    data-bubble-position={bubblePosition}
-                    data-thread-find-text="true"
-                    className={cn("min-w-0 max-w-full", item.queued && "opacity-60")}
-                  >
-                    <StandaloneLinkCards
-                      items={standaloneLinks}
-                      thread={{ environmentId: dot.environmentId, threadId: dot.threadId }}
-                      onImageExpand={props.onImageExpand}
-                      groupedWithPrevious={bubbleGroupedPrev}
-                      groupedWithNext={bubbleGroupedNext}
-                    />
-                  </div>
-                ) : (
-                  <p
-                    data-slot="dot-you-bubble"
-                    data-bubble-position={bubblePosition}
-                    data-thread-find-text="true"
+                    data-slot="dot-you-bubble-wrap"
                     className={cn(
-                      "min-w-0 max-w-full bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-primary-foreground [&_a:not([data-reference-chip])]:text-primary-foreground [&_a:not([data-reference-chip])]:underline",
-                      dotBubbleCornerClassName("right", bubblePosition),
-                      item.queued && "opacity-60",
+                      "relative flex min-w-0 justify-end",
+                      text ? "max-w-[75%]" : "max-w-[80%]",
                     )}
                   >
-                    <DotText text={text} tone="user" />
-                  </p>
-                )}
-                {reactionPill}
-              </div>
-            </div>
-          ) : null}
+                    <div
+                      data-slot="dot-you-bubble"
+                      data-bubble-position={bubblePosition}
+                      className={cn(
+                        "min-w-0 max-w-full",
+                        !standalone &&
+                          "bg-primary px-3.5 py-2 text-sm text-primary-foreground [--context-chip-message-ink:currentColor] [&_.user-message-markdown]:leading-5 [&_.user-message-markdown]:text-inherit",
+                        !standalone &&
+                          "[&_.chat-markdown_a:not([data-reference-chip],[data-slot=context-chip])]:text-primary-foreground! [&_.chat-markdown_a:not([data-reference-chip],[data-slot=context-chip])]:underline!",
+                        !standalone &&
+                          "[&_button[data-slot=context-chip]]:h-4.5 [&_button[data-slot=context-chip]]:rounded-full [&_button[data-slot=context-chip]]:bg-primary-foreground/15 [&_button[data-slot=context-chip]]:text-primary-foreground [&_button[data-slot=context-chip]]:ring-1 [&_button[data-slot=context-chip]]:ring-primary-foreground/25 [&_button[data-slot=context-chip]]:px-1.5 [&_button[data-slot=context-chip]]:text-xs",
+                        !standalone && dotBubbleCornerClassName("right", bubblePosition),
+                        item.queued && "opacity-60",
+                      )}
+                    >
+                      <ReferenceChipContext
+                        value={{ onAccent: true, Media: PullRequestChipMediaTrigger }}
+                      >
+                        {body}
+                      </ReferenceChipContext>
+                    </div>
+                    {reactionPill}
+                  </div>
+                </div>
+              </>
+            )}
+          />
           {props.acksEnabled ? (
             props.showAck && item.ack ? (
               <DotMessageAckStatus ack={item.ack} />
@@ -1407,25 +1480,11 @@ function ChatItem(props: {
     case "dot": {
       const moreHasBatch =
         moreText !== null && pullRequestRollup && isPullRequestBatch(moreText, repo);
-      const moreBlocks =
-        item.more !== null ? dotBubbleBlocks(dotSegments(item.more, repo, props.cwd)) : [];
-      const moreHasCompare = compareEnabled && hasCompareImagePair(moreBlocks);
-      const moreHasVideo = hasVideoBlock(moreBlocks);
-      const moreMediaOnly =
-        !moreHasBatch &&
-        moreBlocks.length > 0 &&
-        moreBlocks.every((block) => block.kind === "images" || block.kind === "media");
-      const analyzedBubbles =
-        props.analyzedBubbles ??
-        item.bubbles.map((bubble): AnalyzedDotBubble => {
-          const hasPrBatch = pullRequestRollup && isPullRequestBatch(bubble, repo);
-          const blocks = dotBubbleBlocks(dotSegments(bubble, repo, props.cwd));
-          const mediaOnly =
-            !hasPrBatch &&
-            blocks.length > 0 &&
-            blocks.every((block) => block.kind === "images" || block.kind === "media");
-          return { text: bubble, hasPrBatch, blocks, mediaOnly, visualPrs: [] };
-        });
+      const moreMedia = moreText ? bubbleMedia(moreText, props.cwd) : null;
+      const moreHasCompare = compareEnabled && Boolean(moreMedia?.compare);
+      const moreHasVideo = Boolean(moreMedia?.video);
+      const moreMediaOnly = Boolean(moreMedia?.mediaOnly);
+      const analyzedBubbles = props.analyzedBubbles ?? [];
       const lastBubbleEntry = analyzedBubbles.at(-1);
       const moreConnectsToLastBubble =
         showMore &&
@@ -1445,8 +1504,8 @@ function ChatItem(props: {
             showAvatars={showAvatars}
           />
           {analyzedBubbles.map((entry, index) => {
-            const hasCompare = compareEnabled && hasCompareImagePair(entry.blocks);
-            const hasVideo = hasVideoBlock(entry.blocks);
+            const hasCompare = compareEnabled && entry.compare;
+            const hasVideo = entry.video;
             const isLastBubbleInItem = index === analyzedBubbles.length - 1;
             const baseBubbleGroup = grouping.bubbles[index] ?? {
               groupedWithPrevious: false,
@@ -1463,7 +1522,8 @@ function ChatItem(props: {
               isLastBubbleInItem && !(item.more && showMore) && !grouping.groupedWithNext;
             return (
               <div
-                key={entry.text}
+                // oxlint-disable-next-line react/no-array-index-key -- the text changes while a reply streams
+                key={`${item.response?.messageId ?? item.id}:${index}`}
                 className={cn(
                   "flex min-w-0 flex-col gap-1.5",
                   index > 0 && !bubbleGroupedPrev && "mt-1",
@@ -1492,15 +1552,15 @@ function ChatItem(props: {
                 >
                   <DotBubble
                     text={entry.text}
-                    blocks={entry.blocks}
+                    message={props.message}
+                    streaming={Boolean(item.streaming)}
+                    streamingId={`${item.response?.messageId ?? item.id}:${index}`}
                     mediaOnly={entry.mediaOnly}
                     position={bubblePosition}
                     ping={item.level === "ping"}
                     hasPrBatch={entry.hasPrBatch}
                     hasCompare={hasCompare}
                     hasVideo={hasVideo}
-                    cwd={props.cwd}
-                    onImageExpand={props.onImageExpand}
                   />
                 </DotRow>
                 {entry.visualPrs.length > 0 ? (
@@ -1547,53 +1607,18 @@ function ChatItem(props: {
                             : undefined
                     }
                   >
-                    {moreMediaOnly ? (
-                      <div
-                        className={cn(
-                          "min-w-0 max-w-full",
-                          moreHasCompare || moreHasVideo ? "w-full" : "w-fit",
-                        )}
-                      >
-                        <div
-                          data-thread-find-text="true"
-                          className="min-w-0 max-w-full overflow-x-auto [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full"
-                        >
-                          <ChatMarkdown
-                            text={moreText}
-                            cwd={props.cwd}
-                            threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
-                            onImageExpand={props.onImageExpand}
-                          />
-                        </div>
-                      </div>
-                    ) : (
-                      <Bubble
-                        ping={false}
-                        position={morePosition}
-                        fullWidth={moreHasBatch || moreHasCompare || moreHasVideo}
-                      >
-                        <div
-                          data-thread-find-text="true"
-                          className="min-w-0 max-w-full overflow-x-auto [&_[role=alert]]:w-64 [&_[role=alert]]:max-w-full [&_[role=status]]:w-64 [&_[role=status]]:max-w-full"
-                        >
-                          <ChatMarkdown
-                            text={moreText}
-                            cwd={props.cwd}
-                            threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
-                            compactPullRequestChips={moreHasBatch}
-                            onImageExpand={props.onImageExpand}
-                          />
-                          {moreHasBatch ? (
-                            <PullRequestRollup
-                              text={moreText}
-                              repo={repo}
-                              variant="bubble"
-                              className="mt-2.5"
-                            />
-                          ) : null}
-                        </div>
-                      </Bubble>
-                    )}
+                    <DotBubble
+                      text={moreText}
+                      mediaOnly={moreMediaOnly}
+                      position={morePosition}
+                      ping={false}
+                      hasPrBatch={moreHasBatch}
+                      hasCompare={moreHasCompare}
+                      hasVideo={moreHasVideo}
+                      message={props.message}
+                      streaming={Boolean(item.streaming)}
+                      streamingId={`${item.response?.messageId ?? item.id}:more`}
+                    />
                   </DotRow>
                 </div>
               ) : null}
@@ -1663,45 +1688,6 @@ function TypingBubble(props: {
   );
 }
 
-/** The images I pasted or attached, as T3's thread shows them. */
-function DotAttachments(props: {
-  readonly environmentId: DotIdentity["environmentId"];
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly fullWidth?: boolean;
-}) {
-  const resources = selectMessageImageResources(props.attachments);
-  const urls = useAssetUrls(props.environmentId, resources);
-  if (resources.length === 0) return null;
-  return (
-    <div
-      className={cn(
-        "flex min-w-0 flex-wrap justify-end gap-1",
-        props.fullWidth ? "max-w-full" : "max-w-[80%]",
-      )}
-    >
-      {resources.map((resource, index) => {
-        const url = urls[index];
-        return url ? (
-          <a
-            key={resource.attachmentId}
-            href={url}
-            target="_blank"
-            rel="noreferrer"
-            className="min-w-0 max-w-full"
-          >
-            <img src={url} alt="" className="max-h-48 max-w-full rounded-2xl border object-cover" />
-          </a>
-        ) : (
-          <span
-            key={resource.attachmentId}
-            className="size-24 animate-pulse rounded-2xl bg-muted"
-          />
-        );
-      })}
-    </div>
-  );
-}
-
 function DotSourceHeader(props: {
   readonly dot: DotIdentity;
   readonly source: string | null;
@@ -1736,20 +1722,6 @@ function DotSourceHeader(props: {
       ) : null}
     </>
   );
-}
-
-function hasCompareImagePair(blocks: ReturnType<typeof dotBubbleBlocks>) {
-  return blocks.some(
-    (block) =>
-      block.kind === "images" &&
-      pairBeforeAfterImages(block.images, (image) => image.alt).some(
-        (entry) => entry.kind === "compare",
-      ),
-  );
-}
-
-function hasVideoBlock(blocks: ReturnType<typeof dotBubbleBlocks>) {
-  return blocks.some((block) => block.kind === "media" && block.media.kind === "video");
 }
 
 function DotRow(props: {
@@ -1800,18 +1772,30 @@ function DotRow(props: {
 
 function DotBubble(props: {
   readonly text: string;
-  readonly blocks: ReturnType<typeof dotBubbleBlocks>;
+  readonly message: MessageEntry | undefined;
+  readonly streaming: boolean;
+  readonly streamingId: string;
   readonly mediaOnly: boolean;
   readonly position: DotBubblePosition;
   readonly ping: boolean;
   readonly hasPrBatch: boolean;
   readonly hasCompare: boolean;
   readonly hasVideo?: boolean;
-  readonly cwd: string | undefined;
-  readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const repo = useContext(DotRepoContext);
-  // Standalone media/compare cards already carry their own rounded frame; avoid box-in-a-box.
+  const body = (
+    <ReferenceChipContext value={{ onAccent: false, Media: PullRequestChipMediaTrigger }}>
+      <AssistantMessageBody
+        text={props.text}
+        streaming={props.streaming}
+        streamingId={props.streamingId}
+        mediaSizes={props.message?.message.mediaSizes}
+        projectedItem={props.message?.projectedItem}
+        compactPullRequestChips={props.hasPrBatch}
+        className="text-inherit"
+      />
+    </ReferenceChipContext>
+  );
   if (props.mediaOnly) {
     return (
       <div
@@ -1822,11 +1806,7 @@ function DotBubble(props: {
           props.hasCompare || props.hasVideo ? "w-full" : "w-fit",
         )}
       >
-        <DotBubbleContent
-          blocks={props.blocks}
-          cwd={props.cwd}
-          onImageExpand={props.onImageExpand}
-        />
+        {body}
       </div>
     );
   }
@@ -1837,12 +1817,7 @@ function DotBubble(props: {
       fullWidth={props.hasPrBatch || props.hasCompare || Boolean(props.hasVideo)}
     >
       <div data-thread-find-text="true" className="min-w-0">
-        <DotBubbleContent
-          blocks={props.blocks}
-          cwd={props.cwd}
-          compactPullRequests={props.hasPrBatch}
-          onImageExpand={props.onImageExpand}
-        />
+        {body}
         {props.hasPrBatch ? (
           <PullRequestRollup text={props.text} repo={repo} variant="bubble" className="mt-2.5" />
         ) : null}
@@ -1921,7 +1896,7 @@ function Bubble(props: {
       data-slot="dot-bubble"
       data-bubble-position={position}
       className={cn(
-        "min-w-0 max-w-full bg-foreground/8 text-sm [&_p]:my-0",
+        "min-w-0 max-w-full bg-foreground/8 text-sm",
         dotBubbleCornerClassName("left", position),
         props.fullWidth ? "w-full px-3.5 py-2.5" : "w-fit px-3.5 py-2",
         props.ping && "bg-warning/14",

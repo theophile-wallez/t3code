@@ -1,4 +1,3 @@
-import { use } from "react";
 import { useMessages } from "gt-react";
 import { FileDiff } from "@pierre/diffs/react";
 import {
@@ -23,7 +22,7 @@ import {
   formatReviewCommentFence,
   type ReviewCommentContext,
 } from "../../reviewCommentContext";
-import { TimelineRowCtx } from "./timelineRowContext";
+import { useMessageBodyContext } from "./timelineRowContext";
 
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
 
@@ -35,7 +34,7 @@ export default function UserMessageReviewCommentCard({
   const m = useMessages();
   const renderedAppearance = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(renderedAppearance);
-  const ctx = use(TimelineRowCtx);
+  const ctx = useMessageBodyContext();
   const patch = buildReviewCommentRenderablePatch(comment);
   const renderablePatch = getRenderablePatch(patch, `review-comment:${comment.id}`, undefined, m);
   const sectionTitle = resolveReviewCommentSectionTitle(comment);

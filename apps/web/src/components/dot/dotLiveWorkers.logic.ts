@@ -12,9 +12,9 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseThreadLinkHref, replaceThreadLinks } from "@t3tools/shared/threadLinks";
 
-import { dotSegments, dotSlug } from "./dot.logic";
+import { dotSlug } from "./dot.logic";
 
 export type LiveWorkerState = "waitingForInput" | "running" | "queued";
 
@@ -128,9 +128,10 @@ export function extractThreadIdsFromToolPayload(value: unknown, out: Set<string>
       out.add(direct.threadId);
       return;
     }
-    for (const segment of dotSegments(trimmed)) {
-      if (segment.kind === "thread") out.add(segment.link.threadId);
-    }
+    replaceThreadLinks(trimmed, (link) => {
+      out.add(link.threadId);
+      return undefined;
+    });
     return;
   }
   if (Array.isArray(value)) {
@@ -213,9 +214,10 @@ export function collectDotDelegatedThreadIds(input: {
     if (message.createdAtMs < cutoff) continue;
     if (message.senderThreadId) ids.add(message.senderThreadId);
     if (message.role === "assistant" && message.text) {
-      for (const segment of dotSegments(message.text)) {
-        if (segment.kind === "thread") ids.add(segment.link.threadId);
-      }
+      replaceThreadLinks(message.text, (link) => {
+        ids.add(link.threadId);
+        return undefined;
+      });
     }
   }
 

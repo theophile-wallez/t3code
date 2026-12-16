@@ -20,12 +20,9 @@ import {
   buildDotChat,
   notificationText,
   dotAsk,
-  dotBubbleBlocks,
   dotBubbles,
   dotImageLabel,
-  dotSegments,
   parseDotReply,
-  plainText,
   replyBannerPreview,
   splitReply,
   TYPING_DELAY_MS,
@@ -44,7 +41,7 @@ describe("parseDotReply", () => {
       level: "ping",
       headline: "PR #12 needs you",
       lead: "PR #12 needs you",
-      body: "Alex asked for changes.",
+      body: "PR #12 needs you\n\nAlex asked for changes.",
     });
     expect(parseDotReply("**[FYI]** Two PRs merged").level).toBe("fyi");
     expect(parseDotReply("[quiet]\nNothing changed since 9:00.").headline).toBe(
@@ -156,6 +153,43 @@ describe("buildDotFeed", () => {
       reply: { level: "quiet" },
     });
     expect(feed[2]).toMatchObject({ trigger: { kind: "hatch" }, reply: { headline: "Hi!" } });
+  });
+
+  it("streams a routed answer but not commentary, partial tags or a quiet background turn", () => {
+    const preview = (text: string, options: { commentary?: boolean; background?: boolean } = {}) =>
+      buildDotChat(
+        buildDotFeed({
+          taskTitles: new Map(),
+          runs: [run("a", 1), run("b", 2, "running")],
+          messages: [
+            {
+              id: "u-b",
+              role: "user",
+              runId: "b",
+              streaming: false,
+              text: "Check",
+              ...(options.background ? { scheduledTaskId: "routine" } : {}),
+            },
+            {
+              id: "answer",
+              role: "assistant",
+              runId: "b",
+              streaming: true,
+              text,
+              commentary: options.commentary ?? false,
+            },
+          ],
+        }),
+        "Pip",
+      );
+    expect(preview("[fy").at(-1)?.kind).toBe("typing");
+    expect(preview("Working", { commentary: true }).at(-1)?.kind).toBe("typing");
+    expect(preview("[quiet] Nothing", { background: true })).toEqual([]);
+    expect(preview("[fyi] **Ready**").at(-1)).toMatchObject({
+      kind: "dot",
+      streaming: true,
+      bubbles: ["**Ready**"],
+    });
   });
 
   it("shows one typing bubble, at the bottom, however many of my messages are pending", () => {
@@ -1198,33 +1232,6 @@ describe("the chat", () => {
     ]);
   });
 
-  it("finds pull requests among a bubble's links, labelled or bare", () => {
-    expect(
-      dotSegments(
-        "**[#42](https://github.com/acme/app/pull/42)** is stuck, see https://github.com/o/r/pull/7/checks. Docs: [here](https://docs.example.com).",
-      ),
-    ).toEqual([
-      {
-        kind: "pr",
-        label: "#42",
-        url: "https://github.com/acme/app/pull/42",
-        repo: "acme/app",
-        number: 42,
-      },
-      { kind: "text", text: " is stuck, see " },
-      {
-        kind: "pr",
-        label: "https://github.com/o/r/pull/7/checks",
-        url: "https://github.com/o/r/pull/7/checks",
-        repo: "o/r",
-        number: 7,
-      },
-      { kind: "text", text: ". Docs: " },
-      { kind: "link", label: "here", url: "https://docs.example.com" },
-      { kind: "text", text: "." },
-    ]);
-  });
-
   it("quotes the bubble I reply to, and reads it back for both dot and user replies", () => {
     const sent = withReply("Hitting Re-run\nshould start it.", "Done, thanks!");
     expect(sent).toBe("> Hitting Re-run should start it.\n\nDone, thanks!");
@@ -1391,227 +1398,12 @@ describe("the chat", () => {
     });
   });
 
-  it("reads bare #numbers as PRs of the repo the chat links to", () => {
+  it("uses the most frequently linked repo for PR rollups", () => {
     const repo = usualRepo([
       "[#1](https://github.com/o/a/pull/1) and [#2](https://github.com/o/b/pull/2)",
       "see https://github.com/o/a/pull/3",
     ]);
     expect(repo).toBe("o/a");
-    expect(dotSegments("Nope! #101 and (#102), not issue#12 or #eng-prs", repo)).toEqual([
-      { kind: "text", text: "Nope! " },
-      {
-        kind: "pr",
-        label: "#101",
-        url: "https://github.com/o/a/pull/101",
-        repo: "o/a",
-        number: 101,
-      },
-      { kind: "text", text: " and (" },
-      {
-        kind: "pr",
-        label: "#102",
-        url: "https://github.com/o/a/pull/102",
-        repo: "o/a",
-        number: 102,
-      },
-      { kind: "text", text: "), not issue#12 or #eng-prs" },
-    ]);
-    expect(dotSegments("#101", null)).toEqual([{ kind: "text", text: "#101" }]);
-  });
-
-  it("recognizes #dot-preview and #preview hashes on PR links and strips them from the href", () => {
-    expect(
-      dotSegments(
-        "Check [#55](https://github.com/acme/app/pull/55#dot-preview) and https://github.com/acme/app/pull/56#preview, plus [#57](https://github.com/acme/app/pull/57#discussion_r12).",
-      ),
-    ).toEqual([
-      { kind: "text", text: "Check " },
-      {
-        kind: "pr",
-        label: "#55",
-        url: "https://github.com/acme/app/pull/55",
-        repo: "acme/app",
-        number: 55,
-        preview: true,
-      },
-      { kind: "text", text: " and " },
-      {
-        kind: "pr",
-        label: "https://github.com/acme/app/pull/56#preview",
-        url: "https://github.com/acme/app/pull/56",
-        repo: "acme/app",
-        number: 56,
-        preview: true,
-      },
-      { kind: "text", text: ", plus " },
-      {
-        kind: "pr",
-        label: "#57",
-        url: "https://github.com/acme/app/pull/57#discussion_r12",
-        repo: "acme/app",
-        number: 57,
-      },
-      { kind: "text", text: "." },
-    ]);
-  });
-
-  it("reads T3 thread links as threads, with their label or none", () => {
-    const url = "t3-thread://v2/env-1/thread-1";
-    expect(dotSegments(`Have your [train session](${url}) fix it, or ${url}.`)).toEqual([
-      { kind: "text", text: "Have your " },
-      {
-        kind: "thread",
-        label: "train session",
-        url,
-        link: { environmentId: "env-1", threadId: "thread-1" },
-      },
-      { kind: "text", text: " fix it, or " },
-      { kind: "thread", label: null, url, link: { environmentId: "env-1", threadId: "thread-1" } },
-      { kind: "text", text: "." },
-    ]);
-  });
-
-  it("reads a pasted image's context link without the markdown image mark", () => {
-    expect(dotSegments("see ![image.png](t3-context://v1/image/abc)")).toEqual([
-      { kind: "text", text: "see " },
-      { kind: "context", label: "image.png", url: "t3-context://v1/image/abc" },
-    ]);
-  });
-
-  it("parses local and https markdown images in bubbles without mangling paths", () => {
-    expect(
-      dotSegments(
-        "Look:\n![Dark mode](/tmp/a__b/dark_mode.png)\n![](/Users/alex/pic.WEBP)\n![Chart](https://example.com/chart.svg?v=2)",
-      ),
-    ).toEqual([
-      { kind: "text", text: "Look:\n" },
-      {
-        kind: "image",
-        alt: "Dark mode",
-        src: "/tmp/a__b/dark_mode.png",
-        source: { _tag: "WorkspaceFile", path: "/tmp/a__b/dark_mode.png" },
-      },
-      { kind: "text", text: "\n" },
-      {
-        kind: "image",
-        alt: "",
-        src: "/Users/alex/pic.WEBP",
-        source: { _tag: "WorkspaceFile", path: "/Users/alex/pic.WEBP" },
-      },
-      { kind: "text", text: "\n" },
-      {
-        kind: "image",
-        alt: "Chart",
-        src: "https://example.com/chart.svg?v=2",
-        source: { _tag: "Direct", uri: "https://example.com/chart.svg?v=2" },
-      },
-    ]);
-
-    expect(
-      dotSegments(
-        '![Spaced](</tmp/my__dir/shot (1).jpg> "Preview") ![Uri](file:///tmp/my%20shot.gif)',
-      ),
-    ).toEqual([
-      {
-        kind: "image",
-        alt: "Spaced",
-        src: "/tmp/my__dir/shot (1).jpg",
-        source: { _tag: "WorkspaceFile", path: "/tmp/my__dir/shot (1).jpg" },
-      },
-      { kind: "text", text: " " },
-      {
-        kind: "image",
-        alt: "Uri",
-        src: "file:///tmp/my%20shot.gif",
-        source: { _tag: "WorkspaceFile", path: "/tmp/my shot.gif" },
-      },
-    ]);
-
-    expect(dotSegments("![Relative](shots/after.jpeg)", null, "/workspace/app")).toEqual([
-      {
-        kind: "image",
-        alt: "Relative",
-        src: "shots/after.jpeg",
-        source: { _tag: "WorkspaceFile", path: "/workspace/app/shots/after.jpeg", relative: true },
-      },
-    ]);
-  });
-
-  it("ignores non-image local files and unsafe image schemes", () => {
-    expect(
-      dotSegments(
-        "![Notes](/tmp/notes.md) ![Xss](javascript:alert(1)) ![Data](data:image/svg+xml,<svg/>) ![Net](file://attacker.test/share/a.png)",
-      ),
-    ).toEqual([
-      {
-        kind: "text",
-        text: "![Notes](/tmp/notes.md) ![Xss](javascript:alert(1)) ![Data](data:image/svg+xml,<svg/>) ![Net](file://attacker.test/share/a.png)",
-      },
-    ]);
-    expect(dotSegments("![#42](https://github.com/acme/app/pull/42)")).toEqual([
-      {
-        kind: "pr",
-        label: "#42",
-        url: "https://github.com/acme/app/pull/42",
-        repo: "acme/app",
-        number: 42,
-      },
-    ]);
-  });
-
-  it("groups bubble images cleanly without empty text blocks", () => {
-    const onlyImages = dotBubbleBlocks(
-      dotSegments("![Dark](/tmp/dark.png)\n![Light](/tmp/light.png)"),
-    );
-    expect(onlyImages).toEqual([
-      {
-        kind: "images",
-        images: [
-          {
-            kind: "image",
-            alt: "Dark",
-            src: "/tmp/dark.png",
-            source: { _tag: "WorkspaceFile", path: "/tmp/dark.png" },
-          },
-          {
-            kind: "image",
-            alt: "Light",
-            src: "/tmp/light.png",
-            source: { _tag: "WorkspaceFile", path: "/tmp/light.png" },
-          },
-        ],
-      },
-    ]);
-
-    const mixed = dotBubbleBlocks(
-      dotSegments("Before:\n![Before](/tmp/before.png)\nAfter:\n![After](/tmp/after.png)"),
-    );
-    expect(mixed).toEqual([
-      { kind: "text", segments: [{ kind: "text", text: "Before:" }] },
-      {
-        kind: "images",
-        images: [
-          {
-            kind: "image",
-            alt: "Before",
-            src: "/tmp/before.png",
-            source: { _tag: "WorkspaceFile", path: "/tmp/before.png" },
-          },
-        ],
-      },
-      { kind: "text", segments: [{ kind: "text", text: "After:" }] },
-      {
-        kind: "images",
-        images: [
-          {
-            kind: "image",
-            alt: "After",
-            src: "/tmp/after.png",
-            source: { _tag: "WorkspaceFile", path: "/tmp/after.png" },
-          },
-        ],
-      },
-    ]);
   });
 
   it("writes links as their labels and images as short labels for notifications", () => {
@@ -1632,19 +1424,6 @@ describe("the chat", () => {
     ).toBe("[Dark mode]");
   });
 
-  it("reads Linear keys and Linear links as issues, but not look-alikes", () => {
-    expect(
-      dotSegments(
-        "ENG-123 (and [ENG-12](https://linear.app/acme/issue/ENG-12/slug)) not UTF-8, x-ENG-3 or v1.ENG-4",
-      ),
-    ).toEqual([
-      { kind: "linear", id: "ENG-123", url: null },
-      { kind: "text", text: " (and " },
-      { kind: "linear", id: "ENG-12", url: "https://linear.app/acme/issue/ENG-12/slug" },
-      { kind: "text", text: ") not UTF-8, x-ENG-3 or v1.ENG-4" },
-    ]);
-  });
-
   it("titles PR chips without their conventional-commit prefix", () => {
     expect(chipTitle("feat(web-app): share a skill (ENG-104)")).toBe("Share a skill (ENG-104)");
     expect(chipTitle("chore: Bump deps")).toBe("Bump deps");
@@ -1653,7 +1432,7 @@ describe("the chat", () => {
     expect(chipTitle("WIP:")).toBe("WIP:");
   });
 
-  it("keeps details behind More and formatting out of bubbles", () => {
+  it("keeps More separate without altering Markdown blocks", () => {
     expect(dotBubbles(parseDotReply("[fyi] Done.\n---\nLong log"))).toEqual({
       bubbles: ["Done."],
       more: "Long log",
@@ -1665,8 +1444,8 @@ describe("the chat", () => {
         ),
       ),
     ).toEqual({
-      bubbles: ["Nothing on fire.", "Your turn: rebase #2."],
-      more: "- #1 is green\n- #2 conflicts",
+      bubbles: ["Nothing on fire.\n\n- #1 is green\n- #2 conflicts", "Your turn: rebase #2."],
+      more: null,
     });
     expect(
       dotBubbles(
@@ -1690,16 +1469,16 @@ describe("the chat", () => {
       bubbles: ["Two shots:", "![Dark](/tmp/dark.png)", "![Light](/tmp/light.png)"],
       more: null,
     });
-    expect(plainText("### Hi\n- **one** and `two`\n[PR](https://x)")).toBe(
-      "Hi  \n• one and two  \n[PR](https://x)",
-    );
-    expect(
-      plainText(
-        "### Details\n- **Dark**: ![Dark mode](/tmp/foo__bar__/dark_mode.png)\n![Shot](</tmp/my folder/shot (1).png>)",
-      ),
-    ).toBe(
-      "Details  \n• Dark: ![Dark mode](/tmp/foo__bar__/dark_mode.png)  \n![Shot](</tmp/my folder/shot (1).png>)",
-    );
+    expect(dotBubbles(parseDotReply("[ping](/tmp/output.md)")).bubbles).toEqual([
+      "[ping](/tmp/output.md)",
+    ]);
+    const fence = "```md\n# Example\n\n---\n\n**not bold**\n```";
+    expect(dotBubbles(parseDotReply(`[fyi] **Summary**\n\n${fence}\n\n---\n**Details**`))).toEqual({
+      bubbles: ["**Summary**", fence],
+      more: "**Details**",
+    });
+    const references = "Read [the guide][g].\n\n[g]: /tmp/guide.md";
+    expect(dotBubbles(parseDotReply(references)).bubbles).toEqual([references]);
   });
 
   it("delays the typing bubble only for a message sent after the chat opened", () => {
@@ -2212,65 +1991,5 @@ describe("markdown video and audio segments in Dot bubbles", () => {
     );
     expect(parseDotReply("[fyi]\n![](/tmp/demo.mp4)").headline).toBe("[video]");
     expect(parseDotReply("[fyi]\n![](/tmp/voice.mp3)").headline).toBe("[audio]");
-  });
-
-  it("parses local and https video and audio embeds and splits them into media blocks", () => {
-    const segments = dotSegments(
-      "Watch this:\n![Demo clip](/tmp/demo.mp4)\n![Voice note](/tmp/note.mp3)\n![Web clip](https://example.com/clip.webm)",
-    );
-    expect(segments).toEqual([
-      { kind: "text", text: "Watch this:\n" },
-      {
-        kind: "video",
-        alt: "Demo clip",
-        src: "/tmp/demo.mp4",
-        source: { _tag: "WorkspaceFile", path: "/tmp/demo.mp4" },
-      },
-      { kind: "text", text: "\n" },
-      {
-        kind: "audio",
-        alt: "Voice note",
-        src: "/tmp/note.mp3",
-        source: { _tag: "WorkspaceFile", path: "/tmp/note.mp3" },
-      },
-      { kind: "text", text: "\n" },
-      {
-        kind: "video",
-        alt: "Web clip",
-        src: "https://example.com/clip.webm",
-        source: { _tag: "Direct", uri: "https://example.com/clip.webm" },
-      },
-    ]);
-
-    expect(dotBubbleBlocks(segments)).toEqual([
-      { kind: "text", segments: [{ kind: "text", text: "Watch this:" }] },
-      {
-        kind: "media",
-        media: {
-          kind: "video",
-          alt: "Demo clip",
-          src: "/tmp/demo.mp4",
-          source: { _tag: "WorkspaceFile", path: "/tmp/demo.mp4" },
-        },
-      },
-      {
-        kind: "media",
-        media: {
-          kind: "audio",
-          alt: "Voice note",
-          src: "/tmp/note.mp3",
-          source: { _tag: "WorkspaceFile", path: "/tmp/note.mp3" },
-        },
-      },
-      {
-        kind: "media",
-        media: {
-          kind: "video",
-          alt: "Web clip",
-          src: "https://example.com/clip.webm",
-          source: { _tag: "Direct", uri: "https://example.com/clip.webm" },
-        },
-      },
-    ]);
   });
 });

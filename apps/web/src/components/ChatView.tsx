@@ -372,6 +372,7 @@ import {
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
+import type { MessageBodyState } from "./chat/timelineRowContext";
 import type {
   MessagesTimelineHistoryControls,
   TimelineTurnNavigation,
@@ -529,7 +530,10 @@ type ChatViewProps =
       /** Fork: right-side header actions placed inside the titlebar controls group to avoid overlap. */
       forkHeaderActions?: ReactNode;
       /** Fork: replaces the timeline; gets the height the composer covers at the bottom and active provider skills. */
-      forkTimeline?: (composerInset: number, skills: ServerProvider["skills"]) => ReactNode;
+      forkTimeline?: (
+        composerInset: number,
+        context: Omit<MessageBodyState, "openPullRequest">,
+      ) => ReactNode;
     }
   | {
       environmentId: EnvironmentId;
@@ -4012,6 +4016,22 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
+  const messageBodyProps = {
+    activeThreadEnvironmentId: displayedThreadRef?.environmentId ?? activeThread.environmentId,
+    markdownCwd: gitCwd ?? undefined,
+    onFileDownload: downloadFileAttachmentStable,
+    onFileOpen: openFileAttachmentStable,
+    onImageExpand: onExpandTimelineImageStable,
+    onOpenThread: onOpenRelatedThreadStable,
+    ...(activeProject && !runsOutsideHostCheckout
+      ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
+      : {}),
+    onUseArtifactTemplate: insertArtifactTemplateStable,
+    resolvedTheme,
+    skills: timelineSkills,
+    timestampFormat,
+    workspaceRoot: activeWorkspaceRoot,
+  };
   const rightPanelContent = activeThreadRef ? (
     <RightPanelSurfaceContent
       surface={renderedRightPanelSurface}
@@ -4265,12 +4285,17 @@ export default function ChatView(props: ChatViewProps) {
               {...conversationArea}
               className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background"
             >
-              {props.forkTimeline
-                ? props.forkTimeline(composerReservedHeight, timelineSkills)
-                : null}
               <WorkspaceMutationIdContext value={workspaceMutationId}>
-                {props.forkTimeline ? null : (
+                {props.forkTimeline ? (
+                  props.forkTimeline(composerReservedHeight, {
+                    onRunShellCommand: undefined,
+                    ...messageBodyProps,
+                    findActive: isThreadFindActive,
+                    threadRef: activeThreadRef,
+                  })
+                ) : (
                   <ThreadTimeline
+                    {...messageBodyProps}
                     turnNavigationRef={turnNavigationRef}
                     pendingApprovals={pendingApprovals}
                     heldApprovalRequestIds={heldApprovalRequestIds}
@@ -4291,9 +4316,6 @@ export default function ChatView(props: ChatViewProps) {
                       ? { onAskAssistantTextInSideChat: askInSideChatStable }
                       : {})}
                     onReplyToResponse={replyToResponseStable}
-                    {...(activeProject && !runsOutsideHostCheckout
-                      ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
-                      : {})}
                     isWorking={isWorking}
                     runlessWorkActive={runlessWorkStartedAt !== null}
                     isCompacting={isCompacting}
@@ -4345,16 +4367,12 @@ export default function ChatView(props: ChatViewProps) {
                     )}
                     runningRunId={activeRunningTurnId}
                     turnDiffSummaries={turnDiffSummaries}
-                    activeThreadEnvironmentId={
-                      displayedThreadRef?.environmentId ?? activeThread.environmentId
-                    }
                     routeThreadKey={displayedTimelineKey}
                     displayThreadKey={displayedTimelineKey}
                     announceTurnStatus={!isProviderSubagent}
                     onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
                     // A fork would promote the side chat.
                     {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
-                    onOpenThread={onOpenRelatedThreadStable}
                     subagentRequests={subagentRequests}
                     parentThreadLink={parentThreadLink}
                     workflowOpening={workflowOpening}
@@ -4362,17 +4380,8 @@ export default function ChatView(props: ChatViewProps) {
                     threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                     availableRevertTurnCounts={availableRevertTurnCounts}
                     onRevertToTurnCount={onRevertTimelineTurnStable}
-                    onUseArtifactTemplate={insertArtifactTemplateStable}
                     onSendAppMessage={sendAppMessageStable}
                     isRevertingCheckpoint={isRevertingCheckpoint}
-                    onImageExpand={onExpandTimelineImageStable}
-                    onFileOpen={openFileAttachmentStable}
-                    onFileDownload={downloadFileAttachmentStable}
-                    markdownCwd={gitCwd ?? undefined}
-                    resolvedTheme={resolvedTheme}
-                    timestampFormat={timestampFormat}
-                    workspaceRoot={activeWorkspaceRoot}
-                    skills={timelineSkills}
                     anchorMessageId={timelineAnchorMessageId}
                     onAnchorReady={onTimelineAnchorReadyStable}
                     onAnchorSizeChanged={onTimelineAnchorSizeChangedStable}

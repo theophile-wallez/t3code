@@ -21,7 +21,7 @@ import {
 import type { AsyncResult, Atom } from "effect/reactivity";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
-import { createContext, type MouseEvent, type ReactNode } from "react";
+import { createContext, use, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import type { PendingApproval } from "../../session-logic";
@@ -125,6 +125,32 @@ export interface TimelineRowActivityState {
 }
 
 export const TimelineRowCtx = createContext<TimelineRowSharedState>(null!);
+
+/** Pip hosts the same message bodies without mounting the work log or its virtualized list. */
+export type MessageBodyState = Pick<
+  TimelineRowSharedState,
+  | "activeThreadEnvironmentId"
+  | "findActive"
+  | "markdownCwd"
+  | "onFileDownload"
+  | "onFileOpen"
+  | "onImageExpand"
+  | "onOpenThread"
+  | "onRunShellCommand"
+  | "onUseArtifactTemplate"
+  | "openPullRequest"
+  | "resolvedTheme"
+  | "skills"
+  | "threadRef"
+  | "timestampFormat"
+  | "workspaceRoot"
+>;
+
+export const MessageBodyContext = createContext<MessageBodyState | null>(null);
+
+export function useMessageBodyContext(): MessageBodyState {
+  return use(MessageBodyContext) ?? use(TimelineRowCtx);
+}
 
 export const TimelineRowActivityCtx = createContext<TimelineRowActivityState>(null!);
 

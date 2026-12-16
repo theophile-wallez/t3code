@@ -4,7 +4,6 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import "../../index.css";
 import ChatMarkdown from "../ChatMarkdown";
-import { DotRepoContext, DotText } from "../dot/DotText";
 import { pullRequestUrl, type PullRequestChipData } from "./referenceHooks";
 import { seedReferenceSnapshot } from "./referenceStore";
 import { PullRequestBatchCard } from "./ReferenceSummary";
@@ -26,30 +25,6 @@ function seedPr(number: number, data: Partial<PullRequestChipData>, repo = "acme
 }
 
 describe("PullRequestBatchCard & compact inline chips", () => {
-  it("renders compact #number micro-pills in DotText when compactPullRequests is enabled", async () => {
-    seedPr(401, { title: "feat(groups): add new group page header" });
-    seedPr(402, { title: "feat(groups): add breadcrumb switcher" });
-    const text =
-      "Rebased [#401](https://github.com/acme/app/pull/401) and [#402](https://github.com/acme/app/pull/402).";
-
-    await using compactScreen = await render(
-      <DotRepoContext value="acme/app">
-        <DotText text={text} compactPullRequests />
-      </DotRepoContext>,
-    );
-    const microChips = compactScreen.container.querySelectorAll('[data-reference-chip="micro"]');
-    expect(microChips).toHaveLength(2);
-    expect(microChips[0]?.textContent).toBe("#401");
-    expect(microChips[1]?.textContent).toBe("#402");
-
-    await using fullScreen = await render(
-      <DotRepoContext value="acme/app">
-        <DotText text={text} />
-      </DotRepoContext>,
-    );
-    expect(fullScreen.container.textContent).toContain("Add new group page header");
-  });
-
   it("renders compact #number micro-pills in ChatMarkdown when compactPullRequestChips is enabled", async () => {
     seedPr(410, { title: "feat(auth): rotate signing keys" });
     seedPr(411, { title: "feat(auth): verify backup keys" });

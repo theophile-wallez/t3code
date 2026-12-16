@@ -34,9 +34,71 @@ import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { readEnvironmentThreadsWithFamily, readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
-import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
+import {
+  useMessageBodyContext,
+  TimelineRowCtx,
+  TimelineRowActivityCtx,
+  type TimelineRow,
+} from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+export function AssistantMessageBody({
+  text,
+  streaming,
+  streamingId,
+  mediaSizes,
+  projectedItem,
+  compactPullRequestChips,
+  className,
+}: {
+  text: string;
+  streaming: boolean;
+  streamingId: string;
+  mediaSizes?: ChatMessage["mediaSizes"];
+  projectedItem?: Extract<TimelineRow, { kind: "message" }>["projectedItem"];
+  compactPullRequestChips: boolean;
+  className?: string;
+}) {
+  const ctx = useMessageBodyContext();
+  return (
+    <ChatMarkdown
+      text={text}
+      {...(className ? { className } : {})}
+      renderInsights
+      previewMarkdownFences
+      compactPullRequestChips={compactPullRequestChips}
+      cwd={ctx.markdownCwd}
+      agentDirectories={() => {
+        const { threadRef, markdownCwd } = ctx;
+        const reply = projectedItem;
+        if (!threadRef || !reply || !markdownCwd) return [];
+        const items = readThreadTurnItems(threadRef);
+        const visited = agentWorkingDirectories(items, reply, markdownCwd);
+        return [
+          () => visited,
+          async () =>
+            agentDelegateWorktrees(
+              items,
+              reply,
+              [markdownCwd, ...visited],
+              await readEnvironmentThreadsWithFamily(threadRef.environmentId, reply.sourceThreadId),
+            ),
+        ];
+      }}
+      threadRef={ctx.threadRef ?? undefined}
+      isStreaming={streaming}
+      streamingId={streamingId}
+      lineBreaks={shouldPreserveAssistantLineBreaks(text)}
+      skills={ctx.skills}
+      headingLevelOffset={MESSAGE_HEADING_LEVEL}
+      onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+      onRunShellCommand={ctx.onRunShellCommand}
+      onImageExpand={ctx.onImageExpand}
+      mediaSizes={mediaSizes}
+    />
+  );
+}
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -78,42 +140,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             request={ctx.citationRequest}
             listRef={ctx.listRef}
           >
-            <ChatMarkdown
+            <AssistantMessageBody
               text={messageText}
-              renderInsights
-              previewMarkdownFences
-              compactPullRequestChips={showPullRequestBatch}
-              cwd={ctx.markdownCwd}
-              agentDirectories={() => {
-                const { threadRef, markdownCwd } = ctx;
-                const reply = row.projectedItem;
-                if (!threadRef || !reply || !markdownCwd) return [];
-                const items = readThreadTurnItems(threadRef);
-                const visited = agentWorkingDirectories(items, reply, markdownCwd);
-                return [
-                  () => visited,
-                  async () =>
-                    agentDelegateWorktrees(
-                      items,
-                      reply,
-                      [markdownCwd, ...visited],
-                      await readEnvironmentThreadsWithFamily(
-                        threadRef.environmentId,
-                        reply.sourceThreadId,
-                      ),
-                    ),
-                ];
-              }}
-              threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
+              streaming={Boolean(row.message.streaming)}
               streamingId={row.message.id}
-              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-              skills={ctx.skills}
-              headingLevelOffset={MESSAGE_HEADING_LEVEL}
-              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-              onRunShellCommand={ctx.onRunShellCommand}
-              onImageExpand={ctx.onImageExpand}
               mediaSizes={row.message.mediaSizes}
+              projectedItem={row.projectedItem}
+              compactPullRequestChips={showPullRequestBatch}
             />
           </AssistantCitationSource>
           {/* Fork: structured PR batch / stack card under messages that reference several PRs. */}
