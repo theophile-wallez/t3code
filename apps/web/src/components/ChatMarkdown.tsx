@@ -265,6 +265,8 @@ import {
   ReferenceHoverCard,
 } from "./references/ReferenceChips";
 import { labelIsReference, parseReferenceLink } from "./references/references.logic";
+import { parseBuildkiteBuildUrl } from "./references/buildkiteBuild.logic";
+import { BuildkiteBuildStatus } from "./references/BuildkiteBuildStatus";
 import { useForkFeature } from "../forkFeatures/forkFeatureStore";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
@@ -2129,7 +2131,16 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (issuePreviewTarget !== null) {
         return <IssueLinkPreview link={link} originalUrl={href} target={issuePreviewTarget} />;
       }
-      return <SharedTooltipTrigger render={link} label={href} />;
+      const tooltip = <SharedTooltipTrigger render={link} label={href} />;
+      const buildkiteBuild = referenceChips ? parseBuildkiteBuildUrl(href) : null;
+      return buildkiteBuild ? (
+        <>
+          {tooltip}
+          <BuildkiteBuildStatus target={buildkiteBuild} />
+        </>
+      ) : (
+        tooltip
+      );
     }
 
     const label = nodeToPlainText(children);
