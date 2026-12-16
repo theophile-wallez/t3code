@@ -1394,7 +1394,9 @@ function UserTimelineRow({
                       void openLink(url, { event }).catch(() => undefined);
                     }}
                     onImageExpand={onImageExpand}
-                    groupedWithPrevious={mediaAboveText || filesAboveText || row.groupedWithPrevious}
+                    groupedWithPrevious={
+                      mediaAboveText || filesAboveText || row.groupedWithPrevious
+                    }
                     groupedWithNext={row.groupedWithNext}
                   />
                 </div>
