@@ -30,6 +30,7 @@ import { forkTaskTrackerPlugin } from "./vite/forkTaskTracker";
 import { forkPrMediaPlugin } from "./vite/forkPrMedia";
 import { forkNetworkPlugin } from "./vite/forkNetwork";
 import { forkLinearIssuesPlugin } from "./vite/forkLinearIssues";
+import { forkBuildkitePlugin } from "./vite/forkBuildkite";
 import { forkSlackMessagesPlugin } from "./vite/forkSlackMessages";
 import { forkNextMeetingsPlugin } from "./vite/forkNextMeetings";
 import { forkSlackInboxPlugin } from "./vite/forkSlackInbox";
@@ -433,6 +434,7 @@ export default defineConfig(({ command, mode }) => {
       forkSlackPullRequestsPlugin(),
       forkBoardPullRequestsPlugin(),
       forkLinearIssuesPlugin(),
+      forkBuildkitePlugin(),
       forkSlackMessagesPlugin(),
       forkSlackInboxPlugin(),
       forkNextMeetingsPlugin(),

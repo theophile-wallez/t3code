@@ -1837,3 +1837,46 @@ it("follows a link to a heading in a separate reply in the same pop-out", async 
   expect(popoutScroll).toHaveBeenCalledOnce();
   expect(mainScroll).not.toHaveBeenCalled();
 });
+
+it("shows a build link's live state beside it without growing its table row", async () => {
+  const { seedReferenceSnapshot } = await import("./references/referenceStore");
+  const failedUrl = "https://buildkite.com/acme/web-ci/builds/41";
+  seedReferenceSnapshot("/__fork/buildkite-build.json?org=acme&pipeline=web-ci&number=41", {
+    state: "failed",
+    url: failedUrl,
+    createdAt: "2026-12-16T10:00:00Z",
+    startedAt: "2026-12-16T10:00:00Z",
+    finishedAt: "2026-12-16T10:09:00Z",
+    jobs: { total: 87, done: 87, failed: 3 },
+    firstFailed: { name: "Browser tests", url: `${failedUrl}#job-1` },
+  });
+  seedReferenceSnapshot("/__fork/buildkite-build.json?org=acme&pipeline=web-ci&number=42", {
+    state: "passed",
+    url: "https://buildkite.com/acme/web-ci/builds/42",
+    createdAt: "2026-12-16T10:00:00Z",
+    startedAt: "2026-12-16T10:00:00Z",
+    finishedAt: "2026-12-16T10:12:00Z",
+    jobs: { total: 87, done: 87, failed: 0 },
+    firstFailed: null,
+  });
+  const markdown = [
+    "| PR | CI |",
+    "| --- | --- |",
+    `| one | [build](${failedUrl}) |`,
+    "| two | [build](https://buildkite.com/acme/web-ci/builds/42) |",
+    "| three | [docs](https://example.com/docs) |",
+  ].join("\n");
+  await using screen = await render(<ChatMarkdown cwd={undefined} text={markdown} />);
+
+  await expect.element(screen.getByText("Passed")).toBeInTheDocument();
+  await expect.element(screen.getByText("12m")).toBeInTheDocument();
+  await expect.element(screen.getByText("3 failed")).toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("link", { name: "Browser tests" }))
+    .toHaveAttribute("href", `${failedUrl}#job-1`);
+  const rows = [...document.querySelectorAll("tbody tr")].map(
+    (row) => row.getBoundingClientRect().height,
+  );
+  expect(rows).toHaveLength(3);
+  expect(new Set(rows).size).toBe(1);
+});

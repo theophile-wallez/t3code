@@ -15,10 +15,11 @@ function text(value: unknown) {
 function buildTarget(pipeline: string, value: unknown, org: string) {
   const number = typeof value === "number" ? String(value) : text(value);
   if (!/^[\w-]+$/.test(pipeline) || !/^\d{1,16}$/.test(number)) return null;
-  const href = /^[\w-]+$/.test(org)
-    ? `https://buildkite.com/${org}/${pipeline}/builds/${number}`
+  const validOrg = /^[\w-]+$/.test(org) ? org : undefined;
+  const href = validOrg
+    ? `https://buildkite.com/${validOrg}/${pipeline}/builds/${number}`
     : undefined;
-  return { pipeline, number, href };
+  return { org: validOrg, pipeline, number, href };
 }
 
 export function buildkiteInputTarget(input: unknown) {
