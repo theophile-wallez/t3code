@@ -1,19 +1,10 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
-import {
-  hasPullRequestPreviewHash,
-  linearKeyMatches,
-  stripPullRequestPreviewHash,
-} from "../references/references.logic";
+import { splitMarkdownBlocks } from "../chat/markdownStreamBlocks";
 import { isBeforeAfterPair } from "../media/imageCompare.logic";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
-import {
-  classifyMarkdownImageSource,
-  normalizeMarkdownLinkDestination,
-  type MarkdownImageSource,
-} from "@t3tools/shared/markdownLinks";
+import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
-import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 import {
   ThreadId,
   type ChatAttachment,
@@ -34,14 +25,15 @@ export interface DotReply {
   readonly headline: string;
   /** The text on the tag line itself: the dot's first chat message. */
   readonly lead: string;
+  /** Full Markdown with just the routing tag removed. */
   readonly body: string;
 }
 
-const TAG_LINE = /^[\s>#*_`-]*\[(ping|fyi|quiet)\][*_]*:?\s*(.*?)\s*$/i;
+const TAG_LINE = /^[\s>#*_`-]*\[(ping|fyi|quiet)\](?!\(|\[)[*_]*:?\s*(.*?)\s*$/i;
 
 /** Reads the `[ping] headline` first line a dot starts its replies with. */
 export function parseDotReply(text: string): DotReply {
-  const trimmed = text.trim();
+  const trimmed = text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
   const newline = trimmed.indexOf("\n");
   const first = newline === -1 ? trimmed : trimmed.slice(0, newline);
   const match = TAG_LINE.exec(first);
@@ -49,12 +41,13 @@ export function parseDotReply(text: string): DotReply {
     return { level: "chat", headline: firstSentence(trimmed), lead: "", body: trimmed };
   }
   const rest = newline === -1 ? "" : trimmed.slice(newline + 1).trim();
-  const lead = match[2]!.replace(/^[*_]+|[*_]+$/g, "").trim();
+  const lead = match[2]!.trim();
+  const suffix = newline === -1 ? "" : trimmed.slice(newline);
   return {
     level: match[1]!.toLowerCase() as DotLevel,
-    headline: lead || firstSentence(rest),
+    headline: lead.replace(/^[*_]+|[*_]+$/g, "") || firstSentence(rest),
     lead,
-    body: rest,
+    body: (lead + suffix).replace(/^\r?\n+/, ""),
   };
 }
 
@@ -372,7 +365,7 @@ export function dotAsk(text: string) {
 
 function askText(text: string) {
   const cut = text.indexOf(ASK_SEPARATOR);
-  return (cut === -1 ? text : text.slice(0, cut)).trim();
+  return cut === -1 ? text : text.slice(0, cut);
 }
 
 export function dotAutonomyIntro(input: {
@@ -476,6 +469,7 @@ export interface DotFeedMessage {
   /** Turn-item ordinal for chronological ordering within a run (steering restarts overwrite `run.userMessageId`). */
   readonly ordinal?: number | undefined;
   readonly streaming: boolean;
+  readonly commentary?: boolean;
   readonly at?: number;
 }
 
@@ -568,6 +562,7 @@ export interface DotFeedEntry {
   /** What I sent while it was already working: T3 adds those to the running run. */
   readonly steered: ReadonlyArray<DotSteered>;
   readonly reply: DotReply | null;
+  readonly streaming?: boolean;
   readonly response: DotResponse | null;
   readonly htmlRenders: ReadonlyArray<DotFeedEntryHtmlRender>;
 }
@@ -731,6 +726,7 @@ export function buildDotFeed(input: {
         trigger: triggerOf(prompt, index === 0, input.taskTitles),
         steered: runSteered,
         reply: reply ? parseDotReply(reply.text) : null,
+        ...(reply?.streaming && !reply.commentary ? { streaming: true } : {}),
         response:
           reply?.itemId === undefined
             ? null
@@ -790,7 +786,7 @@ function triggerOf(
   return {
     kind: "you",
     ...(prompt?.id ? { messageId: prompt.id } : {}),
-    text: askText(text),
+    text: askText(prompt?.text ?? ""),
     attachments: prompt?.attachments ?? [],
     ...(prompt?.replyContext ? { replyContext: prompt.replyContext } : {}),
   };
@@ -1000,11 +996,9 @@ export function friendlyTrouble(error: string | null | undefined) {
 }
 
 function standaloneImageAlt(paragraph: string): string | null {
-  const segments = dotSegments(paragraph);
-  const nonEmpty = segments.filter(
-    (segment) => segment.kind !== "text" || segment.text.trim().length > 0,
-  );
-  return nonEmpty.length === 1 && nonEmpty[0]?.kind === "image" ? nonEmpty[0].alt : null;
+  if (!paragraph.startsWith("![")) return null;
+  const image = paragraph.matchAll(MARKDOWN_IMAGE).next().value;
+  return image?.[0] === paragraph ? (image[1] ?? "") : null;
 }
 
 /** Keeps consecutive standalone `Before` / `After` image paragraphs together in one bubble. */
@@ -1027,27 +1021,28 @@ function mergeBeforeAfterParagraphs(paragraphs: ReadonlyArray<string>): Array<st
 
 /** A reply as chat bubbles, plus the details the dot put after `---`. */
 export function dotBubbles(reply: DotReply) {
-  const lines = reply.body.split("\n");
-  const rule = lines.findIndex((line) => /^\s*(---|\*\*\*|___)\s*$/.test(line));
-  const main = rule === -1 ? reply.body : lines.slice(0, rule).join("\n");
+  // Only cut where chat itself can render the two sides independently. In particular
+  // a blank line or a horizontal rule inside a code fence is part of the message.
+  const source =
+    reply.lead && !/^(```|~~~)/.test(reply.lead) && reply.body.startsWith(`${reply.lead}\n---\n`)
+      ? `${reply.lead}\n${reply.body.slice(reply.lead.length)}`
+      : reply.body;
+  const blocks = splitMarkdownBlocks(source) ?? [source];
+  const rule = blocks.findIndex((block) => /^(?:---|\*\*\*|___)[ \t]*(?:\r?\n|$)/.test(block));
+  const main = rule < 0 ? blocks : blocks.slice(0, rule);
   const details =
-    rule === -1
+    rule < 0
       ? ""
-      : lines
-          .slice(rule + 1)
-          .join("\n")
-          .trim();
-  const paragraphs = mergeBeforeAfterParagraphs([
-    ...new Set([reply.lead, ...main.split(/\n\s*\n/)].map((each) => each.trim()).filter(Boolean)),
-  ]);
-  // A chat message is a few short lines: lists and anything past three go behind "More".
-  const isList = (paragraph: string) =>
-    paragraph.split("\n").filter((line) => /^\s*([-*+•]|\d+[.)])\s/.test(line)).length > 1;
-  const MAX_BUBBLES = 3;
-  const short = paragraphs.filter((paragraph) => !isList(paragraph));
-  const bubbles = (short.length > 0 ? short : paragraphs).slice(0, MAX_BUBBLES);
-  const overflow = paragraphs.filter((paragraph) => !bubbles.includes(paragraph)).join("\n\n");
-  return { bubbles, more: [overflow, details].filter(Boolean).join("\n\n") || null };
+      : blocks
+          .slice(rule)
+          .join("")
+          .replace(/^[^\n]*\n?/, "");
+  const paragraphs = mergeBeforeAfterParagraphs(
+    main.map((block) => block.trimEnd()).filter(Boolean),
+  );
+  const bubbles = paragraphs.slice(0, 3);
+  const more = [...paragraphs.slice(3), details].filter(Boolean).join("\n\n");
+  return { bubbles, more: more || null };
 }
 
 export type DotChatItem =
@@ -1068,6 +1063,7 @@ export type DotChatItem =
       readonly id: string;
       readonly at: number;
       readonly level: DotLevel;
+      readonly streaming?: boolean;
       readonly bubbles: ReadonlyArray<string>;
       readonly more: string | null;
       /** The routine that prompted it, when it wasn't me. */
@@ -1105,6 +1101,15 @@ function sourceOf(trigger: DotTrigger) {
   if (trigger.kind !== "job") return null;
   if (trigger.title === HEARTBEAT_TITLE || trigger.title === EVENTS_TITLE) return null;
   return trigger.title;
+}
+
+function visibleStreamingReply(reply: DotReply, asked: boolean) {
+  if (!reply.body) return false;
+  if (reply.level === "ping" || reply.level === "fyi") return true;
+  if (!asked) return false;
+  // A tag can arrive across several deltas. Keep the typing indicator until we know the route.
+  const prefix = reply.body.slice(0, 8).toLowerCase();
+  return !["[ping]", "[fyi]", "[quiet]"].some((tag) => tag.startsWith(prefix));
 }
 
 /**
@@ -1192,7 +1197,9 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
         session: header.session,
       });
     };
-    if (entry.working) {
+    const streaming =
+      entry.working && entry.streaming && entry.reply && visibleStreamingReply(entry.reply, asked);
+    if (entry.working && !streaming) {
       for (const render of htmlRenders) {
         pushHtmlRender(render, Math.max(render.at, runFloorAt));
       }
@@ -1224,6 +1231,7 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
           id: `${entry.runId}:dot`,
           at: replyAt,
           level: entry.reply.level,
+          ...(streaming ? { streaming: true } : {}),
           bubbles: bubbles.length > 0 ? bubbles : [entry.reply.headline || "👍"],
           more,
           source: header.source,
@@ -1286,7 +1294,7 @@ const MARKDOWN_IMAGE = new RegExp(
 );
 
 /** Short plain-text stand-in for Markdown media in notifications and compact quotes. */
-export function dotMediaLabel(alt: string, kind: "image" | "video" | "audio"): string {
+function dotMediaLabel(alt: string, kind: "image" | "video" | "audio"): string {
   const clean = alt.trim();
   return clean ? `[${clean}]` : `[${kind}]`;
 }
@@ -1322,137 +1330,18 @@ function stripFormatting(text: string) {
 }
 
 /** For the system's notifications, which show plain text: links read as their labels, media as `[caption]`. */
+export function notificationMarkdown(text: string) {
+  return stripFormatting(text).replace(MARKDOWN_IMAGE, (_, alt: string, dest: string) =>
+    dotMediaLabel(alt, mediaKindFromPath(normalizeMarkdownLinkDestination(dest)) ?? "image"),
+  );
+}
+
 export function notificationText(text: string) {
-  return stripFormatting(text)
-    .replace(MARKDOWN_IMAGE, (_, alt: string, dest: string) =>
-      dotMediaLabel(alt, mediaKindFromPath(normalizeMarkdownLinkDestination(dest)) ?? "image"),
-    )
+  return notificationMarkdown(text)
     .replace(/\[([^\]\n]+)\]\((?:<[^>\n]+>|[^\s)]+)\)/g, "$1")
     .replace(/t3-thread:\/\/\S+/g, "a session")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-export function plainText(text: string) {
-  return stripFormatting(text).replace(/\n/g, "  \n");
-}
-
-export type DotImageSource = Exclude<MarkdownImageSource, { readonly _tag: "Blocked" }>;
-
-export type DotSegment =
-  | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "link"; readonly label: string; readonly url: string }
-  | {
-      readonly kind: "pr";
-      readonly label: string;
-      readonly url: string;
-      readonly repo: string;
-      readonly number: number;
-      /** True when the link carried `#dot-preview` (or `#preview`) to opt into an inline showcase card. */
-      readonly preview?: boolean;
-    }
-  | { readonly kind: "linear"; readonly id: string; readonly url: string | null }
-  /** Something attached from T3's composer: a reply, a file, a terminal selection… */
-  | { readonly kind: "context"; readonly label: string; readonly url: string }
-  /** A T3 thread; `label` is the link's written text, null for a bare link. */
-  | {
-      readonly kind: "thread";
-      readonly label: string | null;
-      readonly url: string;
-      readonly link: ThreadLink;
-    }
-  | {
-      readonly kind: "image";
-      readonly alt: string;
-      readonly src: string;
-      readonly source: DotImageSource;
-    }
-  | {
-      readonly kind: "video";
-      readonly alt: string;
-      readonly src: string;
-      readonly source: DotImageSource;
-    }
-  | {
-      readonly kind: "audio";
-      readonly alt: string;
-      readonly src: string;
-      readonly source: DotImageSource;
-    };
-
-export type DotImageSegment = Extract<DotSegment, { readonly kind: "image" }>;
-export type DotMediaSegment = Extract<DotSegment, { readonly kind: "video" | "audio" }>;
-
-export type DotBubbleBlock =
-  | { readonly kind: "text"; readonly segments: ReadonlyArray<DotSegment> }
-  | { readonly kind: "images"; readonly images: ReadonlyArray<DotImageSegment> }
-  | { readonly kind: "media"; readonly media: DotMediaSegment };
-
-const TOKEN = new RegExp(
-  [
-    String.raw`!\[([^\]\n]*)\]\((${MARKDOWN_DESTINATION_BODY})${MARKDOWN_TITLE}\)`,
-    String.raw`\[([^\]\n]+)\]\(((?:https?|t3-thread|t3-context):\/\/[^\s)]+)\)`,
-    String.raw`((?:https?|t3-thread):\/\/[^\s<>()]*[^\s<>().,!?:;'"])`,
-  ].join("|"),
-  "g",
-);
-const PULL_REQUEST = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/?#]\S*)?$/;
-const LINEAR_ISSUE =
-  /^https:\/\/linear\.app\/[\w-]+\/issue\/([A-Z][A-Z0-9]{1,9}-\d{1,6})(?:[/?#]\S*)?$/;
-
-function dotMediaSource(
-  rawDest: string,
-  cwd: string | null,
-): { readonly kind: "image" | "video" | "audio"; readonly source: DotImageSource } | null {
-  const classified = classifyMarkdownImageSource(rawDest, cwd);
-  if (classified._tag === "WorkspaceFile") {
-    const kind = mediaKindFromPath(classified.path);
-    return kind !== null ? { kind, source: classified } : null;
-  }
-  if (classified._tag === "Direct") {
-    if (!/^https?:\/\//i.test(classified.uri)) return null;
-    if (PULL_REQUEST.test(classified.uri) || LINEAR_ISSUE.test(classified.uri)) return null;
-    const kind = mediaKindFromPath(classified.uri);
-    return { kind: kind ?? "image", source: classified };
-  }
-  return null;
-}
-
-function pushSegments(target: Array<DotSegment>, incoming: ReadonlyArray<DotSegment>) {
-  for (const segment of incoming) {
-    const previous = target.at(-1);
-    if (segment.kind === "text" && previous?.kind === "text") {
-      target[target.length - 1] = { kind: "text", text: previous.text + segment.text };
-    } else {
-      target.push(segment);
-    }
-  }
-}
-
-function pushLinkSegment(target: Array<DotSegment>, label: string, url: string) {
-  const pull = PULL_REQUEST.exec(url);
-  const issue = LINEAR_ISSUE.exec(url);
-  const thread = parseThreadLinkHref(url);
-  const cleanPrUrl = pull ? stripPullRequestPreviewHash(url) : url;
-  const preview = pull ? hasPullRequestPreviewHash(url) : false;
-  target.push(
-    url.startsWith("t3-context:")
-      ? { kind: "context", label, url }
-      : thread
-        ? { kind: "thread", label: label === url ? null : label, url, link: thread }
-        : pull
-          ? {
-              kind: "pr",
-              label,
-              url: cleanPrUrl,
-              repo: pull[1] ?? "",
-              number: Number(pull[2]),
-              ...(preview ? { preview: true } : {}),
-            }
-          : issue && (label === url || label === issue[1])
-            ? { kind: "linear", id: issue[1] ?? "", url }
-            : { kind: "link", label, url },
-  );
 }
 
 const REPLY_QUOTE_MAX_CHARS = 500;
@@ -1597,43 +1486,6 @@ export function chipTitle(title: string) {
   return text.charAt(0).toLocaleUpperCase() + text.slice(1);
 }
 
-const BARE_REFERENCE = /(^|[\s(])#(\d{3,7})\b/g;
-
-/** Linear keys such as `ENG-123` in plain text, then bare `#123`s. */
-function bareReferences(text: string, repo: string | null): Array<DotSegment> {
-  const segments: Array<DotSegment> = [];
-  let from = 0;
-  for (const { index, id } of linearKeyMatches(text)) {
-    if (index > from) segments.push(...pullRequestNumbers(text.slice(from, index), repo));
-    segments.push({ kind: "linear", id, url: null });
-    from = index + id.length;
-  }
-  if (from < text.length) segments.push(...pullRequestNumbers(text.slice(from), repo));
-  return segments;
-}
-
-/** Bare `#123` references in plain text, as chips of `repo` when the chat knows which repo it talks about. */
-function pullRequestNumbers(text: string, repo: string | null): Array<DotSegment> {
-  if (repo === null) return [{ kind: "text", text }];
-  const segments: Array<DotSegment> = [];
-  let from = 0;
-  for (const match of text.matchAll(BARE_REFERENCE)) {
-    const start = match.index + (match[1]?.length ?? 0);
-    if (start > from) segments.push({ kind: "text", text: text.slice(from, start) });
-    const number = Number(match[2]);
-    segments.push({
-      kind: "pr",
-      label: `#${number}`,
-      url: `https://github.com/${repo}/pull/${number}`,
-      repo,
-      number,
-    });
-    from = match.index + match[0].length;
-  }
-  if (from < text.length) segments.push({ kind: "text", text: text.slice(from) });
-  return segments;
-}
-
 /** The repo the chat's PR links point to most, for the bare `#123` it mentions. */
 export function usualRepo(texts: ReadonlyArray<string>) {
   const counts = new Map<string, number>();
@@ -1644,138 +1496,6 @@ export function usualRepo(texts: ReadonlyArray<string>) {
     }
   }
   return [...counts].toSorted((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-}
-
-/** A bubble as text, links, chips and images. */
-export function dotSegments(
-  text: string,
-  repo: string | null = null,
-  cwd: string | null = null,
-): Array<DotSegment> {
-  const clean = stripFormatting(text);
-  const segments: Array<DotSegment> = [];
-  let from = 0;
-  for (const match of clean.matchAll(TOKEN)) {
-    if (match.index > from) {
-      pushSegments(segments, bareReferences(clean.slice(from, match.index), repo));
-    }
-    const imageDest = match[2];
-    if (imageDest !== undefined) {
-      const alt = match[1] ?? "";
-      const dest = normalizeMarkdownLinkDestination(imageDest);
-      if (dest.startsWith("t3-context://")) {
-        segments.push({ kind: "context", label: alt || dest, url: dest });
-      } else {
-        const media = dotMediaSource(imageDest, cwd);
-        if (media !== null) {
-          segments.push({ kind: media.kind, alt, src: dest, source: media.source });
-        } else if (/^(?:https?|t3-thread):\/\//i.test(dest)) {
-          pushLinkSegment(segments, alt || dest, dest);
-        } else {
-          pushSegments(segments, bareReferences(match[0], repo));
-        }
-      }
-    } else {
-      const url = match[4] ?? match[5] ?? "";
-      const label = match[3] ?? url;
-      pushLinkSegment(segments, label, url);
-    }
-    from = match.index + match[0].length;
-  }
-  if (from < clean.length) pushSegments(segments, bareReferences(clean.slice(from), repo));
-  return segments;
-}
-
-function isWhitespaceOnly(segments: ReadonlyArray<DotSegment>) {
-  return segments.every((segment) => segment.kind === "text" && segment.text.trim().length === 0);
-}
-
-function trimTextBlock(segments: ReadonlyArray<DotSegment>, edge: "start" | "end" | "both") {
-  const copy = [...segments];
-  if (edge === "start" || edge === "both") {
-    while (copy.length > 0 && copy[0]?.kind === "text") {
-      const trimmed = copy[0].text.replace(/^\s+/, "");
-      if (trimmed.length === 0) {
-        copy.shift();
-      } else {
-        copy[0] = { kind: "text", text: trimmed };
-        break;
-      }
-    }
-  }
-  if (edge === "end" || edge === "both") {
-    while (copy.length > 0) {
-      const last = copy[copy.length - 1];
-      if (last?.kind !== "text") break;
-      const trimmed = last.text.replace(/\s+$/, "");
-      if (trimmed.length === 0) {
-        copy.pop();
-      } else {
-        copy[copy.length - 1] = { kind: "text", text: trimmed };
-        break;
-      }
-    }
-  }
-  return copy;
-}
-
-/** Splits a bubble's segments into text paragraphs, image groups, and standalone media blocks. */
-export function dotBubbleBlocks(segments: ReadonlyArray<DotSegment>): Array<DotBubbleBlock> {
-  if (
-    !segments.some(
-      (segment) => segment.kind === "image" || segment.kind === "video" || segment.kind === "audio",
-    )
-  ) {
-    return segments.length > 0 ? [{ kind: "text", segments }] : [];
-  }
-  const blocks: Array<DotBubbleBlock> = [];
-  let pendingText: Array<DotSegment> = [];
-  let pendingImages: Array<DotImageSegment> = [];
-  let seenMedia = false;
-
-  const flushText = (edge: "start" | "end" | "both") => {
-    if (pendingText.length === 0) return;
-    const trimmed = trimTextBlock(pendingText, edge);
-    pendingText = [];
-    if (trimmed.length > 0) blocks.push({ kind: "text", segments: trimmed });
-  };
-
-  const flushImages = () => {
-    if (pendingImages.length === 0) return;
-    blocks.push({ kind: "images", images: pendingImages });
-    pendingImages = [];
-  };
-
-  for (const segment of segments) {
-    if (segment.kind === "image") {
-      if (isWhitespaceOnly(pendingText)) {
-        pendingText = [];
-      } else {
-        flushImages();
-        flushText(seenMedia ? "both" : "end");
-      }
-      pendingImages.push(segment);
-      seenMedia = true;
-    } else if (segment.kind === "video" || segment.kind === "audio") {
-      if (isWhitespaceOnly(pendingText)) {
-        pendingText = [];
-      } else {
-        flushImages();
-        flushText(seenMedia ? "both" : "end");
-      }
-      flushImages();
-      blocks.push({ kind: "media", media: segment });
-      seenMedia = true;
-    } else if (pendingImages.length > 0 && segment.kind === "text" && segment.text.trim() === "") {
-      pendingText.push(segment);
-    } else {
-      if (pendingImages.length > 0) flushImages();
-      pendingText.push(segment);
-    }
-  }
-  if (pendingImages.length > 0) flushImages();
-  if (!isWhitespaceOnly(pendingText)) flushText(seenMedia ? "start" : "both");
-  return blocks;
 }
 
 /** Gap that inserts a centered timestamp divider in Dot chat (also breaks bubble clusters). */

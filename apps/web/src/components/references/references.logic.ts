@@ -10,7 +10,7 @@ export function hasPullRequestPreviewHash(url: string): boolean {
 }
 
 /** Strips the synthetic `#dot-preview` / `#preview` opt-in hash before opening GitHub or displaying. */
-export function stripPullRequestPreviewHash(url: string): string {
+function stripPullRequestPreviewHash(url: string): string {
   return url.replace(PR_PREVIEW_HASH, "");
 }
 const LINEAR_URL =

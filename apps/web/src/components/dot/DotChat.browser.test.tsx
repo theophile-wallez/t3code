@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import {
   EnvironmentId,
+  MessageId,
   ProjectId,
   ThreadId,
   TurnItemId,
@@ -21,20 +22,24 @@ import type { DotDraft } from "../../../vite/dotDraftsModel";
 import type { DotReactionsMap } from "../../../vite/dotReactionsModel";
 import { useForkFeatureStore } from "../../forkFeatures/forkFeatureStore";
 import { useForkNetworkStore } from "../../forkFeatures/forkNetworkStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import { ChatItems, testBodyContext } from "../../../test/dotChat";
+import {
+  TimelineRowCtx,
+  type TimelineRowSharedState,
+  type TimelineRow,
+} from "../chat/timelineRowContext";
+import { AssistantTimelineRow } from "../chat/TimelineAssistantRows";
+import { UserMessageRow } from "../chat/TimelineUserMessageRow";
 import { ThreadFindBar } from "../chat/ThreadFindBar";
 import { closeThreadFind, openThreadFind } from "../chat/threadFindStore";
 import { ReferenceThreadContext } from "../references/ReferenceCards";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
-import {
-  ChatItems,
-  DotConversationScroll,
-  DotHistoryControl,
-  useDotHistoryAutoLoad,
-} from "./DotChat";
+import { DotConversationScroll, DotHistoryControl, useDotHistoryAutoLoad } from "./DotChat";
 import { DotDraftCard } from "./DotDraftCard";
 import { DotMessageAvatarSetting } from "./DotSettings";
 import { DotSkillsContext } from "./DotText";
-import { withReply } from "./dot.logic";
+import { buildDotChat, buildDotFeed, withReply } from "./dot.logic";
 import type { DotIdentity } from "./dotStore";
 import type { DotTimelineItem } from "./dotDrafts.logic";
 import { useDotFind } from "./useDotFind";
@@ -783,6 +788,246 @@ describe("DotDraftCard collapsible states and transitions", () => {
 });
 
 describe("Inline reference chips inside Pip user vs dot bubbles", () => {
+  it("matches regular message bodies while streaming and after completion, including code copy", async () => {
+    const user = "  **Check** <b>literal</b> [notes](/tmp/notes.md)";
+    const start =
+      "**Ready** [instructions](/Users/example/check/SKILL.md:123) [docs](https://example.org/docs) [related](t3-thread://v2/env-1/thread-2)";
+    const code = "one\n\n---\n\ntwo";
+    const full = `${start}\n\n\`\`\`text\n${code}\n\`\`\`\n\nThe [benchmark](/var/folders/ab/example/T/run_1/RESULTS.md) is ready.`;
+    const attachment = {
+      type: "file" as const,
+      id: "report",
+      name: "report.txt",
+      mimeType: "text/plain",
+      sizeBytes: 12,
+    };
+    const props = { dot: DOT, cwd: "/workspace/app", onImageExpand: vi.fn() };
+    const ctx = {
+      ...testBodyContext(props),
+      listRef: { current: null },
+      citationRequest: null,
+      workflowOpening: null,
+      routeThreadKey: scopedThreadKey(DOT),
+    } as TimelineRowSharedState;
+    const view = (text: string, streaming: boolean) => {
+      const items = buildDotChat(
+        buildDotFeed({
+          runs: [
+            {
+              id: "init",
+              userMessageId: "setup",
+              status: "completed",
+              requestedAt: NOW - 1,
+              completedAt: NOW - 1,
+            },
+            {
+              id: "run",
+              userMessageId: "user",
+              status: streaming ? "running" : "completed",
+              requestedAt: NOW,
+              completedAt: streaming ? null : NOW + 1,
+            },
+          ],
+          messages: [
+            {
+              id: "user",
+              role: "user",
+              text: user,
+              runId: "run",
+              streaming: false,
+              attachments: [attachment],
+            },
+            {
+              id: "assistant",
+              role: "assistant",
+              text: `[fyi] ${text}`,
+              runId: "run",
+              streaming,
+              itemId: TurnItemId.make("answer"),
+            },
+          ],
+          taskTitles: new Map(),
+        }),
+        DOT.name,
+      );
+      const createdAt = new Date(NOW).toISOString();
+      const row = (role: "assistant" | "user"): Extract<TimelineRow, { kind: "message" }> => ({
+        id: role,
+        kind: "message",
+        createdAt,
+        showAssistantMeta: false,
+        showAssistantCopyButton: false,
+        assistantCopyStreaming: streaming,
+        message: {
+          id: MessageId.make(role),
+          role,
+          text: role === "assistant" ? text : user,
+          attachments: role === "user" ? [attachment] : undefined,
+          createdAt,
+          updatedAt: createdAt,
+          streaming: role === "assistant" && streaming,
+          runId: null,
+        },
+      });
+      return (
+        <>
+          <section data-testid="ordinary">
+            <TimelineRowCtx value={ctx}>
+              <UserMessageRow row={row("user")} />
+              <AssistantTimelineRow row={row("assistant")} />
+            </TimelineRowCtx>
+          </section>
+          <section data-testid="pip">
+            <ChatItems
+              {...props}
+              items={items}
+              showAvatars={false}
+              openedAt={NOW + 10}
+              onRetry={vi.fn()}
+              onDraftChange={vi.fn()}
+              onReply={undefined}
+            />
+          </section>
+        </>
+      );
+    };
+    await using screen = await render(view(start, true));
+    const ordinary = screen.getByTestId("ordinary").element();
+    const pip = screen.getByTestId("pip").element();
+    const content = (root: Element) =>
+      [
+        ...root.querySelectorAll(
+          ".chat-markdown :is(strong, a, [data-slot=context-chip], pre, button[aria-label='Copy code'])",
+        ),
+      ].map((node) => [
+        node.tagName,
+        node.textContent,
+        node.getAttribute("href"),
+        node.getAttribute("data-markdown-copy"),
+      ]);
+    expect(pip.querySelector(".user-message-markdown")?.textContent).toBe(
+      ordinary.querySelector(".user-message-markdown")?.textContent,
+    );
+    expect(pip.querySelector(".user-message-markdown b")).toBeNull();
+    for (const root of [ordinary, pip]) {
+      expect(root.querySelector('button[aria-label="Preview report.txt"]')).not.toBeNull();
+      expect(root.querySelector('button[aria-label="Download report.txt"]')).not.toBeNull();
+    }
+    expect(pip.querySelector("[data-streaming]")?.textContent).toContain("Ready");
+    expect(content(pip)).toEqual(content(ordinary));
+    await screen.rerender(view(full, false));
+    expect(pip.querySelector("[data-streaming]")).toBeNull();
+    expect(pip.textContent).not.toContain("[fyi]");
+    expect(content(pip)).toEqual(content(ordinary));
+    const thread = scopeThreadRef(DOT.environmentId, DOT.threadId);
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    for (const root of [ordinary, pip]) {
+      try {
+        await userEvent.click(root.querySelector('a[href$="SKILL.md:123"]')!);
+        expect(
+          selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, thread),
+        ).toMatchObject({
+          kind: "file",
+          relativePath: "/Users/example/check/SKILL.md",
+          revealLine: 123,
+        });
+      } finally {
+        useRightPanelStore.getState().removeThread(thread);
+      }
+      await userEvent.click(root.querySelector('button[aria-label="Copy code"]')!);
+      expect(write).toHaveBeenLastCalledWith(code);
+      write.mockClear();
+    }
+  });
+
+  it("keeps the gallery, media embeds and PR rollup alongside rich Pip messages", async () => {
+    const onImageExpand = vi.fn();
+    const items: DotTimelineItem[] = [
+      {
+        id: "media",
+        kind: "dot",
+        at: NOW,
+        level: "chat",
+        source: null,
+        session: null,
+        response: null,
+        bubbles: [
+          "![Dark](/tmp/dark.png)\n![Light](/tmp/light.png)",
+          "![Demo](/tmp/demo.mp4)\n![Voice](/tmp/voice.mp3)",
+          "Updated [#401](https://github.com/acme/app/pull/401), [#402](https://github.com/acme/app/pull/402), [#403](https://github.com/acme/app/pull/403).",
+        ],
+        more: "**Later** [notes](/tmp/notes.md)",
+      },
+    ];
+    await using screen = await render(
+      <ChatItems
+        items={items}
+        dot={DOT}
+        showAvatars={false}
+        cwd="/workspace/app"
+        openedAt={NOW}
+        onImageExpand={onImageExpand}
+        onRetry={vi.fn()}
+        onDraftChange={vi.fn()}
+        onReply={undefined}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Preview Dark" })).toBeVisible();
+    await screen.getByRole("button", { name: "Preview Dark" }).click();
+    expect(onImageExpand.mock.calls[0]?.[0].images).toHaveLength(2);
+    await expect.element(screen.getByRole("button", { name: "Retry video" })).toBeVisible();
+    expect(screen.container.textContent).toContain("voice.mp3");
+    expect(screen.container.querySelectorAll('[data-reference-chip="micro"]')).toHaveLength(3);
+    await screen.getByRole("button", { name: "More" }).click();
+    expect(screen.container.querySelector("strong")?.textContent).toBe("Later");
+  });
+
+  it("opens labeled files from Pip bubbles and More in the same thread, preserving line numbers", async () => {
+    const instructions = "/Users/example/.config/skills/check/SKILL.md";
+    const results = "/var/folders/ab/example/T/run_1/RESULTS.md";
+    const items: ReadonlyArray<DotTimelineItem> = [
+      {
+        id: "files",
+        kind: "dot",
+        at: NOW,
+        level: "chat",
+        source: null,
+        session: null,
+        bubbles: [
+          `[Review instructions](${instructions}:123) now run in parallel.`,
+          `The [benchmark](${results}) is ready.`,
+        ],
+        more: "See [source](/workspace/app/src/preview.ts:17).",
+        response: null,
+      },
+    ];
+    const thread = scopeThreadRef(DOT.environmentId, DOT.threadId);
+    const activeFile = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, thread);
+    await using screen = await render(<DotFindHarness items={items} />);
+    try {
+      expect(screen.container.textContent).toContain("Review instructions now run in parallel.");
+      expect(screen.container.textContent).toContain("The benchmark is ready.");
+      await screen.getByRole("link", { name: "Review instructions" }).click();
+      expect(activeFile()).toMatchObject({
+        kind: "file",
+        relativePath: instructions,
+        revealLine: 123,
+      });
+      await screen.getByRole("link", { name: "benchmark" }).click();
+      expect(activeFile()).toMatchObject({ kind: "file", relativePath: results, revealLine: null });
+      await screen.getByRole("button", { name: "More" }).click();
+      await screen.getByRole("link", { name: "source" }).click();
+      expect(activeFile()).toMatchObject({
+        kind: "file",
+        relativePath: "src/preview.ts",
+        revealLine: 17,
+      });
+    } finally {
+      useRightPanelStore.getState().removeThread(thread);
+    }
+  });
+
   it("renders translucent on-accent chips in blue user bubbles while leaving Pip dark-bubble chips untouched", async () => {
     const items: ReadonlyArray<DotTimelineItem> = [
       {
@@ -831,9 +1076,8 @@ describe("Inline reference chips inside Pip user vs dot bubbles", () => {
     const userChips = [...userBubble.querySelectorAll<HTMLElement>("[data-reference-chip]")];
     expect(userChips.length).toBe(3);
     for (const chip of userChips) {
-      expect(chip.dataset.chipTone).toBe("on-accent");
-      expect(chip.className).toContain("bg-primary-foreground/15");
-      expect(chip.className).not.toContain("bg-background/70");
+      expect(getComputedStyle(chip).color).toBe(getComputedStyle(userBubble).color);
+      expect(getComputedStyle(chip).backgroundColor).toContain("0.15");
     }
 
     // Slack chip anchor should not inherit the plain-link underline inside user bubbles.
@@ -850,7 +1094,9 @@ describe("Inline reference chips inside Pip user vs dot bubbles", () => {
     const dotRow = screen.container.querySelector('[data-slot="dot-row-content"]') as HTMLElement;
     const dotChip = dotRow.querySelector<HTMLElement>("[data-reference-chip]");
     expect(dotChip).not.toBeNull();
-    expect(dotChip!.dataset.chipTone).toBe("default");
+    expect(getComputedStyle(dotChip!).backgroundColor).not.toBe(
+      getComputedStyle(userChips[0]!).backgroundColor,
+    );
     expect(dotChip!.className).toContain("bg-background/70");
     expect(dotChip!.className).not.toContain("bg-primary-foreground/15");
   });
@@ -922,20 +1168,18 @@ describe("Inline reference chips inside Pip user vs dot bubbles", () => {
       ...screen.container.querySelectorAll<HTMLElement>('[data-slot="dot-you-bubble"]'),
     ];
     const firstUserBubble = userBubbles[0]!;
-    const userSkillChip = firstUserBubble.querySelector<HTMLElement>("[data-skill-chip]");
-    expect(userSkillChip).not.toBeNull();
-    expect(userSkillChip!.dataset.chipTone).toBe("on-accent");
-    expect(userSkillChip!.className).toContain("bg-primary-foreground/15");
-    expect(userSkillChip!.querySelector("button")?.textContent).toBe("video");
-    expect(userSkillChip!.querySelector("button svg")).not.toBeNull();
+    const userSkillChip = firstUserBubble.querySelector<HTMLElement>(
+      'button[data-markdown-copy="$video"]',
+    );
+    expect(userSkillChip?.textContent).toBe("video");
+    expect(getComputedStyle(userSkillChip!).color).toBe(getComputedStyle(firstUserBubble).color);
+    expect(userSkillChip!.querySelector("svg")).not.toBeNull();
     expect(firstUserBubble.textContent).toContain("not $100 or $HOME");
     expect(firstUserBubble.textContent).not.toContain("$video");
 
     const dotRow = screen.container.querySelector('[data-slot="dot-row-content"]') as HTMLElement;
-    const dotSkillChip = dotRow.querySelector<HTMLElement>("[data-skill-chip]");
-    expect(dotSkillChip).not.toBeNull();
-    expect(dotSkillChip!.dataset.chipTone).toBe("default");
-    expect(dotSkillChip!.querySelector("button")?.textContent).toBe("video");
+    const dotSkillChip = dotRow.querySelector<HTMLElement>('button[data-markdown-copy="$video"]');
+    expect(dotSkillChip?.textContent).toBe("video");
     expect(dotRow.textContent).not.toContain("$video");
 
     const replyQuote = screen.container.querySelector<HTMLElement>('[data-slot="dot-reply-quote"]');

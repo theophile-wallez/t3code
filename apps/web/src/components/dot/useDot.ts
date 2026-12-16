@@ -91,11 +91,13 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
   if (!thread) return null;
   const taskTitles = new Map(jobs.map((job) => [job.id as string, job.title]));
   const itemIds = new Map<string, TurnItemId>();
+  const commentary = new Set<string>();
   const messageOrdinals = new Map<string, number>();
   const htmlRenders: Array<DotFeedHtmlRender> = [];
   for (const item of thread.projection.turnItems) {
     if (item.type === "assistant_message") {
       itemIds.set(item.messageId as string, item.id);
+      if (item.phase === "commentary") commentary.add(item.messageId);
       messageOrdinals.set(item.messageId as string, item.ordinal);
     } else if (item.type === "user_message") {
       messageOrdinals.set(item.messageId as string, item.ordinal);
@@ -139,6 +141,7 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
       itemId: itemIds.get(message.id),
       ordinal: messageOrdinals.get(message.id),
       streaming: message.streaming,
+      commentary: commentary.has(message.id),
       at: DateTime.toEpochMillis(message.createdAt),
     })),
   });

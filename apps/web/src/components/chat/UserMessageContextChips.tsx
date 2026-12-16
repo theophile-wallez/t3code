@@ -13,7 +13,7 @@ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments"
 import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { lazy, Suspense, use, type ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import {
   type ChatFileAttachment,
   type ChatImageAttachment,
@@ -64,7 +64,7 @@ import {
   skillPopoverDescription,
 } from "./SkillInlineText";
 import { preloadChunk, trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
-import { TimelineRowCtx } from "./timelineRowContext";
+import { useMessageBodyContext } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -139,7 +139,7 @@ function UserMessageMentionChip(props: {
   copyMarkdown: string;
 }) {
   const gt = useGT();
-  const ctx = use(TimelineRowCtx);
+  const ctx = useMessageBodyContext();
   const nativeDrag = useNativeFileDrag(ctx.activeThreadEnvironmentId, () =>
     resolvePathLinkTarget(props.record.path, ctx.workspaceRoot ?? ""),
   );
@@ -184,7 +184,7 @@ function UserMessageSkillChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "skill" }>;
   copyMarkdown: string;
 }) {
-  const { skills, threadRef } = use(TimelineRowCtx);
+  const { skills, threadRef } = useMessageBodyContext();
   const skill = skills.find((candidate) => candidate.name === props.record.name);
   return (
     <SkillChipPopover
@@ -201,7 +201,7 @@ function UserMessagePullRequestContextChip(props: {
   copyMarkdown: string;
   kind: ContextChipKind;
 }) {
-  const { activeThreadEnvironmentId, openPullRequest, threadRef } = use(TimelineRowCtx);
+  const { activeThreadEnvironmentId, openPullRequest, threadRef } = useMessageBodyContext();
   const messages = useMessages();
   const metadata = props.record.pullRequest;
   if (metadata === undefined) return null;
@@ -223,7 +223,7 @@ function UserMessagePreviewAnnotationDetails(props: {
   record: Extract<KnownComposerContextRecord, { kind: "preview-annotation" }>;
   image: ChatImageAttachment | null;
 }) {
-  const ctx = use(TimelineRowCtx);
+  const ctx = useMessageBodyContext();
   const gt = useGT();
   const messages = useMessages();
   const visibleElements = props.record.elements ?? [];

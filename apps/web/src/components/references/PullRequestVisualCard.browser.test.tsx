@@ -5,7 +5,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import "../../index.css";
 import { useForkFeatureStore } from "../../forkFeatures/forkFeatureStore";
-import { ChatItems } from "../dot/DotChat";
+import { ChatItems } from "../../../test/dotChat";
 import { DotRepoContext } from "../dot/DotText";
 import type { DotIdentity } from "../dot/dotStore";
 import type { DotTimelineItem } from "../dot/dotDrafts.logic";
