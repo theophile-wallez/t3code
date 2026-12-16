@@ -2,7 +2,10 @@ import type { EnvironmentId, ProjectId, ScheduledTaskId, ThreadId } from "@t3too
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { isForkFeatureOn } from "../../forkFeatures/forkFeatureStore";
 import { resolveStorage } from "../../lib/storage";
+import { newMessageId } from "../../lib/utils";
+import { dotAskId } from "./dotQueue.logic";
 import type { DotAutonomy } from "./dot.logic";
 
 // Fork-only: who the dot is lives on this device; its jobs and home thread live on the server.
@@ -103,6 +106,11 @@ export const useDotStore = create<DotStoreState>()(
 export function isDotThread(environmentId: EnvironmentId, threadId: ThreadId) {
   const dot = useDotStore.getState().dot;
   return dot !== null && dot.environmentId === environmentId && dot.threadId === threadId;
+}
+
+export function newInteractiveMessageId(environmentId: EnvironmentId, threadId: ThreadId) {
+  const id = newMessageId();
+  return isForkFeatureOn("pip") && isDotThread(environmentId, threadId) ? dotAskId(id) : id;
 }
 
 export function unreadDotReports(reports: ReadonlyArray<DotReport>, seenAt: number) {

@@ -58,6 +58,7 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { type SetStateAction, use, useLayoutEffect, useRef } from "react";
 import { ForkComposerReplyContext } from "./followUpBehaviorOverride";
+import { newInteractiveMessageId } from "../dot/dotStore";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -1239,7 +1240,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const outgoingMessageContext = buildOutgoingMessageContext(
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
     );
-    const messageIdForSend = newMessageId();
+    const messageIdForSend = newInteractiveMessageId(environmentId, threadIdForSend);
     const messageCreatedAt = new Date().toISOString();
     const outgoingMessageText = formatOutgoingPrompt({
       provider: ctxSelectedProvider,

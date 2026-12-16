@@ -1203,7 +1203,9 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
       for (const render of htmlRenders) {
         pushHtmlRender(render, Math.max(render.at, runFloorAt));
       }
-      if (askedAt !== null) typingSince = Math.min(typingSince ?? askedAt, askedAt);
+      if (askedAt !== null && !entry.queued) {
+        typingSince = Math.min(typingSince ?? askedAt, askedAt);
+      }
       continue;
     }
     const beforeRenders = htmlRenders.filter((render) => render.placement === "before-reply");
