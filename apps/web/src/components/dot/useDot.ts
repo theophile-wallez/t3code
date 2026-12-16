@@ -12,7 +12,13 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { serverEnvironment } from "../../state/server";
 import { isBuildkiteSummary } from "../chat/buildkiteSummary.logic";
-import { buildDotFeed, dotMood, type DotFeedRender, type DotReplyContext } from "./dot.logic";
+import {
+  buildDotFeed,
+  dotJobRoute,
+  dotMood,
+  type DotFeedRender,
+  type DotReplyContext,
+} from "./dot.logic";
 import { unreadDotReports, useDotStore, type DotIdentity } from "./dotStore";
 
 const HOME_GRACE_MS = 2 * 60_000;
@@ -33,7 +39,7 @@ export function useDot() {
     useMessages(),
   );
   const jobs = dot
-    ? (tasksQuery.data?.tasks ?? NO_TASKS).filter((task) => task.threadId === dot.threadId)
+    ? (tasksQuery.data?.tasks ?? NO_TASKS).filter((task) => dotJobRoute(dot, task) !== null)
     : NO_TASKS;
   const running = threadRuntimeIsActive(shell?.runtime);
   const needsInput = (shell?.hasPendingApprovals ?? false) || (shell?.hasPendingUserInput ?? false);

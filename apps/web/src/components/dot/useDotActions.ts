@@ -46,6 +46,8 @@ import {
   type DotAutonomy,
   dotJobInstructions,
   dotJobPrompt,
+  dotJobRoute,
+  rehomeDotJob,
   dotMemoryPath,
 } from "./dot.logic";
 import { newInteractiveMessageId, useDotStore, type DotIdentity } from "./dotStore";
@@ -251,7 +253,7 @@ export function useDotActions() {
     for (const job of jobs) {
       const result = await upsert({
         environmentId: dot.environmentId,
-        input: { ...upsertFrom(job), threadId: home.threadId },
+        input: { ...upsertFrom(job), ...rehomeDotJob(dot, job, home.threadId) },
       });
       failed(`Could not move ${job.title}`, result);
     }
@@ -417,6 +419,7 @@ export function useDotActions() {
   const rewriteJobs = async (dot: DotIdentity, jobs: ReadonlyArray<ScheduledTask>) => {
     let ok = true;
     for (const job of jobs) {
+      if (dotJobRoute(dot, job) !== "home") continue;
       const result = await upsert({
         environmentId: dot.environmentId,
         input: {
