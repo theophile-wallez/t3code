@@ -194,6 +194,13 @@ export const FORK_FEATURES = [
     description:
       "Show Machine load in the thread details card unless you hid it there. Off restores T3's default.",
   },
+  {
+    id: "chatProviderErrorAutoRetry",
+    group: "chat",
+    title: "Retry provider errors",
+    description:
+      "When a turn fails on a known transient gateway error (a rejected reasoning.effort parameter, or a LiteLLM 429 or 5xx), send a short continue message, up to 3 times with backoff.",
+  },
 ] as const satisfies ReadonlyArray<ForkFeature>;
 
 export type ForkFeatureId = (typeof FORK_FEATURES)[number]["id"];
