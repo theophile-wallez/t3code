@@ -1249,26 +1249,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const allThreads = useQuietThreadShells(isSearchingThreads);
   useSidebarGroupContextSync(allThreads);
-  const threads =
+  const shells =
     excludedEnvironmentIds.size === 0
       ? allThreads
       : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
-  // Fork: the dot's home thread lives on its own page, not in the thread list.
+  // Pip's home and Live events threads are reached through Pip, not the thread list.
   const dotHome = useDotStore((state) => state.dot);
   const pipEnabled = useForkFeature("pip");
   const groupFullRows = useForkFeature("sidebarNestedRows");
-  const withoutDot =
+  const threads =
     dotHome === null || !pipEnabled
-      ? threads
-      : threads.filter(
+      ? shells
+      : shells.filter(
           (thread) =>
-            thread.id !== dotHome.threadId || thread.environmentId !== dotHome.environmentId,
+            thread.environmentId !== dotHome.environmentId ||
+            (thread.id !== dotHome.threadId && thread.id !== dotHome.dispatcherThreadId),
         );
   const listedThreads =
     promotingDraftThreadKeys.length === 0
-      ? withoutDot
-      : withoutDot.map((thread) =>
+      ? threads
+      : threads.map((thread) =>
           promotingDraftThreadKeys.includes(threadShellKey(thread))
             ? asLaunchingThread(thread)
             : thread,
