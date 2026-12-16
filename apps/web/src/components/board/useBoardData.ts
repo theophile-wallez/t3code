@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import type { BoardPullRequestsAnswer } from "../../../vite/forkBoardPullRequests";
-import { useAllEnvironmentShellsBootstrapped, useThreadShells } from "../../state/entities";
+import { useAllEnvironmentShellsBootstrapped, useQuietThreadShells } from "../../state/entities";
 import { useForkConfig } from "../forkConfig";
 import type { SlackPullRequestPosts } from "../sidebar/useSlackPullRequestPosts";
 import {
@@ -61,7 +61,7 @@ function keepWatchedPosts(answer: SlackPullRequestPosts, url: string): SlackPull
 }
 
 function useBoardThreads(): ReadonlyArray<BoardThread> {
-  const shells = useThreadShells();
+  const shells = useQuietThreadShells();
   return shells.flatMap((shell) =>
     shell.archivedAt !== null || shell.deletedAt !== null
       ? []
