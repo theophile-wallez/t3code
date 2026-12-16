@@ -38,7 +38,7 @@ const feedEntry = (runId: string, at: number): DotFeedEntry => ({
   steered: [],
   reply: { level: "quiet", headline: "calm", lead: "calm", body: "" },
   response: null,
-  htmlRenders: [],
+  renders: [],
 });
 
 describe("dotHistory.logic", () => {

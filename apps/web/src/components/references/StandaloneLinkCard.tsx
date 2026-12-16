@@ -23,7 +23,7 @@ import { Skeleton } from "../ui/skeleton";
 import { buildPrExpandedImagePreview, usePhasePulseClassName } from "./PullRequestVisualCard";
 import { openOutside, useReferenceImageExpand, type ReferenceThread } from "./ReferenceCards";
 import { pullRequestChipLabel, ReferenceHoverCard, SlackGlyph } from "./ReferenceChips";
-import { CheckRing, LinearStatusIcon } from "./ReferenceIcons";
+import { BuildkiteGlyph, CheckRing, LinearStatusIcon } from "./ReferenceIcons";
 import {
   useLinearIssue,
   usePullRequestChipState,
@@ -722,19 +722,6 @@ function HostFavicon(props: { readonly host: string }) {
         setFailedHost(props.host);
       }}
     />
-  );
-}
-
-function BuildkiteGlyph() {
-  return (
-    <svg aria-hidden viewBox="0 0 16 16" className="size-3.5 shrink-0 text-success-foreground">
-      <path fill="currentColor" d="M1 4.2 5.6 6.5v4.6L1 8.8V4.2Zm9.2 0L15 6.5l-4.8 2.3V4.2Z" />
-      <path
-        fill="currentColor"
-        opacity="0.65"
-        d="M10.2 4.2 5.6 6.5v4.6l4.6-2.3V4.2Zm4.8 2.3-4.8 2.3v4.6L15 11.1V6.5Z"
-      />
-    </svg>
   );
 }
 
