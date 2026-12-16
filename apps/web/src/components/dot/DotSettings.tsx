@@ -231,6 +231,11 @@ function DotSettings(props: { readonly state: DotState; readonly dot: DotIdentit
                 name={dot.name}
                 heartbeat={heartbeat}
                 events={events}
+                dispatcher={
+                  dot.dispatcherThreadId
+                    ? scopeThreadRef(dot.environmentId, dot.dispatcherThreadId)
+                    : null
+                }
                 timeZone={state.timeZone}
                 onToggleJob={(job, enabled) => actions.toggleJob(dot, job.id, enabled)}
                 onPump={(patch) =>

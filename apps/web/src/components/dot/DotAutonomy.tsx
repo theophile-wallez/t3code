@@ -1,12 +1,23 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
-import type { ScheduledTask } from "@t3tools/contracts";
+import type { ScheduledTask, ScopedThreadRef } from "@t3tools/contracts";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { Link } from "@tanstack/react-router";
 import { useMessages } from "gt-react";
-import { CalendarIcon, GithubIcon, HeartPulseIcon, RadioIcon, SlackIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  CalendarIcon,
+  GithubIcon,
+  HeartPulseIcon,
+  RadioIcon,
+  SlackIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
+import { useQuietThreadShell } from "../../state/entities";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import ChatMarkdown from "../ChatMarkdown";
 import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
@@ -112,10 +123,37 @@ const SOURCES = [
   { id: "calendar", label: "Calendar", icon: CalendarIcon },
 ] as const;
 
+function DispatcherLink({ thread }: { readonly thread: ScopedThreadRef }) {
+  const shell = useQuietThreadShell(thread);
+  const status = !shell
+    ? "Unavailable"
+    : shell.runtime?.status === "queued"
+      ? "Queued"
+      : shell.runtime?.status === "waiting"
+        ? "Waiting"
+        : threadRuntimeIsActive(shell.runtime)
+          ? "Running"
+          : "Idle";
+  return (
+    <div className="flex min-w-0 items-center gap-2 rounded-lg bg-muted/50 px-2.5 py-2 text-xs">
+      <Link
+        to="/$environmentId/$threadId"
+        params={buildThreadRouteParams(thread)}
+        className="flex min-w-0 items-center gap-1 font-medium underline-offset-2 hover:underline"
+      >
+        <span className="truncate">{shell?.title || "Live event dispatcher"}</span>
+        <ArrowUpRightIcon className="size-3.5 shrink-0" />
+      </Link>
+      <span className="ml-auto shrink-0 text-muted-foreground">{status}</span>
+    </div>
+  );
+}
+
 export function DotAutonomyPanel(props: {
   readonly name: string;
   readonly heartbeat: ScheduledTask | null;
   readonly events: ScheduledTask | null;
+  readonly dispatcher: ScopedThreadRef | null;
   readonly timeZone: string | undefined;
   readonly onToggleJob: (job: ScheduledTask, enabled: boolean) => Promise<boolean>;
   readonly onPump: (patch: {
@@ -253,6 +291,7 @@ export function DotAutonomyPanel(props: {
             }}
           />
         </div>
+        {props.dispatcher ? <DispatcherLink thread={props.dispatcher} /> : null}
         {pump ? (
           <div className="flex flex-wrap gap-1.5">
             {SOURCES.map((source) => {
