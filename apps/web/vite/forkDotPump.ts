@@ -218,6 +218,7 @@ interface GraphActor {
 }
 
 export interface GraphPullRequest {
+  updatedAt?: string;
   number: number;
   title: string;
   url: string;
@@ -307,7 +308,7 @@ export async function readGithubWith(runQuery: <T>(query: string) => Promise<T>,
       nodes { ... on PullRequest { ${PULL_REQUEST_FIELDS} } }
     }
     merged: search(query: "is:pr is:merged author:@me merged:>=${since} sort:updated-desc", type: ISSUE, first: 50) { nodes { ... on PullRequest { url } } }
-    requested: search(query: "is:pr is:open review-requested:@me archived:false sort:updated-desc", type: ISSUE, first: 50) { nodes { ... on PullRequest { url title author { login } } } }
+    requested: search(query: "is:pr is:open user-review-requested:@me archived:false sort:updated-desc", type: ISSUE, first: 50) { nodes { ... on PullRequest { url title updatedAt author { login } } } }
   }`);
   const openPage = data.open as GraphSearchPage;
   const openNodes = [...openPage.nodes];
@@ -340,7 +341,16 @@ export async function readGithubWith(runQuery: <T>(query: string) => Promise<T>,
     pullRequests,
     merged: nodes("merged").flatMap((pr) => (pr.url ? [pr.url] : [])),
     reviewRequests: nodes("requested").flatMap((pr) =>
-      pr.url ? [{ url: pr.url, title: pr.title, author: pr.author?.login ?? "someone" }] : [],
+      pr.url
+        ? [
+            {
+              url: pr.url,
+              title: pr.title,
+              updatedAt: pr.updatedAt,
+              author: pr.author?.login ?? "someone",
+            },
+          ]
+        : [],
     ),
   };
 }
