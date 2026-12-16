@@ -441,6 +441,33 @@ describe("readGithubWith", () => {
     ...patch,
   });
 
+  it("asks only for direct reviews and does not replay older requests revealed by dropping teams", async () => {
+    const direct = { ...graphPr(101), updatedAt: "2026-12-10T09:00:00Z" };
+    const fresh = { ...graphPr(102), updatedAt: "2026-12-10T10:00:15Z" };
+    const current = await readGithubWith(async <T>(query: string) => {
+      expect(query).toContain('requested: search(query: "is:pr is:open user-review-requested:@me ');
+      return {
+        viewer: { login: "me" },
+        open: { nodes: [] },
+        merged: { nodes: [] },
+        requested: { nodes: [fresh, direct] },
+      } as T;
+    });
+    const before = world({
+      reviewRequests: Array.from({ length: 50 }, (_, i) => ({
+        url: graphPr(i + 1).url,
+        author: "alex",
+        title: "team",
+      })),
+    });
+    const after = world({ at: before.at + 60_000, reviewRequests: current.reviewRequests });
+    expect(after.reviewRequests).toHaveLength(2);
+    expect(diffWorld(before, after, "me", new Set()).map((event) => event.id)).toEqual([
+      `gh:request:${fresh.url}:${after.at}`,
+    ]);
+    expect(diffWorld(mergeSnapshots(before, after), after, "me", new Set())).toEqual([]);
+  });
+
   it("paginates all open PRs past 50 sorted by updated-desc and filters bots", async () => {
     const page1 = Array.from({ length: 50 }, (_, index) => graphPr(index + 1));
     const page2 = Array.from({ length: 15 }, (_, index) =>

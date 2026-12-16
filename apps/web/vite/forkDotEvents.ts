@@ -35,6 +35,7 @@ export interface PullRequestState {
 }
 
 export interface ReviewRequest {
+  readonly updatedAt?: string | undefined;
   readonly url: string;
   readonly title: string;
   readonly author: string;
@@ -202,8 +203,11 @@ export function diffWorld(
 
   if (before.reviewRequests && after.reviewRequests) {
     const known = new Set(before.reviewRequests.map((request) => request.url));
+    // Dropping team requests can uncover old direct requests beyond the previous search page.
+    const wasMixed = before.reviewRequests.some((request) => request.updatedAt === undefined);
     for (const request of after.reviewRequests) {
       if (known.has(request.url)) continue;
+      if (wasMixed && request.updatedAt && Date.parse(request.updatedAt) <= before.at) continue;
       add(
         `gh:request:${request.url}:${after.at}`,
         "github",
