@@ -1825,7 +1825,7 @@ describe("buildDotFeed and buildDotChat HTML renders", () => {
           at: 235,
         },
       ],
-      htmlRenders: [
+      renders: [
         {
           id: "ti-sidebar",
           runId: "r1",
@@ -1921,7 +1921,7 @@ describe("buildDotFeed and buildDotChat HTML renders", () => {
           at: 100,
         },
       ],
-      htmlRenders: [
+      renders: [
         { id: "ti-old", runId: "r-old", htmlRender: sidebarDiagram, ordinal: 2, at: 55 },
         { id: "ti-only", runId: "r-standalone", htmlRender: metricsChart, ordinal: 11, at: 105 },
       ],
@@ -1949,9 +1949,7 @@ describe("buildDotFeed and buildDotChat HTML renders", () => {
         { id: "a0", role: "assistant", text: "[fyi] Hi!", runId: "r0", streaming: false, at: 2 },
         { id: "u1", role: "user", text: "Draw it", runId: "r1", streaming: false, at: 100 },
       ],
-      htmlRenders: [
-        { id: "ti-live", runId: "r1", htmlRender: sidebarDiagram, ordinal: 5, at: 104 },
-      ],
+      renders: [{ id: "ti-live", runId: "r1", htmlRender: sidebarDiagram, ordinal: 5, at: 104 }],
     });
 
     const chat = buildDotChat(feed, "Pip");
@@ -1960,6 +1958,72 @@ describe("buildDotFeed and buildDotChat HTML renders", () => {
       ["r1:html-render:ti-live", "html-render"],
       ["typing", "typing"],
     ]);
+  });
+
+  it("keeps build summaries with the ask or visible reply, never a silent background run", () => {
+    const build = {
+      id: TurnItemId.make("ci"),
+      runId: "r1",
+      buildRevision: "v1",
+      ordinal: 2,
+      at: 110,
+    };
+    const chat = (prompt: "ask" | "job" | "paged", text?: string) =>
+      buildDotChat(
+        buildDotFeed({
+          taskTitles: new Map(),
+          runs: [
+            {
+              id: "init",
+              userMessageId: "init",
+              status: "completed",
+              requestedAt: 1,
+              completedAt: 2,
+            },
+            {
+              id: "r1",
+              userMessageId: "u",
+              status: text ? "completed" : "running",
+              requestedAt: 100,
+              completedAt: text ? 130 : null,
+            },
+          ],
+          messages: [
+            ...(prompt === "paged"
+              ? []
+              : [
+                  {
+                    id: "u",
+                    runId: "r1",
+                    role: "user" as const,
+                    text: "Check CI",
+                    streaming: false,
+                    scheduledTaskId: prompt === "job" ? "job" : undefined,
+                  },
+                ]),
+            ...(text
+              ? [
+                  {
+                    id: "a",
+                    runId: "r1",
+                    role: "assistant" as const,
+                    text,
+                    streaming: false,
+                    ordinal: 3,
+                  },
+                ]
+              : []),
+          ],
+          renders: [build],
+        }),
+        "Pip",
+      ).map((item) => item.kind);
+    expect(chat("ask")).toEqual(["you", "build-summary", "typing"]);
+    expect(chat("ask", "CI failed")).toEqual(["you", "build-summary", "dot"]);
+    expect(chat("job")).toEqual([]);
+    expect(chat("job", "[quiet] No news")).toEqual([]);
+    expect(chat("paged", "[quiet] No news")).not.toContain("build-summary");
+    expect(chat("job", "CI failed")).toEqual(["build-summary", "dot"]);
   });
 
   it("falls back to timestamps when ordinals are absent", () => {
@@ -1982,7 +2046,7 @@ describe("buildDotFeed and buildDotChat HTML renders", () => {
           at: 120,
         },
       ],
-      htmlRenders: [
+      renders: [
         { id: "ti-before", runId: "r1", htmlRender: sidebarDiagram, at: 110 },
         { id: "ti-after", runId: "r1", htmlRender: metricsChart, at: 125 },
       ],
@@ -2034,9 +2098,7 @@ describe("buildDotFeed and buildDotChat HTML renders", () => {
           at: 150,
         },
       ],
-      htmlRenders: [
-        { id: "ti-early", runId: "r1", htmlRender: sidebarDiagram, ordinal: 11, at: 120 },
-      ],
+      renders: [{ id: "ti-early", runId: "r1", htmlRender: sidebarDiagram, ordinal: 11, at: 120 }],
     });
 
     const tail = buildDotChat(feed, "Pip").slice(-4);

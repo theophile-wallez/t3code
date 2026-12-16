@@ -25,6 +25,8 @@ import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
+import { BuildkiteSummary } from "./BuildkiteSummary";
+import { isBuildkiteSummary } from "./buildkiteSummary.logic";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
@@ -497,20 +499,36 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
   const ctx = use(TimelineRowCtx);
   const { awaitingUser } = use(TimelineRowActivityCtx);
 
+  const frame = (
+    <McpAppFrame
+      key={row.mcpApp.attachmentId}
+      environmentId={ctx.activeThreadEnvironmentId}
+      threadId={row.sourceThreadId}
+      conversationThreadId={ctx.threadRef?.threadId ?? row.sourceThreadId}
+      itemId={row.itemId}
+      revision={row.revision}
+      app={row.mcpApp}
+      onSendMessage={ctx.onSendAppMessage}
+      awaitingUser={awaitingUser}
+      onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
+    />
+  );
   return (
     <div className="min-w-0 px-1">
-      <McpAppFrame
-        key={row.mcpApp.attachmentId}
-        environmentId={ctx.activeThreadEnvironmentId}
-        threadId={row.sourceThreadId}
-        conversationThreadId={ctx.threadRef?.threadId ?? row.sourceThreadId}
-        itemId={row.itemId}
-        revision={row.revision}
-        app={row.mcpApp}
-        onSendMessage={ctx.onSendAppMessage}
-        awaitingUser={awaitingUser}
-        onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
-      />
+      {isBuildkiteSummary(row.mcpApp) ? (
+        <BuildkiteSummary
+          key={row.mcpApp.attachmentId}
+          environmentId={ctx.activeThreadEnvironmentId}
+          threadId={row.sourceThreadId}
+          itemId={row.itemId}
+          revision={row.revision}
+          source={ctx.turnItemSource?.detail}
+        >
+          {ctx.turnItemSource ? null : frame}
+        </BuildkiteSummary>
+      ) : (
+        frame
+      )}
     </div>
   );
 }

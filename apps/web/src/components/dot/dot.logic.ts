@@ -473,20 +473,20 @@ export interface DotFeedMessage {
   readonly at?: number;
 }
 
-export interface DotFeedHtmlRender {
-  readonly id: string;
+type DotRender =
+  | { readonly id: string; readonly htmlRender: HtmlRenderReference }
+  | { readonly id: TurnItemId; readonly buildRevision: string };
+
+export type DotFeedRender = DotRender & {
   readonly runId: string | null;
-  readonly htmlRender: HtmlRenderReference;
   readonly ordinal?: number | undefined;
   readonly at: number;
-}
+};
 
-export interface DotFeedEntryHtmlRender {
-  readonly id: string;
-  readonly htmlRender: HtmlRenderReference;
+type DotFeedEntryRender = DotRender & {
   readonly at: number;
   readonly placement: "before-reply" | "after-reply";
-}
+};
 
 export interface DotFeedRun {
   readonly id: string;
@@ -564,7 +564,7 @@ export interface DotFeedEntry {
   readonly reply: DotReply | null;
   readonly streaming?: boolean;
   readonly response: DotResponse | null;
-  readonly htmlRenders: ReadonlyArray<DotFeedEntryHtmlRender>;
+  readonly renders: ReadonlyArray<DotFeedEntryRender>;
 }
 
 const WORKING_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
@@ -606,16 +606,16 @@ function compareRunUserMessages(a: DotFeedMessage, b: DotFeedMessage): number {
   return (a.at ?? 0) - (b.at ?? 0);
 }
 
-/** Chronological order for HTML renders within the same run: turn-item ordinal first, then timestamp. */
-function compareRunHtmlRenders(a: DotFeedHtmlRender, b: DotFeedHtmlRender): number {
+/** Chronological order for inline renders within the same run: turn-item ordinal first, then timestamp. */
+function compareRunRenders(a: DotFeedRender, b: DotFeedRender): number {
   if (a.ordinal !== undefined && b.ordinal !== undefined && a.ordinal !== b.ordinal) {
     return a.ordinal - b.ordinal;
   }
   return a.at - b.at;
 }
 
-function htmlRenderPlacement(
-  render: DotFeedHtmlRender,
+function renderPlacement(
+  render: DotFeedRender,
   reply: DotFeedMessage | undefined,
 ): "before-reply" | "after-reply" {
   if (!reply) return "after-reply";
@@ -632,13 +632,13 @@ function htmlRenderPlacement(
 export function buildDotFeed(input: {
   readonly runs: ReadonlyArray<DotFeedRun>;
   readonly messages: ReadonlyArray<DotFeedMessage>;
-  readonly htmlRenders?: ReadonlyArray<DotFeedHtmlRender> | undefined;
+  readonly renders?: ReadonlyArray<DotFeedRender> | undefined;
   readonly taskTitles: ReadonlyMap<string, string>;
 }): Array<DotFeedEntry> {
   const byId = new Map(input.messages.map((message) => [message.id, message]));
   const lastReply = new Map<string, DotFeedMessage>();
   const userMessagesByRun = new Map<string, Array<DotFeedMessage>>();
-  const htmlRendersByRun = new Map<string, Array<DotFeedHtmlRender>>();
+  const rendersByRun = new Map<string, Array<DotFeedRender>>();
   for (const message of input.messages) {
     if (message.role === "user" && message.runId !== null) {
       const list = userMessagesByRun.get(message.runId) ?? [];
@@ -649,11 +649,11 @@ export function buildDotFeed(input: {
       lastReply.set(message.runId, message);
     }
   }
-  for (const render of input.htmlRenders ?? []) {
+  for (const render of input.renders ?? []) {
     if (render.runId === null) continue;
-    const list = htmlRendersByRun.get(render.runId) ?? [];
+    const list = rendersByRun.get(render.runId) ?? [];
     list.push(render);
-    htmlRendersByRun.set(render.runId, list);
+    rendersByRun.set(render.runId, list);
   }
   const sortedRuns = input.runs.toSorted(compareDotRunsOldestFirst);
   const entries = sortedRuns.flatMap((run, index): Array<DotFeedEntry> => {
@@ -669,13 +669,11 @@ export function buildDotFeed(input: {
     const prompt = runUserMessages[0] ?? fallbackPrompt;
     const reply = lastReply.get(run.id);
     const working = WORKING_STATUSES.has(run.status);
-    const runHtmlRenders: Array<DotFeedEntryHtmlRender> = (htmlRendersByRun.get(run.id) ?? [])
-      .toSorted(compareRunHtmlRenders)
+    const runRenders: Array<DotFeedEntryRender> = (rendersByRun.get(run.id) ?? [])
+      .toSorted(compareRunRenders)
       .map((render) => ({
-        id: render.id,
-        htmlRender: render.htmlRender,
-        at: render.at,
-        placement: htmlRenderPlacement(render, reply),
+        ...render,
+        placement: renderPlacement(render, reply),
       }));
     // The app's setup notes, jobs and sessions' reports can be steered into a busy run too; they aren't mine.
     const runSteered: Array<DotSteered> = [];
@@ -706,12 +704,18 @@ export function buildDotFeed(input: {
       run.startedAt === null &&
       !reply &&
       runSteered.length === 0 &&
-      runHtmlRenders.length === 0
+      runRenders.length === 0
     ) {
       return [];
     }
     // Long threads page old messages out while keeping their runs; those have nothing to show.
-    if (!prompt && !reply && !working && runSteered.length === 0 && runHtmlRenders.length === 0) {
+    if (
+      !prompt &&
+      !reply &&
+      !working &&
+      runSteered.length === 0 &&
+      !runRenders.some((render) => "htmlRender" in render)
+    ) {
       return [];
     }
     return [
@@ -731,7 +735,7 @@ export function buildDotFeed(input: {
           reply?.itemId === undefined
             ? null
             : { messageId: reply.id, itemId: reply.itemId, text: reply.text },
-        htmlRenders: runHtmlRenders,
+        renders: runRenders,
       },
     ];
   });
@@ -1072,16 +1076,17 @@ export type DotChatItem =
       readonly session: ThreadId | null;
       readonly response: DotResponse | null;
     }
-  | {
-      readonly kind: "html-render";
+  | ((
+      | { readonly kind: "html-render"; readonly htmlRender: HtmlRenderReference }
+      | { readonly kind: "build-summary"; readonly itemId: TurnItemId; readonly revision: string }
+    ) & {
       readonly id: string;
       readonly at: number;
-      readonly htmlRender: HtmlRenderReference;
       /** The routine that prompted it, when it wasn't me and no text bubble preceded it. */
       readonly source: string | null;
       /** The session whose report prompted it, when no text bubble preceded it. */
       readonly session: ThreadId | null;
-    }
+    })
   | {
       readonly kind: "typing";
       readonly id: string;
@@ -1176,40 +1181,17 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
       });
     });
     const runFloorAt = Math.max(entry.at, ...entry.steered.map((message) => message.at));
-    const replyAt = Math.max(entry.completedAt ?? entry.at, runFloorAt);
     const source = sourceOf(entry.trigger);
     const session = entry.trigger.kind === "session" ? entry.trigger.threadId : null;
-    const htmlRenders = entry.htmlRenders;
+    const renders = entry.renders;
     let attributedHeader = false;
     const takeHeader = () => {
       if (attributedHeader) return { source: null, session: null };
       attributedHeader = true;
       return { source, session };
     };
-    const pushHtmlRender = (render: DotFeedEntryHtmlRender, renderAt: number) => {
-      const header = takeHeader();
-      items.push({
-        kind: "html-render",
-        id: `${entry.runId}:html-render:${render.id}`,
-        at: renderAt,
-        htmlRender: render.htmlRender,
-        source: header.source,
-        session: header.session,
-      });
-    };
     const streaming =
       entry.working && entry.streaming && entry.reply && visibleStreamingReply(entry.reply, asked);
-    if (entry.working && !streaming) {
-      for (const render of htmlRenders) {
-        pushHtmlRender(render, Math.max(render.at, runFloorAt));
-      }
-      if (askedAt !== null && !entry.queued) {
-        typingSince = Math.min(typingSince ?? askedAt, askedAt);
-      }
-      continue;
-    }
-    const beforeRenders = htmlRenders.filter((render) => render.placement === "before-reply");
-    const afterRenders = htmlRenders.filter((render) => render.placement === "after-reply");
     const showTextReply =
       !entry.failed &&
       entry.reply !== null &&
@@ -1221,8 +1203,47 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
         entry.reply.level !== "fyi" &&
         entry.reply.level !== "ping"
       );
-    for (const render of beforeRenders) {
-      pushHtmlRender(render, Math.min(Math.max(render.at, runFloorAt), replyAt));
+    const directAsk =
+      entry.steered.length > 0 ||
+      (entry.trigger.kind === "you" && entry.trigger.messageId !== undefined);
+    const visibleReport =
+      (!entry.working || streaming) && showTextReply && entry.reply?.level !== "quiet";
+    const pushRender = (render: DotFeedEntryRender, renderAt: number) => {
+      if ("buildRevision" in render) {
+        // Unlike an explicit html_render, a tool result must not surface a silent background check.
+        if (!directAsk && !visibleReport) return;
+        items.push({
+          kind: "build-summary",
+          id: `${entry.runId}:build-summary:${render.id}`,
+          itemId: render.id,
+          revision: render.buildRevision,
+          at: renderAt,
+          ...takeHeader(),
+        });
+        return;
+      }
+      items.push({
+        kind: "html-render",
+        id: `${entry.runId}:html-render:${render.id}`,
+        at: renderAt,
+        htmlRender: render.htmlRender,
+        ...takeHeader(),
+      });
+    };
+    if (entry.working && !streaming) {
+      for (const render of renders) {
+        pushRender(render, Math.max(render.at, runFloorAt));
+      }
+      if (askedAt !== null && !entry.queued) {
+        typingSince = Math.min(typingSince ?? askedAt, askedAt);
+      }
+      continue;
+    }
+    let replyAt = Math.max(entry.completedAt ?? entry.at, runFloorAt);
+    for (const render of renders) {
+      if (render.placement !== "before-reply") continue;
+      if (streaming) replyAt = Math.max(replyAt, render.at);
+      pushRender(render, Math.min(Math.max(render.at, runFloorAt), replyAt));
     }
     if (showTextReply && entry.reply !== null) {
       const { bubbles, more } = dotBubbles(entry.reply);
@@ -1242,8 +1263,9 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
         });
       }
     }
-    for (const render of afterRenders) {
-      pushHtmlRender(render, Math.max(render.at, replyAt));
+    for (const render of renders) {
+      if (render.placement !== "after-reply") continue;
+      pushRender(render, Math.max(render.at, replyAt));
     }
     if (entry.failed && asked) {
       items.push({
