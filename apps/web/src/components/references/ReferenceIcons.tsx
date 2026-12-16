@@ -4,6 +4,19 @@ import { useState } from "react";
 import { cn } from "../../lib/utils";
 import type { PullRequestChipData } from "./referenceHooks";
 
+export function BuildkiteGlyph() {
+  return (
+    <svg aria-hidden viewBox="0 0 16 16" className="size-3.5 shrink-0 text-success-foreground">
+      <path fill="currentColor" d="M1 4.2 5.6 6.5v4.6L1 8.8V4.2Zm9.2 0L15 6.5l-4.8 2.3V4.2Z" />
+      <path
+        fill="currentColor"
+        opacity="0.65"
+        d="M10.2 4.2 5.6 6.5v4.6l4.6-2.3V4.2Zm4.8 2.3-4.8 2.3v4.6L15 11.1V6.5Z"
+      />
+    </svg>
+  );
+}
+
 /** A ring that fills as checks finish: amber while running, red once one fails, green when done. */
 export function CheckRing(props: {
   readonly chip: PullRequestChipData | null;

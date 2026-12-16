@@ -150,12 +150,20 @@ function DotReader(props: {
         entry.reply?.level === "ping" ||
         ((entry.trigger.kind === "you" || entry.steered.length > 0) &&
           !entry.failed &&
-          (entry.reply !== null || entry.htmlRenders.length > 0)),
+          (entry.reply !== null || entry.renders.length > 0)),
     );
     if (pings.length === 0) return;
     notifyPings(props.dot, pings, () => void navigate({ to: DOT_PATH }));
   }, [ready, feed, props.completedAt, props.dot, onDotPage, navigate]);
   return null;
+}
+
+function renderTitle(entry: DotFeedEntry) {
+  const html = entry.renders.find((render) => "htmlRender" in render);
+  if (html) return html.htmlRender.title;
+  if (entry.renders.length && (entry.trigger.kind === "you" || entry.steered.length))
+    return "Buildkite";
+  return undefined;
 }
 
 function toReport(entry: DotFeedEntry): DotReport {
@@ -171,7 +179,7 @@ function toReport(entry: DotFeedEntry): DotReport {
             : entry.trigger.kind === "system"
               ? "System update"
               : "Reply";
-  const hasHtmlRender = entry.htmlRenders.length > 0;
+  const rendered = renderTitle(entry);
   return {
     runId: entry.runId,
     level:
@@ -179,11 +187,9 @@ function toReport(entry: DotFeedEntry): DotReport {
       entry.reply?.level !== "fyi" &&
       entry.reply?.level !== "ping"
         ? "quiet"
-        : (entry.reply?.level ?? (entry.failed || hasHtmlRender ? "fyi" : "quiet")),
+        : (entry.reply?.level ?? (entry.failed || rendered ? "fyi" : "quiet")),
     headline:
-      entry.reply?.headline ||
-      entry.htmlRenders[0]?.htmlRender.title ||
-      (entry.failed ? `Couldn't finish: ${title}` : title),
+      entry.reply?.headline || rendered || (entry.failed ? `Couldn't finish: ${title}` : title),
     at: entry.completedAt ?? entry.at,
   };
 }
@@ -191,11 +197,7 @@ function toReport(entry: DotFeedEntry): DotReport {
 function notifyPings(dot: DotIdentity, pings: ReadonlyArray<DotFeedEntry>, open: () => void) {
   const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
   const first = pings[0]!;
-  const text =
-    first.reply?.lead ||
-    first.reply?.headline ||
-    first.htmlRenders[0]?.htmlRender.title ||
-    "Rendered view";
+  const text = first.reply?.lead || first.reply?.headline || renderTitle(first) || "Rendered view";
   const headline = notificationText(text);
   const title = pings.length > 1 ? `${dot.name} sent ${pings.length} messages` : dot.name;
   if (hasNotificationSound(notificationMode)) {

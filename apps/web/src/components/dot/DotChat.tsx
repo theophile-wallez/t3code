@@ -57,6 +57,7 @@ import { ChatCanvasTimelineContext } from "../chat/ChatCanvasContext";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { openExpandedImagePreview } from "../chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import { BuildkiteSummary } from "../chat/BuildkiteSummary";
 import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import {
   ComposerDictationOff,
@@ -1149,7 +1150,8 @@ export function ChatItems(props: {
       item.at > props.openedAt &&
       item.kind !== "typing" &&
       item.kind !== "draft" &&
-      item.kind !== "html-render";
+      item.kind !== "html-render" &&
+      item.kind !== "build-summary";
     const rowMarginClass = consecutiveDraft
       ? "mt-0"
       : grouping.groupedWithPrevious
@@ -1452,6 +1454,7 @@ function ChatItem(props: {
           openedAt={props.openedAt}
         />
       );
+    case "build-summary":
     case "html-render":
       return (
         <div className="flex min-w-0 flex-col gap-0.5">
@@ -1461,19 +1464,28 @@ function ChatItem(props: {
             session={item.session}
             showAvatars={false}
           />
-          <div data-slot="dot-html-render-lane" className="html-preview-lane min-w-0">
-            <div
-              data-slot="dot-html-render"
-              className="min-w-0 overflow-hidden rounded-2xl border border-border/60 bg-background shadow-2xs"
-            >
-              <HtmlRenderFrame
-                key={item.htmlRender.attachmentId}
-                environmentId={dot.environmentId}
-                htmlRender={item.htmlRender}
-                threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
-              />
+          {item.kind === "build-summary" ? (
+            <BuildkiteSummary
+              environmentId={dot.environmentId}
+              threadId={dot.threadId}
+              itemId={item.itemId}
+              revision={item.revision}
+            />
+          ) : (
+            <div data-slot="dot-html-render-lane" className="html-preview-lane min-w-0">
+              <div
+                data-slot="dot-html-render"
+                className="min-w-0 overflow-hidden rounded-2xl border border-border/60 bg-background shadow-2xs"
+              >
+                <HtmlRenderFrame
+                  key={item.htmlRender.attachmentId}
+                  environmentId={dot.environmentId}
+                  htmlRender={item.htmlRender}
+                  threadRef={scopeThreadRef(dot.environmentId, dot.threadId)}
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
       );
     case "dot": {
