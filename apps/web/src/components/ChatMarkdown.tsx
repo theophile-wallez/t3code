@@ -256,6 +256,9 @@ import {
   CHIP_CLASS_NAME,
   LinearIssueAutolink,
   MICRO_PR_CHIP_CLASS_NAME,
+  ON_ACCENT_CHIP_CLASS_NAME,
+  ON_ACCENT_MICRO_PR_CHIP_CLASS_NAME,
+  ReferenceChipContext,
   PullRequestMicroChipFace,
   ReferenceChipFace,
   ReferenceHoverCard,
@@ -1800,6 +1803,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
         referenceChips && href && !isPullRequestAutolink ? parseReferenceLink(href) : null;
       const referenceChip =
         reference !== null && hasText && labelIsReference(plainHastText(node) ?? "", reference);
+      const decoration = referenceChip ? use(ReferenceChipContext) : null;
+      const onAccent = decoration?.onAccent;
       const microPrChip = referenceChip && reference.kind === "pr" && compactPullRequestChips;
       const confirmBeforeOpen = pullRequestAutolink === "reference";
       const pullRequestCandidateUrl =
@@ -1857,7 +1862,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
           className={cn(
             props.className,
             pullRequestAutolink === "commit" && "font-mono",
-            microPrChip ? MICRO_PR_CHIP_CLASS_NAME : referenceChip && CHIP_CLASS_NAME,
+            microPrChip
+              ? onAccent
+                ? ON_ACCENT_MICRO_PR_CHIP_CLASS_NAME
+                : MICRO_PR_CHIP_CLASS_NAME
+              : referenceChip && (onAccent ? ON_ACCENT_CHIP_CLASS_NAME : CHIP_CLASS_NAME),
           )}
           data-markdown-copy={pullRequestCopy ?? (referenceChip ? href : undefined)}
           data-reference-chip={microPrChip ? "micro" : referenceChip ? "" : undefined}
@@ -2023,9 +2032,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
           }}
         >
           {microPrChip ? (
-            <PullRequestMicroChipFace repo={reference.repo} number={reference.number} />
+            <PullRequestMicroChipFace
+              repo={reference.repo}
+              number={reference.number}
+              onAccent={onAccent}
+            />
           ) : referenceChip ? (
-            <ReferenceChipFace reference={reference} />
+            <ReferenceChipFace reference={reference} onAccent={onAccent} />
           ) : faviconHost && hasText && !isPullRequestAutolink ? (
             <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
               {linkChildren}
@@ -2039,7 +2052,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         return link;
       }
       if (reference !== null) {
-        return (
+        const trigger = (
           <ReferenceHoverCard
             reference={reference}
             trigger={link}
@@ -2049,6 +2062,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
                 : null
             }
           />
+        );
+        return decoration && !microPrChip && reference.kind === "pr" ? (
+          <span className="inline-flex max-w-full items-center align-middle">
+            {trigger}
+            <decoration.Media {...reference} onAccent={decoration.onAccent} />
+          </span>
+        ) : (
+          trigger
         );
       }
       if (pullRequestPreviewTarget !== null) {
