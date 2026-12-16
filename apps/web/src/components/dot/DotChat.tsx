@@ -16,7 +16,6 @@ import { MessageId } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 import {
   CheckCheckIcon,
-  CheckIcon,
   ClockIcon,
   HeartPulseIcon,
   MessageSquareTextIcon,
@@ -1414,7 +1413,7 @@ function ChatItem(props: {
           />
           {props.acksEnabled ? (
             props.showAck && item.ack ? (
-              <DotMessageAckStatus ack={item.ack} />
+              <DotMessageAckStatus ack={item.ack} queued={item.queued === true} />
             ) : null
           ) : item.queued ? (
             <p className="flex items-center gap-1 pr-1 text-2xs text-muted-foreground">
@@ -1832,7 +1831,7 @@ const ACK_LABELS: Record<DotMessageAck, string> = {
   handled: "Handled",
 };
 
-function DotMessageAckStatus(props: { readonly ack: DotMessageAck }) {
+function DotMessageAckStatus(props: { readonly ack: DotMessageAck; readonly queued: boolean }) {
   const label = ACK_LABELS[props.ack];
   return (
     <div
@@ -1847,7 +1846,9 @@ function DotMessageAckStatus(props: { readonly ack: DotMessageAck }) {
             aria-label={label}
             className={cn(
               "inline-flex items-center transition-colors duration-150",
-              props.ack === "queued" ? "text-muted-foreground/75" : "text-info-foreground/85",
+              props.ack === "queued"
+                ? "gap-1 text-2xs text-muted-foreground"
+                : "text-info-foreground/85",
             )}
           />
         }
@@ -1855,7 +1856,10 @@ function DotMessageAckStatus(props: { readonly ack: DotMessageAck }) {
         side="left"
       >
         {props.ack === "queued" ? (
-          <CheckIcon className="size-3" strokeWidth={2.25} />
+          <>
+            <ClockIcon className="size-3" />
+            {props.queued ? label : null}
+          </>
         ) : (
           <CheckCheckIcon className="size-3.5" strokeWidth={2.1} />
         )}

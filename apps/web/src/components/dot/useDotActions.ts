@@ -48,7 +48,7 @@ import {
   dotJobPrompt,
   dotMemoryPath,
 } from "./dot.logic";
-import { useDotStore, type DotIdentity } from "./dotStore";
+import { newInteractiveMessageId, useDotStore, type DotIdentity } from "./dotStore";
 
 function defaultModel(environmentId: EnvironmentId, projectId: ProjectId): ModelSelection | null {
   const providers = readEnvironmentProviders(environmentId) ?? [];
@@ -258,12 +258,12 @@ export function useDotActions() {
     return true;
   };
 
-  const send = async (dot: DotIdentity, text: string) => {
+  const send = async (dot: DotIdentity, text: string, messageId = newMessageId()) => {
     const result = await startTurn({
       environmentId: dot.environmentId,
       input: {
         threadId: dot.threadId,
-        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+        message: { messageId, role: "user", text, attachments: [] },
         runtimeMode: DEFAULT_RUNTIME_MODE,
         interactionMode: DEFAULT_INTERACTION_MODE,
         createdAt: new Date().toISOString(),
@@ -273,7 +273,8 @@ export function useDotActions() {
   };
 
   /** Something I text the dot from the chat. */
-  const ask = (dot: DotIdentity, text: string) => send(dot, dotAsk(text));
+  const ask = (dot: DotIdentity, text: string) =>
+    send(dot, dotAsk(text), newInteractiveMessageId(dot.environmentId, dot.threadId));
 
   /** Tells an older dot how it works now, and rewrites its jobs' rules to match. */
   const upgrade = async (

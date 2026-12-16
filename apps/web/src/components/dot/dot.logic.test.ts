@@ -1,4 +1,5 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import { MessageId, RunId, ScheduledTaskId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { dotAskId, nextDotQueueMove } from "./dotQueue.logic";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -114,6 +115,46 @@ describe("cadence", () => {
     expect(once.type === "once" && /^2026-12-24T09:30:00[+-]\d{2}:\d{2}$/.test(once.runAt)).toBe(
       true,
     );
+  });
+});
+
+describe("Pip queue priority", () => {
+  const entry = (id: string, ask = false) => {
+    const runId = RunId.make(id);
+    const messageId = MessageId.make(`message:${id}`);
+    return {
+      run: { id: runId, userMessageId: ask ? dotAskId(messageId) : messageId },
+      message: { runId, role: "user", createdBy: "user", creationSource: "web" } as const,
+    };
+  };
+
+  it("keeps user order through interleaved scheduled jobs, callbacks and racing updates", () => {
+    const first = entry("first", true);
+    const second = entry("second", true);
+    const timer = entry("timer");
+    const job = {
+      ...timer,
+      message: { ...timer.message, scheduledTaskId: ScheduledTaskId.make("task") },
+    };
+    const agent = entry("agent");
+    const callback = {
+      ...agent,
+      message: { ...agent.message, senderThreadId: ThreadId.make("worker") },
+    };
+    const move = nextDotQueueMove([job, first, callback, second]);
+    expect(move).toMatchObject({ runId: first.run.id, beforeRunId: job.run.id });
+    expect(nextDotQueueMove([job, first, callback])).toEqual(move);
+    expect(nextDotQueueMove([first, job, callback, second])).toMatchObject({
+      runId: second.run.id,
+      beforeRunId: job.run.id,
+    });
+    expect(nextDotQueueMove([first, second, job, callback])).toBeNull();
+    expect(nextDotQueueMove([first, callback, second])?.beforeRunId).toBe(callback.run.id);
+    expect(nextDotQueueMove([job, entry("untagged"), second])).toBeNull();
+    expect(nextDotQueueMove([job, { run: first.run }, second])).toBeNull();
+    expect(
+      nextDotQueueMove([job, { ...first, message: { ...first.message, createdBy: "agent" } }]),
+    ).toBeNull();
   });
 });
 
@@ -244,6 +285,27 @@ describe("buildDotFeed", () => {
       messageId: "u-b",
       ack: "picked_up",
     });
+  });
+
+  it("does not show typing for a queued skill behind a running background task", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [run("job", 1, "running"), run("ask", 2, "queued")],
+      messages: [
+        {
+          id: "u-job",
+          role: "user",
+          text: "Check",
+          scheduledTaskId: "job",
+          runId: "job",
+          streaming: false,
+        },
+        { id: "u-ask", role: "user", text: "$sample-review", runId: "ask", streaming: false },
+      ],
+    });
+    expect(buildDotChat(feed, "Pip")).toMatchObject([
+      { kind: "you", text: "$sample-review", queued: true, ack: "queued" },
+    ]);
   });
 
   it("maps run statuses to user message ack states (queued, picked_up, handled, none)", () => {
@@ -590,7 +652,10 @@ describe("buildDotFeed", () => {
       "Fresh idea",
       "Older queued ask",
       "Newer queued ask",
-      "typing",
+    ]);
+    expect(chat.slice(-2).map((item) => item.kind === "you" && item.ack)).toEqual([
+      "queued",
+      "queued",
     ]);
   });
 

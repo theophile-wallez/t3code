@@ -14,7 +14,8 @@ import {
 import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
-import { cn, newMessageId } from "../../lib/utils";
+import { cn } from "../../lib/utils";
+import { newInteractiveMessageId } from "../dot/dotStore";
 import { readLocalApi } from "../../localApi";
 import { useThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
@@ -80,7 +81,12 @@ function useSendToThread(thread: ReferenceThread | null) {
       environmentId: thread.environmentId,
       input: {
         threadId: thread.threadId,
-        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+        message: {
+          messageId: newInteractiveMessageId(thread.environmentId, thread.threadId),
+          role: "user",
+          text,
+          attachments: [],
+        },
         runtimeMode: shell.runtimeMode,
         interactionMode: shell.interactionMode,
         dispatchMode: "auto",

@@ -363,7 +363,7 @@ describe("Pip message acknowledgments and emoji reactions", () => {
     </SharedTooltipProvider>
   );
 
-  it("transitions user bubbles from single check (Queued) to double check (Picked up / Handled)", async () => {
+  it("transitions user bubbles from visible Queued status to double check (Picked up / Handled)", async () => {
     resetStores();
     try {
       const queuedItems: ReadonlyArray<DotTimelineItem> = [
@@ -384,6 +384,7 @@ describe("Pip message acknowledgments and emoji reactions", () => {
       ) as HTMLElement;
       expect(queuedAck).not.toBeNull();
       expect(queuedAck.dataset.ack).toBe("queued");
+      expect(queuedAck.innerText).toBe("Queued");
       expect(queuedAck.querySelector('[aria-label="Queued"]')).not.toBeNull();
 
       // Upgrade to picked_up (running).
