@@ -15,8 +15,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 
-// Fork-only: a "dot" is an always-on companion agent living in one T3 thread. Its jobs are
-// scheduled tasks bound to that thread, and it tags each reply so the app knows when to ping.
+// Fork-only: the dot lives in one chat. Its Live events webhook can run in a separate dispatcher.
 
 export type DotLevel = "ping" | "fyi" | "quiet" | "chat";
 
@@ -394,6 +393,38 @@ export function dotInstructionsUpdate(instructions: string) {
     "",
     "Note this in your memory file and reply with a one-line `[quiet]` acknowledgement.",
   ].join("\n");
+}
+
+type JobOwner = DotHome & { readonly projectId: string; readonly eventsJobId?: string };
+type JobTarget = {
+  readonly id: string;
+  readonly projectId: string;
+  readonly threadId: ThreadId | null;
+  readonly schedule: Pick<ScheduledTask["schedule"], "type">;
+};
+
+export function dotJobRoute(dot: JobOwner, job: JobTarget) {
+  if (job.threadId === dot.threadId) return "home";
+  return job.id === dot.eventsJobId &&
+    job.projectId === dot.projectId &&
+    job.schedule.type === "webhook" &&
+    job.threadId !== null
+    ? "dispatcher"
+    : null;
+}
+
+export function rehomeDotJob(
+  dot: JobOwner,
+  job: JobTarget & { readonly prompt: string },
+  threadId: ThreadId,
+) {
+  if (dotJobRoute(dot, job) !== "dispatcher") return { threadId };
+  // Only the reporting address moves. The dispatcher owns its own prompt and worker policy.
+  const address = `environmentId ${dot.environmentId} threadId `;
+  return {
+    threadId: job.threadId,
+    prompt: job.prompt.replace(`${address}${dot.threadId}`, () => `${address}${threadId}`),
+  };
 }
 
 const JOB_RULES_SEPARATOR = "\n\n<!-- dot rules -->\n";
