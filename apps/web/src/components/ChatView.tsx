@@ -175,6 +175,7 @@ import {
   type CSSProperties,
   type ReactNode,
   type MouseEvent as ReactMouseEvent,
+  type Ref,
   type SetStateAction,
   use,
   useEffect,
@@ -539,6 +540,7 @@ type ChatViewProps =
       forkTimeline?: (
         composerInset: number,
         context: Omit<MessageBodyState, "openPullRequest">,
+        findStepRef: Ref<(delta: 1 | -1) => void>,
       ) => ReactNode;
     }
   | {
@@ -4311,12 +4313,16 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 {props.forkTimeline ? (
-                  props.forkTimeline(composerReservedHeight, {
-                    onRunShellCommand: undefined,
-                    ...messageBodyProps,
-                    findActive: isThreadFindActive,
-                    threadRef: activeThreadRef,
-                  })
+                  props.forkTimeline(
+                    composerReservedHeight,
+                    {
+                      onRunShellCommand: undefined,
+                      ...messageBodyProps,
+                      findActive: isThreadFindActive,
+                      threadRef: activeThreadRef,
+                    },
+                    findStepRef,
+                  )
                 ) : (
                   <ThreadTimeline
                     {...messageBodyProps}
