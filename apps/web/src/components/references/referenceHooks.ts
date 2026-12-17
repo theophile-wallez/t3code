@@ -335,16 +335,36 @@ export function usePullRequestPhasePulse(
   );
 }
 
-const LINEAR_OPTIONS: StoreOptions = { delay: () => 5 * 60_000 };
+interface LinearIssuesAnswer {
+  readonly issues: Readonly<Record<string, LinearIssueData>>;
+  /** Keys Linear couldn't be asked about, with a few words on why. */
+  readonly unreachable?: Readonly<Record<string, string>>;
+}
+
+const LINEAR_OPTIONS: StoreOptions = {
+  // Retry soon while Linear or the dev server is unreachable.
+  delay: (value) => {
+    const answer = value as LinearIssuesAnswer | null;
+    return answer && !answer.unreachable ? 5 * 60_000 : 30_000;
+  },
+};
 export const linearIssueUrl = (id: string) =>
   `/__fork/linear-issues.json?${new URLSearchParams({ ids: id })}`;
 
-/** Null while loading, and once loaded when the key is no Linear issue (`UTF-8`, `SHA-256`). */
+/**
+ * `issue` is null while loading, and once loaded when the key is no Linear issue (`UTF-8`,
+ * `SHA-256`) or Linear couldn't be reached; `unreachable` then says why.
+ */
 export function useLinearIssue(id: string) {
-  const { value, loaded } = useReference<{
-    issues: Readonly<Record<string, LinearIssueData>>;
-  }>(linearIssueUrl(id), LINEAR_OPTIONS);
-  return { issue: value?.issues[id] ?? null, loaded };
+  const { value, loaded } = useReference<LinearIssuesAnswer>(linearIssueUrl(id), LINEAR_OPTIONS);
+  const issue = value?.issues[id] ?? null;
+  const unreachable =
+    issue || !loaded
+      ? null
+      : value
+        ? (value.unreachable?.[id] ?? null)
+        : "Dev server didn't answer";
+  return { issue, loaded, unreachable };
 }
 
 const STATUSES_OPTIONS: StoreOptions = { delay: () => 60 * 60_000 };

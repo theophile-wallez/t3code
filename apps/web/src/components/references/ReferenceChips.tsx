@@ -3,6 +3,7 @@ import { createContext, useState, type ComponentType, type ReactElement } from "
 
 import { cn } from "../../lib/utils";
 import { chipTitle } from "../dot/dot.logic";
+import { LinearIcon } from "../Icons";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import {
   LinearCardBody,
@@ -72,6 +73,8 @@ function LinearIssueChipFace(props: {
   const { issue } = useLinearIssue(props.id);
   return (
     <>
+      <LinearIcon aria-hidden className="size-3 shrink-0" />
+      <span className="shrink-0">{props.id}</span>
       {issue ? (
         <LinearStatusIcon
           status={issue.status}
@@ -79,7 +82,6 @@ function LinearIssueChipFace(props: {
           onAccent={props.onAccent}
         />
       ) : null}
-      <span className="shrink-0">{props.id}</span>
       {issue ? (
         <span
           className={

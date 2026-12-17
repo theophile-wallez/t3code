@@ -1880,3 +1880,31 @@ it("shows a build link's live state beside it without growing its table row", as
   expect(rows).toHaveLength(3);
   expect(new Set(rows).size).toBe(1);
 });
+
+it("tells an unreachable Linear apart from an issue Linear doesn't know", async () => {
+  const { seedReferenceSnapshot } = await import("./references/referenceStore");
+  const { linearIssueUrl } = await import("./references/referenceHooks");
+  seedReferenceSnapshot(linearIssueUrl("IAM-3997"), {
+    issues: {},
+    unreachable: { "IAM-3997": "Linear isn't connected (401)" },
+  });
+  seedReferenceSnapshot(linearIssueUrl("IAM-5889"), { issues: {} });
+  await using screen = await render(
+    <ChatMarkdown
+      cwd={undefined}
+      text="See [IAM-3997](https://linear.app/acme/issue/IAM-3997) and [IAM-5889](https://linear.app/acme/issue/IAM-5889)."
+    />,
+  );
+
+  const unreachable = screen.getByRole("link", { name: "IAM-3997" });
+  await expect.element(unreachable).toBeInTheDocument();
+  expect(unreachable.element().querySelector("svg")).not.toBeNull();
+  await userEvent.hover(unreachable);
+  await expect.poll(() => document.body.textContent).toContain("Couldn't reach Linear");
+  expect(document.body.textContent).toContain("Linear isn't connected (401)");
+  expect(document.body.textContent).not.toContain("Not found in Linear");
+
+  await userEvent.unhover(unreachable);
+  await userEvent.hover(screen.getByRole("link", { name: "IAM-5889" }));
+  await expect.poll(() => document.body.textContent).toContain("Not found in Linear");
+});

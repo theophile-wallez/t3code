@@ -446,7 +446,7 @@ export function LinearCardBody(props: {
   readonly id: string;
   readonly thread: ReferenceThread | null;
 }) {
-  const { issue, loaded } = useLinearIssue(props.id);
+  const { issue, loaded, unreachable } = useLinearIssue(props.id);
   const [picking, setPicking] = useState(false);
   const team = props.id.slice(0, props.id.indexOf("-"));
   const statuses = useLinearStatuses(picking ? team : null);
@@ -487,8 +487,12 @@ export function LinearCardBody(props: {
         ) : null}
       </div>
       <p className="mt-1 text-sm leading-snug font-medium text-pretty text-foreground">
-        {issue?.title ?? (loaded ? "Not found in Linear" : "Loading…")}
+        {issue?.title ??
+          (!loaded ? "Loading…" : unreachable ? "Couldn't reach Linear" : "Not found in Linear")}
       </p>
+      {!issue && unreachable ? (
+        <p className="mt-0.5 text-xs text-muted-foreground">{unreachable}</p>
+      ) : null}
       {issue?.description ? (
         <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
           {issue.description}
