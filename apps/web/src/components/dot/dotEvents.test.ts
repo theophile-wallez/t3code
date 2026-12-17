@@ -7,6 +7,7 @@ import {
   githubNotBefore,
   githubReady,
   noteGithubRate,
+  parseLgtmApprovals,
   pullRequestsQuery,
   watchDue,
   withCurrentCadence,
@@ -299,6 +300,28 @@ describe("evaluatePullRequest", () => {
       draft: false,
       checks: { total: 4, done: 2, failed: 1, failing: ["test"], running: ["lgtm", "ci"] },
     });
+  });
+
+  it("counts code-owner requirements from the lgtm summary, not GitHub's reviewDecision", () => {
+    const summary = [
+      "**lgtm**: missing required reviews.",
+      "",
+      "Files and requirements (37 owned: 33 ok, 4 pending): ",
+      "- ⏳ 4 files: any of @acme/design-system (missing)",
+      "  - `ui/meta.json`",
+      "- ✅ 33 files: any of @acme/iam, @acme/billing (ok: approved by @eric for @acme/iam)",
+      "- ✅ 1 file: any of @acme/billing, @acme/iam (ok: approved by @eric for @acme/iam)",
+    ].join("\n");
+    expect(parseLgtmApprovals(summary)).toEqual({
+      met: 1,
+      total: 2,
+      missing: ["@acme/design-system"],
+    });
+    expect(parseLgtmApprovals(summary.replace("⏳", "✅"))).toMatchObject({ met: 2, total: 2 });
+    // No requirements, or one in a shape we don't know: no count rather than a wrong one.
+    expect(parseLgtmApprovals("**lgtm**: mergeable.")).toBeNull();
+    expect(parseLgtmApprovals(`${summary}\n- ⏳ 2 files: needs a second reviewer`)).toBeNull();
+    expect(parseLgtmApprovals(null)).toBeNull();
   });
 
   it("fires on a merge or close whatever it waits for", () => {

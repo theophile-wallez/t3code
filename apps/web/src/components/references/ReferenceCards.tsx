@@ -29,6 +29,7 @@ import { toastManager } from "../ui/toast";
 import { PullRequestHoverThumbnails } from "./PullRequestVisualCard";
 import {
   linearIssueUrl,
+  pullRequestReview,
   refreshPullRequest,
   useLinearIssue,
   useLinearStatuses,
@@ -164,6 +165,7 @@ export function PullRequestCardBody(props: {
   const people = (chip?.reviewers ?? []).filter((reviewer) => !reviewer.login.startsWith("team:"));
   const teams = (chip?.reviewers ?? []).filter((reviewer) => reviewer.login.startsWith("team:"));
   const open = chip?.state === "OPEN";
+  const review = pullRequestReview(chip);
   return (
     <div className="min-w-0 p-3">
       <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
@@ -261,16 +263,23 @@ export function PullRequestCardBody(props: {
             </span>
             {chip?.mergeable === "CONFLICTING" ? (
               <span className="ms-auto shrink-0 text-destructive-foreground">Conflicts</span>
-            ) : chip?.reviewDecision === "APPROVED" ? (
+            ) : review?.kind === "approved" ? (
               <span className="ms-auto shrink-0 text-success-foreground">Approved</span>
-            ) : chip?.reviewDecision === "CHANGES_REQUESTED" ? (
+            ) : review?.kind === "partial" ? (
+              <span className="ms-auto shrink-0 tabular-nums text-success-foreground">
+                {review.met}/{review.total} approved
+              </span>
+            ) : review?.kind === "changes" ? (
               <span className="ms-auto shrink-0 text-destructive-foreground">
                 Changes requested
               </span>
-            ) : chip?.reviewDecision === "REVIEW_REQUIRED" ? (
+            ) : review?.kind === "review" ? (
               <span className="ms-auto shrink-0 text-muted-foreground">Review required</span>
             ) : null}
           </div>
+          {(review?.kind === "partial" || review?.kind === "review") && review.hint ? (
+            <p className="text-muted-foreground">{review.hint}</p>
+          ) : null}
           {failing.map((name) => (
             <CheckLine key={`failing:${name}`} name={name} url={links[name]} failed />
           ))}

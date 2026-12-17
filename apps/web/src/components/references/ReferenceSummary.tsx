@@ -13,6 +13,7 @@ import { cn } from "../../lib/utils";
 import { chipTitle } from "../dot/dot.logic";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   buildPullRequestBatchPlan,
   extractPullRequests,
@@ -24,8 +25,9 @@ import {
 import { PullRequestRowMediaPill } from "./PullRequestVisualCard";
 import { openOutside, useReferenceImageExpand } from "./ReferenceCards";
 import { pullRequestChipLabel, ReferenceHoverCard } from "./ReferenceChips";
-import { CheckRing } from "./ReferenceIcons";
+import { ApprovalFill, CheckRing } from "./ReferenceIcons";
 import {
+  pullRequestReview,
   refreshPullRequest,
   usePullRequestChips,
   type PullRequestChipData,
@@ -274,6 +276,7 @@ function BatchPullRequestRowView(props: {
   const onImageExpand = useReferenceImageExpand();
   const isClosedOrMerged = chip?.state === "MERGED" || chip?.state === "CLOSED";
   const isOpen = chip?.state === "OPEN";
+  const review = pullRequestReview(chip);
   const shortRepo = props.multiRepo ? (pr.repo.split("/").at(-1) ?? pr.repo) : null;
   const title = chip?.title
     ? chipTitle(chip.title)
@@ -371,20 +374,32 @@ function BatchPullRequestRowView(props: {
             </StatusPill>
           ) : null}
 
-          {isOpen && chip.reviewDecision === "APPROVED" ? (
+          {review?.kind === "approved" ? (
             <StatusPill className="bg-success/10 text-success-foreground dark:bg-success/18">
               <CheckIcon aria-hidden className="size-2.5 shrink-0" />
               Approved
             </StatusPill>
-          ) : isOpen && chip.reviewDecision === "CHANGES_REQUESTED" ? (
+          ) : review?.kind === "partial" ? (
+            <StatusPill
+              className="relative overflow-hidden bg-muted/70 tabular-nums text-success-foreground"
+              tooltip={review.hint}
+            >
+              <ApprovalFill met={review.met} total={review.total} />
+              <span className="relative">
+                {review.met}/{review.total} approved
+              </span>
+            </StatusPill>
+          ) : review?.kind === "changes" ? (
             <StatusPill className="bg-destructive/10 text-destructive-foreground dark:bg-destructive/18">
               Changes
             </StatusPill>
-          ) : isOpen &&
-            chip.reviewDecision === "REVIEW_REQUIRED" &&
-            !chip.draft &&
-            chip.mergeable !== "CONFLICTING" ? (
-            <StatusPill className="bg-muted/70 text-muted-foreground">Review</StatusPill>
+          ) : review?.kind === "review" && !chip?.draft && chip?.mergeable !== "CONFLICTING" ? (
+            <StatusPill
+              className="bg-muted/70 text-muted-foreground"
+              tooltip={review.hint ?? undefined}
+            >
+              Review
+            </StatusPill>
           ) : null}
 
           {isOpen && chip.checks.total > 0 ? <ChecksCounter checks={chip.checks} /> : null}
@@ -444,8 +459,12 @@ function ChecksCounter(props: { readonly checks: PullRequestChipData["checks"] }
   );
 }
 
-function StatusPill(props: { readonly className: string; readonly children: React.ReactNode }) {
-  return (
+function StatusPill(props: {
+  readonly className: string;
+  readonly tooltip?: string | undefined;
+  readonly children: React.ReactNode;
+}) {
+  const pill = (
     <span
       className={cn(
         "inline-flex h-4.5 shrink-0 items-center gap-1 rounded-full px-1.5 text-3xs leading-none font-medium whitespace-nowrap",
@@ -455,6 +474,7 @@ function StatusPill(props: { readonly className: string; readonly children: Reac
       {props.children}
     </span>
   );
+  return props.tooltip ? <SharedTooltipTrigger label={props.tooltip} render={pill} /> : pill;
 }
 
 function SummaryPills(props: {

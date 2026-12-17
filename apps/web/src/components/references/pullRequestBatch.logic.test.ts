@@ -199,7 +199,13 @@ describe("summarizePullRequests & buildPullRequestBatchPlan", () => {
       ],
       [
         pullRequestKey("acme/app", 2),
-        makeChip({ checks: { total: 5, done: 3, failed: 0 }, draft: true }),
+        // GitHub says approved, but lgtm still waits on a second owner team.
+        makeChip({
+          checks: { total: 5, done: 3, failed: 0 },
+          draft: true,
+          reviewDecision: "APPROVED",
+          approvals: { met: 1, total: 2, missing: ["@acme/design"] },
+        }),
       ],
       [
         pullRequestKey("acme/app", 3),

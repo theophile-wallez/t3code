@@ -17,6 +17,17 @@ export function BuildkiteGlyph() {
   );
 }
 
+/** Fills the approved share of a partly approved PR's pill, behind its `relative` label. */
+export function ApprovalFill(props: { readonly met: number; readonly total: number }) {
+  return (
+    <span
+      aria-hidden
+      className="absolute inset-y-0 start-0 bg-success/15 dark:bg-success/22"
+      style={{ width: `${(props.met / props.total) * 100}%` }}
+    />
+  );
+}
+
 /** A ring that fills as checks finish: amber while running, red once one fails, green when done. */
 export function CheckRing(props: {
   readonly chip: PullRequestChipData | null;
