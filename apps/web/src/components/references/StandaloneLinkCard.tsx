@@ -19,13 +19,15 @@ import { sourceControlIcon } from "../../sourceControlPresentation";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { LinearIcon } from "../Icons";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Skeleton } from "../ui/skeleton";
 import { buildPrExpandedImagePreview, usePhasePulseClassName } from "./PullRequestVisualCard";
 import { openOutside, useReferenceImageExpand, type ReferenceThread } from "./ReferenceCards";
 import { pullRequestChipLabel, ReferenceHoverCard, SlackGlyph } from "./ReferenceChips";
 import { BuildkiteBuildStatus } from "./BuildkiteBuildStatus";
-import { BuildkiteGlyph, CheckRing, LinearStatusIcon } from "./ReferenceIcons";
+import { ApprovalFill, BuildkiteGlyph, CheckRing, LinearStatusIcon } from "./ReferenceIcons";
 import {
+  pullRequestReview,
   useLinearIssue,
   usePullRequestChipState,
   usePullRequestMedia,
@@ -181,9 +183,10 @@ function HoverExternalIcon() {
 
 function CardPill(props: {
   readonly className?: string | undefined;
+  readonly tooltip?: string | undefined;
   readonly children: ReactNode;
 }) {
-  return (
+  const pill = (
     <span
       className={cn(
         "inline-flex h-4.5 shrink-0 items-center gap-1 rounded-full bg-foreground/6 px-1.5 text-3xs leading-none font-medium whitespace-nowrap text-muted-foreground",
@@ -193,6 +196,7 @@ function CardPill(props: {
       {props.children}
     </span>
   );
+  return props.tooltip ? <SharedTooltipTrigger label={props.tooltip} render={pill} /> : pill;
 }
 
 function SlackStandaloneCard(props: {
@@ -431,6 +435,7 @@ function PullRequestStatusBadges(props: {
     return <CardPill>Closed</CardPill>;
   }
   const { total, done, failed } = chip.checks;
+  const review = pullRequestReview(chip);
   return (
     <>
       {chip.draft ? <CardPill>Draft</CardPill> : null}
@@ -440,12 +445,22 @@ function PullRequestStatusBadges(props: {
           Conflict
         </CardPill>
       ) : null}
-      {isOpen && chip.reviewDecision === "APPROVED" ? (
+      {review?.kind === "approved" ? (
         <CardPill className="bg-success/10 text-success-foreground dark:bg-success/18">
           <CheckIcon aria-hidden className="size-2.5" />
           Approved
         </CardPill>
-      ) : isOpen && chip.reviewDecision === "CHANGES_REQUESTED" ? (
+      ) : review?.kind === "partial" ? (
+        <CardPill
+          className="relative overflow-hidden tabular-nums text-success-foreground"
+          tooltip={review.hint}
+        >
+          <ApprovalFill met={review.met} total={review.total} />
+          <span className="relative">
+            {review.met}/{review.total} approved
+          </span>
+        </CardPill>
+      ) : review?.kind === "changes" ? (
         <CardPill className="bg-destructive/10 text-destructive-foreground dark:bg-destructive/18">
           Changes
         </CardPill>

@@ -64,6 +64,8 @@ export interface PullRequestView {
   readonly queuePosition?: number | null;
   readonly unresolvedThreads?: number;
   readonly requestedReviewers?: ReadonlyArray<string>;
+  /** The latest `lgtm` check run's summary on the head commit; only chip reads ask for it. */
+  readonly lgtmSummary?: string | null;
   readonly author: { readonly login: string; readonly bot?: boolean } | null;
   readonly statusCheckRollup: ReadonlyArray<{
     readonly __typename?: string;
@@ -142,6 +144,44 @@ function checkDone(check: Check) {
     : check.status === "COMPLETED";
 }
 
+export interface PullRequestApprovals {
+  readonly met: number;
+  readonly total: number;
+  /** One entry per unmet requirement: its owner teams, joined with "or". */
+  readonly missing: ReadonlyArray<string>;
+}
+
+/**
+ * Counts the code-owner requirements the `lgtm` check reports as met. GitHub's reviewDecision
+ * says APPROVED once any owner approves, while lgtm still waits on the other teams. Each
+ * top-level line is one requirement (`- ✅ N files: any of @a, @b (ok: …)`); identical team
+ * sets count once. Null when the summary lists none, so callers fall back to reviewDecision.
+ */
+export function parseLgtmApprovals(
+  summary: string | null | undefined,
+): PullRequestApprovals | null {
+  if (!summary) return null;
+  const groups = new Map<string, { readonly teams: string; met: boolean }>();
+  for (const line of summary.split("\n")) {
+    if (!/^- \S+ \d+ files?:/u.test(line)) continue;
+    const match = /^- (\S+) \d+ files?: any of ([^()]+?)(?: \(.*\))?\s*$/u.exec(line);
+    // A requirement in a shape we don't know would skew the count: show none instead.
+    if (!match) return null;
+    const teams = match[2]!
+      .split(",")
+      .map((team) => team.trim())
+      .filter(Boolean);
+    if (teams.length === 0) continue;
+    const key = teams.toSorted().join(",");
+    const group = groups.get(key) ?? { teams: teams.join(" or "), met: true };
+    group.met &&= match[1] === "✅";
+    groups.set(key, group);
+  }
+  if (groups.size === 0) return null;
+  const missing = [...groups.values()].filter((group) => !group.met).map((group) => group.teams);
+  return { met: groups.size - missing.length, total: groups.size, missing };
+}
+
 /** What a PR chip in the chat shows: its title, where it stands, and how far its checks got. */
 export function pullRequestSummary(view: PullRequestView) {
   const checks = currentChecks(view);
@@ -166,6 +206,7 @@ export function pullRequestSummary(view: PullRequestView) {
     head: view.head ?? null,
     base: view.base ?? null,
     reviewDecision: view.reviewDecision ?? null,
+    approvals: parseLgtmApprovals(view.lgtmSummary),
     mergeable: view.mergeable ?? null,
     queuePosition: view.queuePosition ?? null,
     unresolvedThreads: view.unresolvedThreads ?? 0,
@@ -311,7 +352,12 @@ async function writeWatch(watch: DotWatch) {
   await NodeFSP.rename(temp, file);
 }
 
-const PULL_REQUEST_FIELDS = `fragment PullRequestFields on PullRequest {
+/** Only the chips ask for it: the summary lists every owned file, too heavy for the pump. */
+const LGTM_FIELDS = `lgtm: checkSuites(last: 5, filterBy: { checkName: "lgtm" }) { nodes {
+    checkRuns(last: 1, filterBy: { checkName: "lgtm" }) { nodes { summary } }
+  } }`;
+
+const pullRequestFields = (approvals: boolean) => `fragment PullRequestFields on PullRequest {
   title
   isDraft
   state
@@ -331,7 +377,7 @@ const PULL_REQUEST_FIELDS = `fragment PullRequestFields on PullRequest {
   author { login __typename }
   reviews(last: 50) { nodes { author { login __typename } state submittedAt } }
   comments(last: 50) { nodes { author { login __typename } createdAt } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+  commits(last: 1) { nodes { commit { ${approvals ? LGTM_FIELDS : ""} statusCheckRollup { contexts(first: 100) { nodes {
     __typename
     ... on CheckRun { name status conclusion detailsUrl }
     ... on StatusContext { context state targetUrl }
@@ -430,7 +476,7 @@ export interface PullRequestRef {
 const refKey = (ref: PullRequestRef) => `${ref.repo}#${ref.number}`;
 
 /** One query for many PRs, each under its own alias. Repo names are validated by `sanitize`. */
-export function pullRequestsQuery(refs: ReadonlyArray<PullRequestRef>) {
+export function pullRequestsQuery(refs: ReadonlyArray<PullRequestRef>, approvals = false) {
   const aliases = refs.map((ref, index) => {
     const [owner, name] = ref.repo.split("/");
     if (!/^[\w.-]+$/.test(owner ?? "") || !/^[\w.-]+$/.test(name ?? "")) {
@@ -439,19 +485,20 @@ export function pullRequestsQuery(refs: ReadonlyArray<PullRequestRef>) {
     if (!Number.isInteger(ref.number)) throw new Error(`Bad pull request number ${ref.number}`);
     return `pr${index}: repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${ref.number}) { ...PullRequestFields } }`;
   });
-  return `query {\n  ${RATE_LIMIT_FIELDS}\n  ${aliases.join("\n  ")}\n}\n${PULL_REQUEST_FIELDS}`;
+  return `query {\n  ${RATE_LIMIT_FIELDS}\n  ${aliases.join("\n  ")}\n}\n${pullRequestFields(approvals)}`;
 }
 
 /** Reads every PR in as few queries as possible; a PR GitHub can't find maps to an error. */
 export async function readPullRequests(
   refs: ReadonlyArray<PullRequestRef>,
+  approvals = false,
 ): Promise<Map<string, PullRequestView | Error>> {
   const unique = [...new Map(refs.map((ref) => [refKey(ref), ref])).values()];
   const views = new Map<string, PullRequestView | Error>();
   for (let start = 0; start < unique.length; start += PULL_REQUESTS_PER_QUERY) {
     const chunk = unique.slice(start, start + PULL_REQUESTS_PER_QUERY);
     const data = await githubGraphql<Record<string, { pullRequest: unknown } | null>>(
-      pullRequestsQuery(chunk),
+      pullRequestsQuery(chunk, approvals),
     );
     chunk.forEach((ref, index) => {
       const pr = data[`pr${index}`]?.pullRequest;
@@ -471,7 +518,7 @@ const person = (author: GraphAuthor | null) =>
 
 /** One PR, for the chat's chips: unlike `gh pr view`, it says which authors are bots. */
 export async function readPullRequest(repo: string, number: number): Promise<PullRequestView> {
-  const view = (await readPullRequests([{ repo, number }])).get(`${repo}#${number}`);
+  const view = (await readPullRequests([{ repo, number }], true)).get(`${repo}#${number}`);
   if (!view || view instanceof Error) throw view ?? new Error(`${repo}#${number} not found`);
   return view;
 }
@@ -499,6 +546,12 @@ function toView(pr: any): PullRequestView {
       },
     ),
     author: person(pr.author),
+    lgtmSummary:
+      (pr.commits.nodes[0]?.commit.lgtm?.nodes ?? [])
+        .flatMap((suite: { checkRuns: { nodes: Array<{ summary: string | null }> } }) =>
+          suite.checkRuns.nodes.map((checkRun) => checkRun.summary),
+        )
+        .findLast((summary: string | null) => Boolean(summary)) ?? null,
     statusCheckRollup:
       pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? ([] as Array<never>),
     reviews: pr.reviews.nodes.map(
