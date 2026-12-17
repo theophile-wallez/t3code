@@ -14,6 +14,13 @@ export function connectorsConfigured(): boolean {
   return readForkConfig().connectors.gatewayUrl.length > 0;
 }
 
+/** The body, or the gateway's `proxy-status` details when the body is empty. */
+async function failureDetail(response: Response) {
+  const body = (await response.text().catch(() => "")).trim().slice(0, 200);
+  if (body) return body;
+  return /details="([^"]*)"/.exec(response.headers.get("proxy-status") ?? "")?.[1] ?? "";
+}
+
 /** Opens one MCP session on a connector; the returned `call` runs a tool and parses its JSON. */
 export async function openConnectorSession(connector: "slack" | "linear" | "google_calendar") {
   const { gatewayUrl, headersHelper } = readForkConfig().connectors;
@@ -53,7 +60,7 @@ export async function openConnectorSession(connector: "slack" | "linear" | "goog
     },
   });
   if (!init.ok) {
-    const detail = (await init.text().catch(() => "")).trim().slice(0, 200);
+    const detail = await failureDetail(init);
     throw new Error(
       `${connector} gateway answered ${init.status} on initialize${detail ? `: ${detail}` : ""}`,
     );
@@ -70,7 +77,7 @@ export async function openConnectorSession(connector: "slack" | "linear" | "goog
       session,
     );
     if (!response.ok) {
-      const detail = (await response.text().catch(() => "")).trim().slice(0, 200);
+      const detail = await failureDetail(response);
       throw new Error(
         `${connector} gateway answered ${response.status} on ${name}${detail ? `: ${detail}` : ""}`,
       );
