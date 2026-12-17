@@ -12,7 +12,7 @@ import {
   type ServerProviderSkill,
 } from "@t3tools/contracts";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -1365,10 +1365,11 @@ function DotFindHarness(props: {
     container: scrollContainer,
     bottomInset: composerInset,
   });
+  const findStepRef = useRef<((delta: 1 | -1) => void) | null>(null);
   return (
     <ReferenceThreadContext value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}>
       <div className="relative flex h-[320px] w-[640px] flex-col overflow-hidden bg-background">
-        <ThreadFindBar {...find.barProps} />
+        <ThreadFindBar {...find.barProps} stepRef={findStepRef} />
         <DotConversationScroll
           composerInset={composerInset}
           containerRef={setScrollContainer}

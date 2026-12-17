@@ -1,6 +1,7 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { workingDurationShownMs } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
@@ -8,9 +9,11 @@ import * as DateTime from "effect/DateTime";
 import { useSyncExternalStore } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useClientSettings } from "../../hooks/useSettings";
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { cn } from "../../lib/utils";
 import { useProject, useQuietThreadProjection, useQuietThreadShells } from "../../state/entities";
+import { useProjectIconFallbacks } from "../../state/projects";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ThreadChipHoverCard } from "../ThreadChipHoverCard";
 import { ThreadHoverCardTrigger } from "../ThreadHoverCard";
@@ -114,6 +117,10 @@ function WorkerPill(props: { readonly worker: LiveWorker<ShellLiveWorkerCandidat
   const { worker } = props;
   const { shell } = worker.candidate;
   const project = useProject(scopeProjectRef(shell.environmentId, shell.projectId));
+  const iconFallbacks = useProjectIconFallbacks(
+    project,
+    useClientSettings(selectProjectGroupingSettings),
+  );
   const ref = scopeThreadRef(shell.environmentId, shell.id);
   const routeParams = buildThreadRouteParams(resolveThreadOpenRoute(ref, shell, false));
 
@@ -127,6 +134,7 @@ function WorkerPill(props: { readonly worker: LiveWorker<ShellLiveWorkerCandidat
             threadRef={ref}
             title={worker.title}
             project={project}
+            iconFallbacks={iconFallbacks}
             unreadable={false}
           />
         }

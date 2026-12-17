@@ -210,8 +210,7 @@ export function useDotFind(input: {
       onQueryChange: (nextQuery: string) => {
         setThreadFindQuery(threadKey, nextQuery);
       },
-      onNext: () => step(1),
-      onPrevious: () => step(-1),
+      onStep: step,
       onClose: () => {
         closeThreadFindIn(threadKey);
       },

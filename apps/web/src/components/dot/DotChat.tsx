@@ -23,7 +23,7 @@ import {
   SearchIcon,
   SettingsIcon,
 } from "lucide-react";
-import { type CSSProperties, useContext, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type Ref, useContext, useEffect, useRef, useState } from "react";
 
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
@@ -422,11 +422,13 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   const conversation = (
     composerInset: number,
     context: Omit<MessageBodyState, "openPullRequest">,
+    findStepRef: Ref<(delta: 1 | -1) => void>,
   ) => (
     <MessageBodyContext value={{ ...context, openPullRequest }}>
       <DotSkillsContext value={context.skills}>
         <DotConversationArea
           composerInset={composerInset}
+          findStepRef={findStepRef}
           dot={dot}
           threadRef={threadRef}
           liveWorkersEnabled={liveWorkersEnabled}
@@ -652,39 +654,43 @@ export function useDotHistoryAutoLoad(input: {
   };
 }
 
-export function DotHistoryControl(props: {
+export function DotHistoryControl({
+  history,
+  sentinelRef,
+  onLoadEarlier,
+}: {
   readonly history: ThreadHistoryMeta;
   readonly sentinelRef?: ((node: HTMLDivElement | null) => void) | undefined;
   readonly onLoadEarlier: () => void;
 }) {
   const messages = useMessages();
-  if (!shouldShowLoadEarlierControl(props.history)) return null;
+  if (!shouldShowLoadEarlierControl(history)) return null;
   return (
     <div data-slot="dot-history-control" className="flex flex-col gap-1.5 pb-2">
       <div
-        ref={props.sentinelRef}
+        ref={sentinelRef}
         aria-hidden="true"
         data-slot="dot-history-sentinel"
         className="h-px w-full shrink-0"
       />
-      {props.history.hasMoreHistory ? (
+      {history.hasMoreHistory ? (
         <button
           type="button"
-          disabled={props.history.loading}
+          disabled={history.loading}
           aria-label="Load earlier messages"
-          onClick={props.onLoadEarlier}
+          onClick={onLoadEarlier}
           className="flex w-full cursor-pointer items-center gap-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
         >
           <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
           <span className="shrink-0">
-            {props.history.loading ? "Loading earlier messages…" : "Load earlier messages"}
+            {history.loading ? "Loading earlier messages…" : "Load earlier messages"}
           </span>
           <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
         </button>
       ) : null}
-      {props.history.error !== null ? (
+      {history.error !== null ? (
         <p role="status" className="wrap-anywhere text-center text-xs text-muted-foreground">
-          {threadErrorText(props.history.error, messages)}
+          {threadErrorText(history.error, messages)}
         </p>
       ) : null}
     </div>
@@ -693,6 +699,7 @@ export function DotHistoryControl(props: {
 
 function DotConversationArea(props: {
   readonly composerInset: number;
+  readonly findStepRef: Ref<(delta: 1 | -1) => void>;
   readonly dot: DotIdentity;
   readonly threadRef: ReturnType<typeof scopeThreadRef>;
   readonly liveWorkersEnabled: boolean;
@@ -756,6 +763,7 @@ function DotConversationArea(props: {
     <>
       <ThreadFindBar
         {...find.barProps}
+        stepRef={props.findStepRef}
         onClose={() => {
           find.barProps.onClose();
           props.onFocusComposer();
