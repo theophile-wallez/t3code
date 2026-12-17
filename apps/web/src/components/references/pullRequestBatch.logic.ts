@@ -1,6 +1,7 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
 import {
   pullRequestPhase,
+  pullRequestReview,
   type PullRequestChipData,
   type PullRequestPhase,
 } from "./referenceHooks";
@@ -319,8 +320,9 @@ export function summarizePullRequests(
 
     if (chip?.state === "OPEN") {
       if (chip.mergeable === "CONFLICTING") conflicts += 1;
-      if (chip.reviewDecision === "CHANGES_REQUESTED") changesRequested += 1;
-      else if (chip.reviewDecision === "APPROVED") approved += 1;
+      const review = pullRequestReview(chip)?.kind;
+      if (review === "changes") changesRequested += 1;
+      else if (review === "approved") approved += 1;
       if (chip.draft) draft += 1;
     }
   }

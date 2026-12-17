@@ -26,6 +26,12 @@ export interface PullRequestChipData {
   readonly head?: string | null;
   readonly base?: string | null;
   readonly reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
+  /** Code-owner requirements met per the `lgtm` check; absent when it can't be read. */
+  readonly approvals?: {
+    readonly met: number;
+    readonly total: number;
+    readonly missing: ReadonlyArray<string>;
+  } | null;
   readonly mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
   readonly queuePosition?: number | null;
   readonly unresolvedThreads?: number;
@@ -83,6 +89,38 @@ export interface PullRequestMediaData {
   readonly number: number;
   readonly images: ReadonlyArray<PullRequestMediaImageData>;
   readonly totalImages: number;
+}
+
+export type PullRequestReview =
+  | { readonly kind: "approved" }
+  | {
+      readonly kind: "partial";
+      readonly met: number;
+      readonly total: number;
+      readonly hint: string;
+    }
+  | { readonly kind: "changes" }
+  | { readonly kind: "review"; readonly hint: string | null }
+  | null;
+
+/**
+ * An open PR's review state. The `lgtm` check decides approval: GitHub says APPROVED once any
+ * owner approves, even while another owner team still has to. Without lgtm, reviewDecision.
+ */
+export function pullRequestReview(chip: PullRequestChipData | null): PullRequestReview {
+  if (chip?.state !== "OPEN") return null;
+  if (chip.reviewDecision === "CHANGES_REQUESTED") return { kind: "changes" };
+  const approvals = chip.approvals;
+  if (approvals && approvals.total > 0) {
+    if (approvals.met >= approvals.total) return { kind: "approved" };
+    const hint = `Waiting on ${approvals.missing.join(", ")}`;
+    return approvals.met > 0
+      ? { kind: "partial", met: approvals.met, total: approvals.total, hint }
+      : { kind: "review", hint };
+  }
+  if (chip.reviewDecision === "APPROVED") return { kind: "approved" };
+  if (chip.reviewDecision === "REVIEW_REQUIRED") return { kind: "review", hint: null };
+  return null;
 }
 
 export type PullRequestPhase = "loading" | "running" | "failing" | "passed" | "merged" | "closed";
