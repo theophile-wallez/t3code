@@ -17,6 +17,7 @@ const MINE_FRESH_MS = 2 * 60_000;
 /** The board keeps finished issues this long, then lets them go. */
 const BOARD_DONE_DAYS = 7;
 const FRESH_MS = 5 * 60_000;
+const UNREACHABLE_RETRY_MS = 30_000;
 const PARALLEL = 6;
 const ISSUE_KEY = /^[A-Z][A-Z0-9]{1,9}-\d{1,6}$/;
 
@@ -37,12 +38,68 @@ interface LinearIssue {
   readonly pullRequests: ReadonlyArray<string>;
 }
 
-type Held = { readonly at: number; readonly issue: Promise<LinearIssue | null> };
+/** What one key resolved to: the issue, no such issue, or why Linear couldn't be asked. */
+type Outcome =
+  | { readonly issue: LinearIssue }
+  | { readonly missing: true }
+  | { readonly unreachable: string };
+type Held = { readonly at: number; readonly outcome: Promise<Outcome> };
+
+/** Linear's MCP answers an unknown key with "Could not find referenced Issue." */
+function isMissingIssue(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /could not find|not found|entity_not_found|"status":\s*404/i.test(message);
+}
+
+/** A few words on why Linear couldn't be read, for the hover card. */
+export function linearUnreachableReason(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/connector_connection_unavailable/.test(message)) return "Linear isn't connected (401)";
+  const status = /answered (\d{3})/.exec(message)?.[1];
+  if (status === "401" || status === "403") return `Linear refused access (${status})`;
+  if (status) return `Linear answered ${status}`;
+  if (/headersHelper/.test(message)) return "No connectors credential";
+  if (/not configured/.test(message)) return "Linear isn't configured";
+  if (/fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|network/i.test(message)) return "Network error";
+  return message.slice(0, 80);
+}
+
+function toLinearIssue(issue: Record<string, unknown>, id: string, workspaceSlug: string) {
+  const milestone = issue.projectMilestone as { name?: string } | null | undefined;
+  const priority = issue.priority as { value?: number; name?: string } | null;
+  const attachments = (issue.attachments ?? []) as Array<{ url?: string }>;
+  const description = typeof issue.description === "string" ? issue.description : "";
+  const fallbackUrl = workspaceSlug
+    ? `https://linear.app/${workspaceSlug}/issue/${id}`
+    : `https://linear.app/issue/${id}`;
+  return {
+    id: String(issue.id),
+    title: String(issue.title ?? ""),
+    url: String(issue.url ?? fallbackUrl),
+    status: String(issue.status ?? ""),
+    statusType: String(issue.statusType ?? ""),
+    project: typeof issue.project === "string" ? issue.project : null,
+    milestone: milestone?.name ?? null,
+    assignee: typeof issue.assignee === "string" ? issue.assignee : null,
+    priority: priority?.value ? (priority.name ?? null) : null,
+    labels: Array.isArray(issue.labels) ? issue.labels.map(String).slice(0, 6) : [],
+    description: description.trim() ? description.trim().slice(0, 400) : null,
+    branch: typeof issue.gitBranchName === "string" ? issue.gitBranchName : null,
+    pullRequests: attachments
+      .map((attachment) => attachment.url ?? "")
+      .filter((url) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/.test(url))
+      .slice(0, 6),
+  } satisfies LinearIssue;
+}
 
 export function forkLinearIssuesPlugin(): Plugin {
   const held = new Map<string, Held>();
   const readIssues = async (ids: ReadonlyArray<string>) => {
-    if (!connectorsConfigured() || ids.length === 0) return {};
+    if (ids.length === 0) return { issues: {} };
+    if (!connectorsConfigured()) {
+      const reason = linearUnreachableReason("Linear is not configured");
+      return { issues: {}, unreachable: Object.fromEntries(ids.map((id) => [id, reason])) };
+    }
     const stale = ids.filter((id) => {
       const entry = held.get(id);
       return !entry || Date.now() - entry.at > FRESH_MS;
@@ -51,14 +108,30 @@ export function forkLinearIssuesPlugin(): Plugin {
       const workspaceSlug = readForkConfig().linear.workspaceSlug;
       const session = openConnectorSession("linear");
       const queue = [...stale];
-      const settled = new Map<string, (issue: LinearIssue | null) => void>();
+      const settled = new Map<string, (outcome: Outcome) => void>();
       for (const id of stale) {
-        const previous = held.get(id)?.issue;
-        const issue = new Promise<LinearIssue | null>((resolve) => settled.set(id, resolve));
-        // A failed refresh keeps showing what was read before.
-        held.set(id, {
+        const previous = held.get(id)?.outcome;
+        const outcome = new Promise<Outcome>((resolve) => settled.set(id, resolve));
+        const entry: Held = {
           at: Date.now(),
-          issue: previous ? issue.then((next) => next ?? previous) : issue,
+          // A failed refresh keeps showing the issue read before.
+          outcome: previous
+            ? outcome.then(async (next) => {
+                if ("issue" in next) return next;
+                const before = await previous;
+                return "issue" in before ? before : next;
+              })
+            : outcome,
+        };
+        held.set(id, entry);
+        // Settled, the entry drops its link to the previous read. After an unreachable Linear it
+        // retries soon instead of waiting out the usual freshness.
+        void entry.outcome.then((next) => {
+          if (held.get(id) !== entry) return;
+          held.set(id, {
+            at: "unreachable" in next ? Date.now() - FRESH_MS + UNREACHABLE_RETRY_MS : entry.at,
+            outcome: Promise.resolve(next),
+          });
         });
       }
       const worker = async () => {
@@ -67,48 +140,31 @@ export function forkLinearIssuesPlugin(): Plugin {
           try {
             const call = await session;
             const issue = (await call("get_issue", { id })) as Record<string, unknown>;
-            const milestone = issue.projectMilestone as { name?: string } | null | undefined;
-            const priority = issue.priority as { value?: number; name?: string } | null;
-            const attachments = (issue.attachments ?? []) as Array<{ url?: string }>;
-            const description = typeof issue.description === "string" ? issue.description : "";
-            const fallbackUrl = workspaceSlug
-              ? `https://linear.app/${workspaceSlug}/issue/${id}`
-              : `https://linear.app/issue/${id}`;
-            resolve({
-              id: String(issue.id),
-              title: String(issue.title ?? ""),
-              url: String(issue.url ?? fallbackUrl),
-              status: String(issue.status ?? ""),
-              statusType: String(issue.statusType ?? ""),
-              project: typeof issue.project === "string" ? issue.project : null,
-              milestone: milestone?.name ?? null,
-              assignee: typeof issue.assignee === "string" ? issue.assignee : null,
-              priority: priority?.value ? (priority.name ?? null) : null,
-              labels: Array.isArray(issue.labels) ? issue.labels.map(String).slice(0, 6) : [],
-              description: description.trim() ? description.trim().slice(0, 400) : null,
-              branch: typeof issue.gitBranchName === "string" ? issue.gitBranchName : null,
-              pullRequests: attachments
-                .map((attachment) => attachment.url ?? "")
-                .filter((url) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/.test(url))
-                .slice(0, 6),
-            });
+            resolve({ issue: toLinearIssue(issue, id, workspaceSlug) });
             reportIntegration("Linear", null);
           } catch (error) {
-            // A key that isn't a Linear issue (e.g. a team key in another workspace) fails alone;
-            // only a failed session means Linear itself is down.
-            if (!(await session.then(() => true).catch(() => false))) {
+            // A key that isn't a Linear issue (e.g. a team key in another workspace) fails alone.
+            if (isMissingIssue(error)) {
+              resolve({ missing: true });
+            } else {
               reportIntegration("Linear", error);
+              resolve({ unreachable: linearUnreachableReason(error) });
             }
-            resolve(null);
           }
         }
       };
       void Promise.all(Array.from({ length: Math.min(PARALLEL, stale.length) }, worker));
     }
-    const entries = await Promise.all(
-      ids.map(async (id) => [id, await held.get(id)!.issue] as const),
+    const outcomes = await Promise.all(
+      ids.map(async (id) => [id, await held.get(id)!.outcome] as const),
     );
-    return Object.fromEntries(entries.filter(([, issue]) => issue !== null));
+    const issues: Record<string, LinearIssue> = {};
+    const unreachable: Record<string, string> = {};
+    for (const [id, outcome] of outcomes) {
+      if ("issue" in outcome) issues[id] = outcome.issue;
+      else if ("unreachable" in outcome) unreachable[id] = outcome.unreachable;
+    }
+    return Object.keys(unreachable).length > 0 ? { issues, unreachable } : { issues };
   };
   const statuses = new Map<string, Promise<unknown>>();
   // My open issues, for the composer's issue-key autocomplete; with `?board`, also the ones done
@@ -251,10 +307,10 @@ export function forkLinearIssuesPlugin(): Plugin {
         const ids = [
           ...new Set((query.get("ids") ?? "").split(",").filter((id) => ISSUE_KEY.test(id))),
         ].slice(0, 100);
-        void readIssues(ids).then((issues) => {
+        void readIssues(ids).then((answer) => {
           response.setHeader("content-type", "application/json");
           response.setHeader("cache-control", "no-store");
-          response.end(JSON.stringify({ issues }));
+          response.end(JSON.stringify(answer));
         });
       });
     },
