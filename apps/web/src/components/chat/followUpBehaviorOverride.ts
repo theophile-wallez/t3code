@@ -1,4 +1,6 @@
+import type { ComposerContextRecord } from "@t3tools/contracts";
 import { createContext } from "react";
+import type { ComposerContextReference } from "../../lib/composerContextReferences";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 /** Fork: a chat that answers follow-ups its own way, whatever the global setting says. */
@@ -15,3 +17,14 @@ export interface ForkComposerReply {
 }
 
 export const ForkComposerReplyContext = createContext<ForkComposerReply | null>(null);
+
+/** Fork: context a custom chat view (Pip) rides on the next message I send, as a chip. */
+export interface ForkComposerAttachedContext {
+  readonly reference: ComposerContextReference;
+  readonly record: ComposerContextRecord;
+}
+
+/** Read once per send; `null` attaches nothing. */
+export const ForkComposerAttachedContextContext = createContext<
+  (() => ForkComposerAttachedContext | null) | null
+>(null);

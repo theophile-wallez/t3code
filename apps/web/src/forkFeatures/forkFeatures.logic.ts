@@ -54,6 +54,22 @@ export const FORK_FEATURES = [
     description: "Answer one of Pip's messages, Messenger style.",
   },
   {
+    id: "pipQuoteSelection",
+    group: "pip",
+    parent: "pip",
+    title: "Quote part of a message",
+    description:
+      "Select text in one of Pip's messages and cite it: Pip gets that exact excerpt with your reply.",
+  },
+  {
+    id: "pipReactToMessages",
+    group: "pip",
+    parent: "pip",
+    title: "React to Pip's messages",
+    description:
+      "Put an emoji on any of Pip's messages. Pip sees your reactions with your next message.",
+  },
+  {
     id: "pipDrafts",
     group: "pip",
     parent: "pip",
