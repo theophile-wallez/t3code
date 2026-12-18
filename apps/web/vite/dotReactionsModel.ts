@@ -7,8 +7,9 @@ export const MAX_REACTION_ENTRIES = 200;
 const MAX_EMOJI_UTF16 = 16;
 const CLOCK_SKEW_FALLBACK_MS = 5_000;
 
-export const EXPLICIT_MESSAGE_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
-export const REACTION_KEY = /^(?:@latest:\d{1,16}(?:_\d{1,6})?|[A-Za-z0-9_.:-]{1,128})$/;
+// Pi's message ids percent-encode their turn ids and run past 300 characters.
+export const EXPLICIT_MESSAGE_ID = /^[A-Za-z0-9_.:%-]{1,512}$/;
+export const REACTION_KEY = /^(?:@latest:\d{1,16}(?:_\d{1,6})?|[A-Za-z0-9_.:%-]{1,512})$/;
 
 const EMOJI_PATTERN = /\p{Extended_Pictographic}|\u{20E3}|^[\u{1F1E6}-\u{1F1FF}]{2}$/u;
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
