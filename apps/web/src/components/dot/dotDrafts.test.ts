@@ -19,9 +19,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { desktopFrontendPlugin } from "../../../vite/desktopFrontend";
 import { draftLink, parseDraft, type DotDraft } from "../../../vite/dotDraftsModel";
 import {
+  ComposerContextId,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
+import {
   LATEST_REACTION_PREFIX,
   parseReactionsStore,
   resolveDotReactions,
+  resolveYourReactions,
   validateReactionEmoji,
 } from "../../../vite/dotReactionsModel";
 import { forkDesktopActionsPlugin, resolveRequestOrigin } from "../../../vite/forkDesktopActions";
@@ -33,6 +45,7 @@ import {
   restoreDraft,
   saveDraftBody,
   sendDraft,
+  setYourReaction,
   settleInterrupted,
   slackPermalink,
   writeDraft,
@@ -43,7 +56,8 @@ import {
   resetForkOriginCacheForTest,
   resolveForkPostUrl,
 } from "../../forkFeatures/forkPost";
-import type { DotChatItem } from "./dot.logic";
+import { dotSelectionReply, splitReply, type DotChatItem } from "./dot.logic";
+import { pipReactionsContext } from "./dotReactionContext";
 import {
   draftBodyPreview,
   isDraftCollapsedByDefault,
@@ -492,6 +506,20 @@ describe("the dot's pip MCP server", () => {
     expect(tombstones).toHaveLength(1);
   });
 
+  it("keeps my reactions on Pip's messages when Pip reacts to mine", async () => {
+    const reactionsFile = NodePath.join(dir, "reactions.json");
+    await setYourReaction(
+      reactionsFile,
+      { messageId: "pip-msg", emoji: "❤️", threadId: "thread-pip" },
+      1_700_000_000_000,
+    );
+    const answers = await talk([call(1, "react_message", { emoji: "👀", messageId: "msg-1" })]);
+    expect(answers[0]?.result.isError).toBeUndefined();
+    const saved = await readReactions(reactionsFile);
+    expect(saved["pip-msg"]).toMatchObject({ emoji: "❤️", by: "you" });
+    expect(saved["msg-1"]).toMatchObject({ emoji: "👀", by: "dot" });
+  });
+
   it("refuses react_message when pipMessageAcks is switched off", async () => {
     await NodeFSP.writeFile(
       NodePath.join(dir, "features.json"),
@@ -557,6 +585,161 @@ describe("dot reactions model", () => {
       "thread-pip",
     );
     expect(explicit.get("r1:you")?.emoji).toBe("✅");
+  });
+
+  it("round-trips my reaction on a Pip message through reactions.json: set, switch, remove", async () => {
+    const file = NodePath.join(dir, "reactions.json");
+    await NodeFSP.writeFile(
+      file,
+      JSON.stringify({ u1: { messageId: "u1", emoji: "👀", updatedAt: 1_000, threadId: "t" } }),
+    );
+    const items = [
+      { kind: "you", id: "r1:you", messageId: "u1", at: 500 },
+      { kind: "dot", id: "r1:dot", at: 900, response: { messageId: "a1" } },
+    ];
+
+    await setYourReaction(file, { messageId: "a1", emoji: "👍", threadId: "t" }, 2_000);
+    let saved = await readReactions(file);
+    expect(saved.a1).toEqual({
+      messageId: "a1",
+      emoji: "👍",
+      updatedAt: 2_000,
+      threadId: "t",
+      by: "you",
+    });
+    expect(resolveYourReactions(items, saved, "t").get("r1:dot")?.emoji).toBe("👍");
+    // Mine never lands on my own bubble as if Pip had reacted; Pip's stays on mine.
+    const pips = resolveDotReactions(items, saved, "t");
+    expect([...pips.entries()].map(([id, r]) => [id, r.emoji])).toEqual([["r1:you", "👀"]]);
+
+    await setYourReaction(file, { messageId: "a1", emoji: "🎉", threadId: "t" }, 3_000);
+    saved = await readReactions(file);
+    expect(saved.a1?.emoji).toBe("🎉");
+
+    await setYourReaction(file, { messageId: "a1", emoji: "", threadId: "t" }, 4_000);
+    saved = await readReactions(file);
+    expect(saved.a1).toBeUndefined();
+    expect(saved.u1?.emoji).toBe("👀");
+    expect(resolveYourReactions(items, saved, "t").size).toBe(0);
+
+    await expect(
+      setYourReaction(file, { messageId: "../escape", emoji: "👍", threadId: "t" }, 5_000),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      setYourReaction(
+        file,
+        { messageId: `${LATEST_REACTION_PREFIX}9`, emoji: "👍", threadId: "t" },
+        5_000,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      setYourReaction(file, { messageId: "a1", emoji: "ok", threadId: "t" }, 5_000),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe("what Pip learns from my reactions and quotes", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  const threadId = ThreadId.make("thread-pip");
+  const dotItem = (id: string, at: number, messageId: string, text: string): DotChatItem => ({
+    kind: "dot",
+    id,
+    at,
+    level: "chat",
+    bubbles: [text],
+    more: null,
+    source: null,
+    session: null,
+    response: { messageId, itemId: TurnItemId.make(`item-${messageId}`), text },
+  });
+  const items: ReadonlyArray<DotChatItem> = [
+    dotItem("r0:dot", 500, "a0", "Morning."),
+    { kind: "you", id: "r1:you", messageId: "u1", at: 1_000, text: "hi", attachments: [] },
+    dotItem("r1:dot", 1_500, "a1", "Shipped #42.\n\nAll checks are green."),
+    dotItem("r2:dot", 1_600, "a2", "Next up: the flaky test."),
+  ];
+  const reaction = (messageId: string, emoji: string, updatedAt: number) => ({
+    messageId,
+    emoji,
+    updatedAt,
+    threadId,
+    by: "you" as const,
+  });
+
+  it("carries only my reactions since my last message, with the item to reread, in t3_context", () => {
+    const context = pipReactionsContext({
+      items,
+      threadId,
+      reactions: parseReactionsStore({
+        a0: reaction("a0", "👍", 900),
+        a1: reaction("a1", "🎉", 2_000),
+        a2: reaction("a2", "👀", 2_100),
+        u1: { messageId: "u1", emoji: "✅", updatedAt: 2_200, threadId },
+      }),
+    });
+    expect(context).not.toBeNull();
+    const { reference, record } = context!;
+    expect(reference.label).toBe("Reacted 🎉 👀");
+    expect(record).toMatchObject({
+      kind: "pip-reactions",
+      payload: {
+        reactions: [
+          {
+            emoji: "🎉",
+            messageId: "a1",
+            itemId: "item-a1",
+            excerpt: "Shipped #42. All checks are green.",
+          },
+          { emoji: "👀", messageId: "a2", itemId: "item-a2" },
+        ],
+      },
+    });
+
+    // The provider gets the record in the same envelope as replies; Pip's chat hides the chip.
+    const prompt = `Thanks! ${formatComposerContextReference({
+      kind: reference.kind,
+      contextId: ComposerContextId.make(reference.contextId),
+      label: reference.label,
+    })}`;
+    const projected = projectComposerContextForProvider({ text: prompt, records: [record] });
+    expect(projected).toContain('<t3_context version="1">');
+    expect(projected).toContain('<context kind="pip-reactions"');
+    expect(projected).toContain('"itemId":"item-a1"');
+    expect(splitReply(prompt).text).toBe("Thanks!");
+
+    // Once I have sent a newer message, the same reactions are not sent again.
+    expect(
+      pipReactionsContext({
+        items: [
+          ...items,
+          { kind: "you", id: "r3:you", messageId: "u3", at: 3_000, text: "ok", attachments: [] },
+        ],
+        threadId,
+        reactions: parseReactionsStore({ a1: reaction("a1", "🎉", 2_000) }),
+      }),
+    ).toBeNull();
+  });
+
+  it("quotes exactly the selected excerpt with the item it came from", () => {
+    const citation = {
+      version: 1 as const,
+      environmentId,
+      threadId,
+      messageId: MessageId.make("a1"),
+      text: "checks are green",
+      start: 18,
+      end: 34,
+      prefix: "Shipped #42.\nAll ",
+      suffix: ".",
+    };
+    const record = dotSelectionReply(items, citation);
+    expect(record).toMatchObject({
+      kind: "response",
+      itemId: "item-a1",
+      citation: { messageId: "a1", text: "checks are green" },
+      label: "checks are green",
+    });
+    expect(dotSelectionReply(items, { ...citation, messageId: MessageId.make("gone") })).toBeNull();
   });
 });
 

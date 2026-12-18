@@ -1,16 +1,32 @@
 import { useEffect, useRef, useState } from "react";
 
-import { parseReactionsStore, type DotReactionsMap } from "../../../vite/dotReactionsModel";
+import {
+  parseReactionsStore,
+  validateReactionEmoji,
+  type DotReactionsMap,
+} from "../../../vite/dotReactionsModel";
+import { forkPost } from "../../forkFeatures/forkPost";
 
 const POLL_IDLE_MS = 4_000;
 const POLL_ACTIVE_MS = 1_000;
 const EMPTY_REACTIONS: DotReactionsMap = {};
 
+export interface DotReactions {
+  readonly reactions: DotReactionsMap;
+  /** Sets my reaction on one of Pip's messages; `""` removes it. Resolves to whether it saved. */
+  readonly react: (messageId: string, emoji: string) => Promise<boolean>;
+}
+
 /**
- * Reactions Pip placed on user messages, polled from the dev server's `~/.t3-dots/reactions.json`.
- * Polls faster while Pip is actively running so reactions pop onto bubbles mid-turn.
+ * Reactions in Pip's chat, polled from the dev server's `~/.t3-dots/reactions.json`: Pip's on my
+ * messages, written by its MCP server, and mine on Pip's. Polls faster while Pip is running so
+ * its reactions pop onto bubbles mid-turn.
  */
-export function useDotReactions(enabled: boolean, active: boolean): DotReactionsMap {
+export function useDotReactions(
+  enabled: boolean,
+  active: boolean,
+  threadId: string | null = null,
+): DotReactions {
   const [reactions, setReactions] = useState<DotReactionsMap>(EMPTY_REACTIONS);
   const lastRaw = useRef<string>("");
 
@@ -46,5 +62,34 @@ export function useDotReactions(enabled: boolean, active: boolean): DotReactions
     };
   }, [enabled, active]);
 
-  return enabled ? reactions : EMPTY_REACTIONS;
+  const react = async (messageId: string, emoji: string) => {
+    const checked = validateReactionEmoji(emoji);
+    if (checked === null) return false;
+    const previous = reactions;
+    // Shown at once; the poll or the answer below settles it.
+    setReactions((current) => {
+      const next = { ...current };
+      if (checked === "") delete next[messageId];
+      else
+        next[messageId] = { messageId, emoji: checked, updatedAt: Date.now(), threadId, by: "you" };
+      return next;
+    });
+    try {
+      const response = await forkPost("/__fork/dot-reaction", {
+        messageId,
+        emoji: checked,
+        threadId,
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const body = (await response.json()) as { reactions?: unknown };
+      lastRaw.current = "";
+      setReactions(parseReactionsStore(body.reactions));
+      return true;
+    } catch {
+      setReactions(previous);
+      return false;
+    }
+  };
+
+  return { reactions: enabled ? reactions : EMPTY_REACTIONS, react };
 }

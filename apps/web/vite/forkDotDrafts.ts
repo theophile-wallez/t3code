@@ -16,7 +16,11 @@ import {
   type GithubDestination,
   type SlackDestination,
 } from "./dotDraftsModel";
-import { parseReactionsStore, type DotMessageReaction } from "./dotReactionsModel";
+import {
+  applyYourReaction,
+  parseReactionsStore,
+  type DotMessageReaction,
+} from "./dotReactionsModel";
 import { readForkConfig } from "./forkConfig";
 import { openConnectorSession } from "./forkConnectorsGateway";
 import type { DotEvent } from "./forkDotEvents";
@@ -82,6 +86,31 @@ export async function readReactions(file: string): Promise<Record<string, DotMes
   } catch {
     return {};
   }
+}
+
+/** Saves or clears my reaction on one of Pip's messages; Pip sees it on its next run. */
+export async function setYourReaction(
+  file: string,
+  input: { readonly messageId: unknown; readonly emoji: unknown; readonly threadId: unknown },
+  now: number,
+): Promise<Record<string, DotMessageReaction>> {
+  let raw: unknown = {};
+  try {
+    raw = JSON.parse(await NodeFSP.readFile(file, "utf8"));
+  } catch {
+    raw = {};
+  }
+  let next: Record<string, unknown>;
+  try {
+    next = applyYourReaction(raw, input, now);
+  } catch (error) {
+    throw draftError(error instanceof Error ? error.message : String(error), 400);
+  }
+  await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true, mode: 0o700 });
+  const temp = `${file}.${process.pid}.tmp`;
+  await NodeFSP.writeFile(temp, JSON.stringify(next, null, 2), { mode: 0o600 });
+  await NodeFSP.rename(temp, file);
+  return parseReactionsStore(next);
 }
 
 export interface DraftSenders {
@@ -304,6 +333,40 @@ export function forkDotDraftsPlugin(): Plugin {
         void readReactions(REACTIONS_FILE)
           .then((reactions) => send(response, { reactions }))
           .catch(() => send(response, { reactions: {} }));
+      });
+
+      // Singular, so it never shadows the `.json` read above.
+      server.middlewares.use("/__fork/dot-reaction", (request, response) => {
+        if (
+          request.method !== "POST" ||
+          request.headers["x-fork-action"] !== "1" ||
+          !request.headers["content-type"]?.startsWith("application/json")
+        ) {
+          return send(response, { error: "POST JSON with x-fork-action only" }, 405);
+        }
+        let raw = "";
+        request.on("data", (chunk: Buffer) => {
+          raw += chunk.toString("utf8");
+        });
+        request.on("end", () => {
+          void (async () => {
+            try {
+              const input = JSON.parse(raw || "{}") as Record<string, unknown>;
+              const reactions = await setYourReaction(
+                REACTIONS_FILE,
+                { messageId: input.messageId, emoji: input.emoji, threadId: input.threadId },
+                Date.now(),
+              );
+              send(response, { reactions });
+            } catch (error) {
+              send(
+                response,
+                { error: error instanceof Error ? error.message : String(error) },
+                statusOf(error),
+              );
+            }
+          })();
+        });
       });
 
       server.middlewares.use("/__fork/dot-drafts/", (request, response) => {
