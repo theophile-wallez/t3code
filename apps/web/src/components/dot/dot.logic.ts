@@ -2,6 +2,11 @@
 import { splitMarkdownBlocks } from "../chat/markdownStreamBlocks";
 import { isBeforeAfterPair } from "../media/imageCompare.logic";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
+import {
+  questionTextForDisplay,
+  userInputQuestionForDisplay,
+} from "@t3tools/shared/questionAnswers";
 import { withoutPipReactionsReference } from "./dotReactionContext";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
@@ -11,6 +16,8 @@ import {
   ThreadId,
   type AssistantCitation,
   type ChatAttachment,
+  type OrchestrationV2UserInputQuestion,
+  type UserInputAttachmentAnswerPayload,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type ScheduledTask,
@@ -1454,6 +1461,40 @@ export function dotSelectionReply(
   return response
     ? responseContextRecord({ citation, itemId: response.itemId, subagents: [] })
     : null;
+}
+
+const QUESTION_QUOTE_MAX = 80;
+
+/**
+ * My answer to one of the dot's questions as my bubble shows it: what I answered, quoting the
+ * question's header the way a reply quotes a message. The server's answer message repeats each
+ * whole question for the agent; that stays as it is. `null` when the answer has no text.
+ */
+export function dotQuestionAnswerText(
+  questions: ReadonlyArray<OrchestrationV2UserInputQuestion>,
+  answer: UserInputAttachmentAnswerPayload,
+): string | null {
+  const shown = questions.map(userInputQuestionForDisplay);
+  const answered = getQuestionAnswerHistory(answer, shown).entries.filter((entry) => entry.text);
+  if (answered.length === 0) return null;
+  const text =
+    answered.length === 1
+      ? answered[0]!.text
+      : answered.map((entry) => `- ${entry.text}`).join("\n");
+  const quote = shown
+    .filter((question) => answered.some((entry) => entry.id === question.id))
+    .map((question) =>
+      question.header === "Question" ? questionTextForDisplay(question.question) : question.header,
+    )
+    .join(" · ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!quote) return text;
+  const clipped =
+    quote.length > QUESTION_QUOTE_MAX
+      ? `${quote.slice(0, QUESTION_QUOTE_MAX - 1).trimEnd()}…`
+      : quote;
+  return `> ${clipped}\n\n${text}`;
 }
 
 export function splitReply(rawText: string, replyContext?: DotReplyContext | null): DotSplitReply {

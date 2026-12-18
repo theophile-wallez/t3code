@@ -14,6 +14,7 @@ import type {
   RuntimeRequestId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { userInputQuestionForDisplay } from "@t3tools/shared/questionAnswers";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   getProjectionArrayReplacementIndex,
@@ -554,7 +555,7 @@ export function derivePendingThreadRequests(
         requestId: request.id,
         createdAt: DateTime.formatIso(request.createdAt),
         questions: item.questions.map((question) => ({
-          ...question,
+          ...userInputQuestionForDisplay(question),
           multiSelect: question.multiSelect ?? false,
         })),
         responseCapability,
