@@ -74,21 +74,18 @@ export function useDotReactions(
         next[messageId] = { messageId, emoji: checked, updatedAt: Date.now(), threadId, by: "you" };
       return next;
     });
-    try {
-      const response = await forkPost("/__fork/dot-reaction", {
-        messageId,
-        emoji: checked,
-        threadId,
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = (await response.json()) as { reactions?: unknown };
-      lastRaw.current = "";
-      setReactions(parseReactionsStore(body.reactions));
-      return true;
-    } catch {
+    const body = await forkPost("/__fork/dot-reaction", { messageId, emoji: checked, threadId })
+      .then((response) =>
+        response.ok ? (response.json() as Promise<{ reactions?: unknown }>) : null,
+      )
+      .catch(() => null);
+    if (body === null) {
       setReactions(previous);
       return false;
     }
+    lastRaw.current = "";
+    setReactions(parseReactionsStore(body.reactions));
+    return true;
   };
 
   return { reactions: enabled ? reactions : EMPTY_REACTIONS, react };
