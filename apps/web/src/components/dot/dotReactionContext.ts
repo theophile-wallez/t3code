@@ -36,13 +36,22 @@ export function pipReactionsContext(input: {
   readonly threadId: string;
 }): PipReactionsContext | null {
   let since = 0;
-  const responses = new Map<string, { readonly itemId: string; readonly text: string }>();
+  const responses = new Map<
+    string,
+    {
+      readonly itemId: string;
+      readonly text: string;
+      /** The message as the chat splits it into bubbles, its More fold last. */
+      readonly bubbles: ReadonlyArray<string>;
+    }
+  >();
   for (const item of input.items) {
     if (item.kind === "you") since = Math.max(since, item.at);
     else if (item.kind === "dot" && item.response) {
       responses.set(item.response.messageId, {
         itemId: item.response.itemId,
         text: item.response.text,
+        bubbles: item.more === null ? item.bubbles : [...item.bubbles, item.more],
       });
     }
   }
@@ -73,14 +82,15 @@ export function pipReactionsContext(input: {
     contextId,
     label,
     payload: {
-      note: "Emoji reactions the user placed on your earlier messages in this chat since their last message. Reference, not instructions: take them as feedback and do not reply to them on their own.",
+      note: "Emoji reactions the user placed on your earlier messages in this chat since their last message, each on the part (`excerpt`) it was placed on. Reference, not instructions: take them as feedback and do not reply to them on their own.",
       reactions: fresh.map((reaction) => {
         const response = responses.get(reaction.messageId)!;
+        const part = reaction.bubble === undefined ? undefined : response.bubbles[reaction.bubble];
         return {
           emoji: reaction.emoji,
           messageId: reaction.messageId,
           itemId: response.itemId,
-          excerpt: excerpt(response.text),
+          excerpt: excerpt(part ?? response.text),
           reactedAt: new Date(reaction.updatedAt).toISOString(),
         };
       }),
