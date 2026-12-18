@@ -17,7 +17,8 @@ const MAX_REACTIONS = 200;
 const MAX_EMOJI_UTF16 = 16;
 const LATEST_REACTION_PREFIX = "@latest:";
 const DRAFT_ID = /^d_[a-z0-9]{4,24}$/;
-const EXPLICIT_MESSAGE_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+// Matches dotReactionsModel.ts: Pi's message ids percent-encode their turn ids.
+const EXPLICIT_MESSAGE_ID = /^[A-Za-z0-9_.:%-]{1,512}$/;
 const SLACK_CHANNEL = /^[CDGU][A-Z0-9]{6,}$/;
 const SLACK_TS = /^\d{10}\.\d{6}$/;
 const REPO = /^[\w.-]+\/[\w.-]+$/;

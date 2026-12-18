@@ -622,6 +622,12 @@ describe("dot reactions model", () => {
     expect(saved.u1?.emoji).toBe("👀");
     expect(resolveYourReactions(items, saved, "t").size).toBe(0);
 
+    // A real Pi assistant message id: percent-encoded and over 300 characters.
+    const piMessageId =
+      "message:provider:pi:native-item:provider-turn%3Aprovider%3Api%3Anative-turn%3Aprovider-thread%253Aprovider%253Api%253Anative-thread%253Apending%25253Arun%25253Athread%25253A00000000-0000-4000-8000-000000000000%25253Aordinal%25253A1090%253Aattempt%253Arun-attempt%253AKaowPyuL5zLx6seTUheiN1%253A1%3Am2%3Ac0";
+    await setYourReaction(file, { messageId: piMessageId, emoji: "❤️", threadId: "t" }, 4_500);
+    expect((await readReactions(file))[piMessageId]).toMatchObject({ emoji: "❤️", by: "you" });
+
     await expect(
       setYourReaction(file, { messageId: "../escape", emoji: "👍", threadId: "t" }, 5_000),
     ).rejects.toMatchObject({ status: 400 });
