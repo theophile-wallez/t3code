@@ -2,7 +2,11 @@ import {
   type OrchestrationV2TurnItem,
   type UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
-import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
+import {
+  questionAnswerEntries,
+  questionTextForDisplay,
+  userInputQuestionForDisplay,
+} from "@t3tools/shared/questionAnswers";
 import { mSource, msg, type M } from "gt-i18n";
 
 export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
@@ -14,10 +18,12 @@ export function getQuestionAnswerHistory(
   questions: ReturnType<typeof userInputRequestQuestions>,
   resolve: M = mSource,
 ) {
-  const entries = questionAnswerEntries(answer, questions).map(({ noneSelected, ...entry }) => ({
-    ...entry,
-    text: noneSelected ? resolve(msg("None selected")) : entry.text,
-  }));
+  const entries = questionAnswerEntries(answer, questions?.map(userInputQuestionForDisplay)).map(
+    ({ noneSelected, ...entry }) => ({
+      ...entry,
+      text: noneSelected ? resolve(msg("None selected")) : entry.text,
+    }),
+  );
   const preview =
     entries
       .map((entry) => entry.text)
@@ -29,7 +35,7 @@ export function getQuestionAnswerHistory(
 
 export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload): string {
   return Object.values(answer.questionTextById ?? {})
-    .map((text) => text.replace(/\s+/g, " ").trim())
+    .map((text) => questionTextForDisplay(text).replace(/\s+/g, " ").trim())
     .filter(Boolean)
     .join(" · ");
 }

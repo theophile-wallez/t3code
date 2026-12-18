@@ -105,6 +105,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const optionsRef = useRef<HTMLDivElement>(null);
   const questionTextId = useId();
   const advance = useStableCallback(onAdvance);
+  const previewId = useId();
+  // The option whose preview shows: the one under the pointer or keyboard focus, else the chosen one.
+  const [previewedOption, setPreviewedOption] = useState<{
+    questionId: string;
+    index: number;
+  } | null>(null);
   const [optimisticSingleSelect, setOptimisticSingleSelect] = useState<{
     questionId: string;
     optionValue: string;
@@ -240,6 +246,23 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       .join(" "),
   );
   const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
+  const isOptionSelected = (optionValue: string, index: number) =>
+    (optimisticSingleSelect?.questionId === activeQuestion.id &&
+      optimisticSingleSelect.optionValue === optionValue) ||
+    draftSelectedOptions?.[index] === true;
+  const previewIndex =
+    previewedOption?.questionId === activeQuestion.id
+      ? previewedOption.index
+      : (() => {
+          const selected = activeQuestion.options.findIndex(
+            (option, index) =>
+              option.preview && isOptionSelected(option.value ?? option.label, index),
+          );
+          return selected >= 0
+            ? selected
+            : activeQuestion.options.findIndex((option) => option.preview);
+        })();
+  const previewOption = activeQuestion.options[previewIndex];
 
   return (
     <Collapsible
@@ -330,14 +353,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               role="group"
               aria-labelledby={questionTextId}
               className="-ms-2 mt-1.5 sm:-ms-1.5"
+              onPointerLeave={() => setPreviewedOption(null)}
             >
               {activeQuestion.options.map((option, index) => {
                 const optionValue = option.value ?? option.label;
-                const isOptimisticallySelected =
-                  optimisticSingleSelect?.questionId === activeQuestion.id &&
-                  optimisticSingleSelect.optionValue === optionValue;
-                const isSelected =
-                  isOptimisticallySelected || draftSelectedOptions?.[index] === true;
+                const isSelected = isOptionSelected(optionValue, index);
+                const showPreview = () =>
+                  setPreviewedOption({ questionId: activeQuestion.id, index });
                 const className = cn(
                   questionTextAlign,
                   "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
@@ -357,14 +379,24 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                     </span>
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                       <span className="text-sm font-medium" dir={textDirection(option.label)}>
-                        {option.label}
+                        <ChatMarkdown
+                          inline
+                          text={option.label}
+                          cwd={undefined}
+                          parseRawHtml={false}
+                        />
                       </span>
                       {option.description && option.description !== option.label ? (
                         <span
                           className="text-secondary-label text-2xs"
                           dir={textDirection(option.description)}
                         >
-                          {option.description}
+                          <ChatMarkdown
+                            inline
+                            text={option.description}
+                            cwd={undefined}
+                            parseRawHtml={false}
+                          />
                         </span>
                       ) : null}
                     </div>
@@ -375,39 +407,64 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                     ) : null}
                   </>
                 );
-                // The preview sits outside the button: it can hold links, and a click on a single-select option advances.
                 return (
-                  <div key={`${activeQuestion.id}:${optionValue}`}>
-                    <button
-                      type="button"
-                      aria-pressed={isSelected}
-                      disabled={disabled || isResponding}
-                      onClick={() => {
-                        handleOptionSelection(activeQuestion.id, optionValue);
-                      }}
-                      className={className}
-                    >
-                      {content}
-                    </button>
-                    {option.preview ? (
-                      <ChatMarkdown
-                        text={option.preview}
-                        cwd={cwd}
-                        threadRef={threadRef}
-                        lineBreaks
-                        className="ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8"
-                      />
-                    ) : null}
-                  </div>
+                  <button
+                    key={`${activeQuestion.id}:${optionValue}`}
+                    type="button"
+                    aria-pressed={isSelected}
+                    aria-describedby={
+                      option.preview && index === previewIndex ? previewId : undefined
+                    }
+                    disabled={disabled || isResponding}
+                    onClick={() => {
+                      handleOptionSelection(activeQuestion.id, optionValue);
+                    }}
+                    onPointerEnter={showPreview}
+                    onFocus={showPreview}
+                    className={className}
+                  >
+                    {content}
+                  </button>
                 );
               })}
             </div>
+            {/* One preview, under the list, so pointing at another option never moves the options. It sits outside the buttons: it can hold links. */}
+            {previewOption?.preview ? (
+              <div
+                id={previewId}
+                data-pending-user-input-preview
+                className="ps-7 pe-2 pb-1.5 sm:ps-6.5"
+              >
+                <p
+                  className="text-2xs text-muted-foreground"
+                  dir={textDirection(previewOption.label)}
+                >
+                  <ChatMarkdown
+                    inline
+                    text={previewOption.label}
+                    cwd={undefined}
+                    parseRawHtml={false}
+                  />
+                </p>
+                <ChatMarkdown
+                  text={optionPreviewMarkdown(previewOption.preview)}
+                  cwd={cwd}
+                  threadRef={threadRef}
+                  className="text-xs"
+                />
+              </div>
+            ) : null}
           </ComposerBanner.Body>
         </ComposerBanner.Scroll>
       </CollapsiblePanel>
     </Collapsible>
   );
 });
+
+/** A preview reads as the literal code or layout the agent drafted, unless it is already Markdown with its own code blocks. */
+function optionPreviewMarkdown(preview: string) {
+  return preview.includes("```") ? preview : `\`\`\`\n${preview}\n\`\`\``;
+}
 
 // Drawn with ui/radio-group's look instead of using its Radio: Radio only checks inside a
 // RadioGroup, whose arrow keys select options and would trip the single-select auto-advance.

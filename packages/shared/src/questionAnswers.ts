@@ -57,3 +57,89 @@ export function questionAnswerEntries(
     };
   });
 }
+
+type DisplayableQuestion = Pick<
+  OrchestrationV2UserInputQuestion,
+  "header" | "question" | "options"
+>;
+
+const PREVIEW_MARKER = /\n\n--- (\d+)\. ([^\n]+?) preview ---\n/g;
+const OPTION_LINE = /^(\d+)\. ([\s\S]+?)(?: — ([\s\S]+))?$/;
+const BRACKET_HEADER = /^\[([^\]\n]{1,80})\] (?=\S)/;
+const GENERIC_HEADER = "Question";
+
+/**
+ * The question text without the option previews a Pi `ask_user_question` select folds into its
+ * title (`--- 1. Label preview ---` blocks). Leaves any other text as it is.
+ */
+export function questionTextForDisplay(text: string): string {
+  PREVIEW_MARKER.lastIndex = 0;
+  const first = PREVIEW_MARKER.exec(text);
+  PREVIEW_MARKER.lastIndex = 0;
+  return first ? text.slice(0, first.index).trimEnd() : text;
+}
+
+/**
+ * A Pi `ask_user_question` select the adapter could not rebuild arrives flattened: `N. label —
+ * description` options, a `[Header] ` prefix and previews in the question. Splits them back out;
+ * option values stay, so answers reach the agent unchanged. Other questions return as they are.
+ */
+export function userInputQuestionForDisplay<Question extends DisplayableQuestion>(
+  question: Question,
+): Question {
+  const flattenedOptions =
+    question.options.length > 0 &&
+    question.options.every(
+      (option, index) =>
+        option.value !== undefined &&
+        option.value === option.label &&
+        option.description === option.label &&
+        option.label.startsWith(`${index + 1}. `),
+    );
+  const options = flattenedOptions
+    ? question.options.map((option) => {
+        const match = OPTION_LINE.exec(option.label);
+        const label = match?.[2]?.trim() || option.label;
+        const description = match?.[3]?.trim() || label;
+        return { ...option, label, description };
+      })
+    : question.options;
+
+  let text = question.question;
+  let header = question.header;
+  const bracket = header === GENERIC_HEADER ? BRACKET_HEADER.exec(text) : null;
+  if (bracket) {
+    header = bracket[1]!.trim();
+    text = text.slice(bracket[0].length);
+  }
+
+  const markers = Array.from(text.matchAll(PREVIEW_MARKER));
+  const previews = new Map<number, string>();
+  const markersMatchOptions = markers.every((marker) => {
+    const index = Number(marker[1]) - 1;
+    return options[index]?.label === marker[2]?.trim() && !previews.has(index)
+      ? (previews.set(index, ""), true)
+      : false;
+  });
+  if (markers.length > 0 && markersMatchOptions) {
+    markers.forEach((marker, position) => {
+      const start = marker.index + marker[0].length;
+      const end = markers[position + 1]?.index ?? text.length;
+      previews.set(Number(marker[1]) - 1, text.slice(start, end).trim());
+    });
+    text = text.slice(0, markers[0]!.index).trimEnd();
+  } else {
+    previews.clear();
+  }
+
+  if (!flattenedOptions && !bracket && previews.size === 0) return question;
+  return {
+    ...question,
+    header,
+    question: text,
+    options: options.map((option, index) => {
+      const preview = previews.get(index);
+      return preview && option.preview === undefined ? { ...option, preview } : option;
+    }),
+  };
+}

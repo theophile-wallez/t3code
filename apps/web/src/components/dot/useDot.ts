@@ -16,6 +16,7 @@ import {
   buildDotFeed,
   dotJobRoute,
   dotMood,
+  dotQuestionAnswerText,
   type DotFeedRender,
   type DotReplyContext,
 } from "./dot.logic";
@@ -103,8 +104,12 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
   const commentary = new Set<string>();
   const messageOrdinals = new Map<string, number>();
   const renders: Array<DotFeedRender> = [];
+  const answerTexts = new Map<string, string>();
   for (const item of thread.projection.turnItems) {
-    if (item.type === "assistant_message") {
+    if (item.type === "user_input_request" && item.questionAnswer) {
+      const text = dotQuestionAnswerText(item.questions, item.questionAnswer);
+      if (text !== null) answerTexts.set(`async-answer:${item.questionAnswer.requestId}`, text);
+    } else if (item.type === "assistant_message") {
       itemIds.set(item.messageId as string, item.id);
       if (item.phase === "commentary") commentary.add(item.messageId);
       messageOrdinals.set(item.messageId as string, item.ordinal);
@@ -138,7 +143,7 @@ export function useDotFeed(dot: DotIdentity | null, jobs: ReadonlyArray<Schedule
     messages: thread.projection.messages.map((message) => ({
       id: message.id,
       role: message.role,
-      text: message.text,
+      text: answerTexts.get(message.id) ?? message.text,
       runId: message.runId,
       scheduledTaskId: message.scheduledTaskId,
       senderThreadId: message.senderThreadId,

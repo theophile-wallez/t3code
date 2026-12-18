@@ -28,6 +28,7 @@ import {
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
+import { questionTextForDisplay } from "@t3tools/shared/questionAnswers";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -968,12 +969,16 @@ function QuestionAnswerHistory({
       data-thread-find-text="true"
     >
       {entries.map((entry) => {
+        const questionText = answer.questionTextById?.[entry.id];
         return (
           <div key={entry.id} className="space-y-1">
-            {answer.questionTextById?.[entry.id] ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {answer.questionTextById[entry.id]}
-              </p>
+            {questionText ? (
+              <ChatMarkdown
+                text={questionTextForDisplay(questionText)}
+                cwd={undefined}
+                lineBreaks
+                className="text-sm text-muted-foreground"
+              />
             ) : null}
             {entry.text ? (
               <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { getQuestionAnswerText } from "@t3tools/shared/questionAnswers";
+import {
+  getQuestionAnswerText,
+  userInputQuestionForDisplay,
+} from "@t3tools/shared/questionAnswers";
 
-import { getQuestionAnswerHistory } from "./userInput.js";
+import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.js";
 
 // agy's ask_question submits 1-based option values that differ from the labels shown.
 const numberedQuestion = {
@@ -32,5 +35,75 @@ describe("answers to questions whose option values differ from their labels", ()
         [numberedQuestion],
       ).preview,
     ).toBe("Add focused tests");
+  });
+});
+
+// A Pi ask_user_question select the adapter could not rebuild, as the server stored it.
+const flattenedPiQuestion = {
+  id: "15f9a6f20c2a62b3",
+  header: "Question",
+  question:
+    '[Endpoint name] Which endpoint should bulk-remove workspaces? Members have one (`DELETE /groups/{id}/members`).\n\n--- 1. Mirror members (Recommended) preview ---\nDELETE /groups/{id}/workspaces\n{ "workspace_uuids": ["…"] }\n→ 204\n\noperation_id: remove_group_from_workspaces\n\n--- 2. POST bulk-remove preview ---\nPOST /groups/{id}/workspaces/bulk-remove\n→ 204',
+  options: [
+    "1. Mirror members (Recommended) — `DELETE /groups/{id}/workspaces` with a body. Same shape as members.",
+    "2. POST bulk-remove — `POST /groups/{id}/workspaces/bulk-remove`. Avoids a DELETE with a body.",
+    "3. Type something.",
+  ].map((line) => ({ label: line, description: line, value: line })),
+};
+
+describe("Pi questions that arrive flattened", () => {
+  it("splits the header, option labels and previews back out, keeping the submitted values", () => {
+    expect(userInputQuestionForDisplay(flattenedPiQuestion)).toEqual({
+      id: "15f9a6f20c2a62b3",
+      header: "Endpoint name",
+      question:
+        "Which endpoint should bulk-remove workspaces? Members have one (`DELETE /groups/{id}/members`).",
+      options: [
+        {
+          label: "Mirror members (Recommended)",
+          description: "`DELETE /groups/{id}/workspaces` with a body. Same shape as members.",
+          value: flattenedPiQuestion.options[0]!.value,
+          preview:
+            'DELETE /groups/{id}/workspaces\n{ "workspace_uuids": ["…"] }\n→ 204\n\noperation_id: remove_group_from_workspaces',
+        },
+        {
+          label: "POST bulk-remove",
+          description: "`POST /groups/{id}/workspaces/bulk-remove`. Avoids a DELETE with a body.",
+          value: flattenedPiQuestion.options[1]!.value,
+          preview: "POST /groups/{id}/workspaces/bulk-remove\n→ 204",
+        },
+        {
+          label: "Type something.",
+          description: "Type something.",
+          value: "3. Type something.",
+        },
+      ],
+    });
+  });
+
+  it("leaves a question whose preview markers do not name its options as it is", () => {
+    const question = {
+      id: "q",
+      header: "Question",
+      question: "Pick one\n\n--- 1. Something else preview ---\ncode",
+      options: [{ label: "Alpha", description: "First" }],
+    };
+    expect(userInputQuestionForDisplay(question)).toBe(question);
+    expect(userInputQuestionForDisplay(numberedQuestion)).toBe(numberedQuestion);
+  });
+
+  it("answers in the history with the option's label and the question without its previews", () => {
+    const answer = {
+      requestId: "request-1",
+      answers: { [flattenedPiQuestion.id]: flattenedPiQuestion.options[0]!.value },
+      attachmentsByQuestionId: {},
+      questionTextById: { [flattenedPiQuestion.id]: flattenedPiQuestion.question },
+    };
+    expect(getQuestionAnswerHistory(answer, [flattenedPiQuestion]).preview).toBe(
+      "Mirror members (Recommended)",
+    );
+    expect(getQuestionTextPreview(answer)).toBe(
+      "[Endpoint name] Which endpoint should bulk-remove workspaces? Members have one (`DELETE /groups/{id}/members`).",
+    );
   });
 });

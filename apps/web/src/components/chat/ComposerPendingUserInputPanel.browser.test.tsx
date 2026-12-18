@@ -240,3 +240,62 @@ it("shows the next question from the top after the previous one was scrolled", a
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);
 });
+
+it("renders option Markdown and shows only the pointed option's preview, as code", async () => {
+  const previewed: PendingUserInput = {
+    ...prompt,
+    requestId: RuntimeRequestId.make("question-previews"),
+    questions: [
+      {
+        id: "endpoint",
+        header: "Endpoint name",
+        question: "Which endpoint?",
+        options: [
+          {
+            label: "Mirror members",
+            description: "`DELETE /groups/{id}/workspaces` with a body",
+            preview: "DELETE /groups/{id}/workspaces\n→ 204",
+          },
+          {
+            label: "POST bulk-remove",
+            description: "A new naming style",
+            preview: "POST /groups/{id}/workspaces/bulk-remove",
+          },
+        ],
+        multiSelect: false,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[previewed]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{}}
+      questionIndex={0}
+      onToggleOption={vi.fn(() => true)}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />,
+  );
+  const code = screen.getByText("DELETE /groups/{id}/workspaces", { exact: true });
+  await expect.element(code).toBeVisible();
+  expect(code.element().tagName).toBe("CODE");
+  expect(screen.container.textContent).not.toContain("`");
+
+  const preview = () =>
+    screen.container.querySelector("[data-pending-user-input-preview]")?.textContent ?? "";
+  expect(preview()).toContain("→ 204");
+  expect(preview()).not.toContain("bulk-remove");
+
+  await userEvent.hover(screen.getByRole("button", { name: /POST bulk-remove/ }));
+  await expect.poll(preview).toContain("POST /groups/{id}/workspaces/bulk-remove");
+  expect(preview()).not.toContain("→ 204");
+  expect(
+    screen
+      .getByRole("button", { name: /POST bulk-remove/ })
+      .element()
+      .getAttribute("aria-describedby"),
+  ).toBe(screen.container.querySelector("[data-pending-user-input-preview]")?.id);
+});
