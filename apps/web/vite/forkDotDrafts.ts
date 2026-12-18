@@ -91,7 +91,12 @@ export async function readReactions(file: string): Promise<Record<string, DotMes
 /** Saves or clears my reaction on one of Pip's messages; Pip sees it on its next run. */
 export async function setYourReaction(
   file: string,
-  input: { readonly messageId: unknown; readonly emoji: unknown; readonly threadId: unknown },
+  input: {
+    readonly messageId: unknown;
+    readonly emoji: unknown;
+    readonly threadId: unknown;
+    readonly bubble?: unknown;
+  },
   now: number,
 ): Promise<Record<string, DotMessageReaction>> {
   let raw: unknown = {};
@@ -354,7 +359,12 @@ export function forkDotDraftsPlugin(): Plugin {
               const input = JSON.parse(raw || "{}") as Record<string, unknown>;
               const reactions = await setYourReaction(
                 REACTIONS_FILE,
-                { messageId: input.messageId, emoji: input.emoji, threadId: input.threadId },
+                {
+                  messageId: input.messageId,
+                  emoji: input.emoji,
+                  threadId: input.threadId,
+                  bubble: input.bubble,
+                },
                 Date.now(),
               );
               send(response, { reactions });

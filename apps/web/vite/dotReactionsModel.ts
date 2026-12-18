@@ -9,7 +9,10 @@ const CLOCK_SKEW_FALLBACK_MS = 5_000;
 
 // Pi's message ids percent-encode their turn ids and run past 300 characters.
 export const EXPLICIT_MESSAGE_ID = /^[A-Za-z0-9_.:%-]{1,512}$/;
-export const REACTION_KEY = /^(?:@latest:\d{1,16}(?:_\d{1,6})?|[A-Za-z0-9_.:%-]{1,512})$/;
+export const REACTION_KEY =
+  /^(?:@latest:\d{1,16}(?:_\d{1,6})?|[A-Za-z0-9_.:%-]{1,512}(?:#\d{1,2})?)$/;
+/** The most bubbles one message shows, its More fold included. */
+const MAX_BUBBLE = 99;
 
 const EMOJI_PATTERN = /\p{Extended_Pictographic}|\u{20E3}|^[\u{1F1E6}-\u{1F1FF}]{2}$/u;
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -26,6 +29,24 @@ export interface DotMessageReaction {
   readonly threadId: string | null;
   /** Who reacted: Pip on my message (stored without `by`), or me on one of Pip's. */
   readonly by: DotReactionAuthor;
+  /**
+   * Mine only: which bubble of Pip's message, in the order the chat splits it (its More fold
+   * last). A message shows as several bubbles that read as separate messages. Absent on reactions
+   * saved before bubbles had their own, which belong to the whole message.
+   */
+  readonly bubble?: number;
+}
+
+/** Where a reaction is stored: one entry per message, or per bubble for mine. */
+export function reactionKey(messageId: string, bubble?: number): string {
+  return bubble === undefined ? messageId : `${messageId}#${bubble}`;
+}
+
+function bubbleOf(value: unknown): number | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_BUBBLE
+    ? value
+    : null;
 }
 
 export type DotReactionsMap = Readonly<Record<string, DotMessageReaction>>;
@@ -67,12 +88,16 @@ export function parseReaction(key: string, value: unknown): DotMessageReaction |
   if (emoji === "" && !key.startsWith(LATEST_REACTION_PREFIX)) return null;
   const by: DotReactionAuthor = input.by === "you" ? "you" : "dot";
   if (by === "you" && key.startsWith(LATEST_REACTION_PREFIX)) return null;
+  const hash = key.indexOf("#");
+  const bubble = hash === -1 ? undefined : Number(key.slice(hash + 1));
+  if (bubble !== undefined && (by !== "you" || bubbleOf(bubble) === null)) return null;
   return {
-    messageId: key,
+    messageId: hash === -1 ? key : key.slice(0, hash),
     emoji,
     updatedAt,
     threadId: text(input.threadId),
     by,
+    ...(bubble === undefined ? {} : { bubble }),
   };
 }
 
@@ -93,7 +118,12 @@ function pruneRawReactions(raw: Record<string, unknown>): Record<string, unknown
  */
 export function applyYourReaction(
   raw: unknown,
-  input: { readonly messageId: unknown; readonly emoji: unknown; readonly threadId: unknown },
+  input: {
+    readonly messageId: unknown;
+    readonly emoji: unknown;
+    readonly threadId: unknown;
+    readonly bubble?: unknown;
+  },
   now: number,
 ): Record<string, unknown> {
   const store: Record<string, unknown> =
@@ -106,14 +136,18 @@ export function applyYourReaction(
   }
   const emoji = validateReactionEmoji(input.emoji);
   if (emoji === null) throw new Error("A reaction is a single emoji");
-  if (emoji === "") delete store[messageId];
+  const bubble = bubbleOf(input.bubble);
+  if (bubble === null) throw new Error("A reaction names one bubble of the message");
+  const key = reactionKey(messageId, bubble);
+  if (emoji === "") delete store[key];
   else {
-    store[messageId] = {
+    store[key] = {
       messageId,
       emoji,
       updatedAt: now,
       threadId: text(input.threadId),
       by: "you",
+      ...(bubble === undefined ? {} : { bubble }),
     };
   }
   return pruneRawReactions(store);
@@ -128,7 +162,9 @@ export function parseReactionsStore(value: unknown): Record<string, DotMessageRe
   }
   entries.sort((a, b) => b.updatedAt - a.updatedAt);
   const pruned = entries.slice(0, MAX_REACTION_ENTRIES);
-  return Object.fromEntries(pruned.map((entry) => [entry.messageId, entry]));
+  return Object.fromEntries(
+    pruned.map((entry) => [reactionKey(entry.messageId, entry.bubble), entry]),
+  );
 }
 
 /**
@@ -198,19 +234,31 @@ export interface DotYourReactionTargetItem {
   readonly response?: { readonly messageId: string } | null | undefined;
 }
 
-/** My reactions on Pip's messages, keyed by the timeline item that shows each message. */
+/** The bubble a reaction saved for the whole message shows on. */
+export const WHOLE_MESSAGE_BUBBLE = -1;
+
+/**
+ * My reactions on Pip's messages: for each timeline item that shows a message, by bubble
+ * (`WHOLE_MESSAGE_BUBBLE` for one saved before bubbles had their own).
+ */
 export function resolveYourReactions(
   items: ReadonlyArray<DotYourReactionTargetItem>,
   reactions: DotReactionsMap,
   threadId?: string | null,
-): Map<string, DotMessageReaction> {
-  const resolved = new Map<string, DotMessageReaction>();
+): Map<string, Map<number, DotMessageReaction>> {
+  const itemByMessageId = new Map<string, string>();
   for (const item of items) {
-    if (item.kind !== "dot" || !item.response) continue;
-    const reaction = reactions[item.response.messageId];
-    if (!reaction || reaction.by !== "you" || !reaction.emoji) continue;
+    if (item.kind === "dot" && item.response) itemByMessageId.set(item.response.messageId, item.id);
+  }
+  const resolved = new Map<string, Map<number, DotMessageReaction>>();
+  for (const reaction of Object.values(reactions)) {
+    if (reaction.by !== "you" || !reaction.emoji) continue;
     if (threadId && reaction.threadId && reaction.threadId !== threadId) continue;
-    resolved.set(item.id, reaction);
+    const itemId = itemByMessageId.get(reaction.messageId);
+    if (itemId === undefined) continue;
+    const byBubble = resolved.get(itemId) ?? new Map<number, DotMessageReaction>();
+    byBubble.set(reaction.bubble ?? WHOLE_MESSAGE_BUBBLE, reaction);
+    resolved.set(itemId, byBubble);
   }
   return resolved;
 }

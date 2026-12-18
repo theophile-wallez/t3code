@@ -1225,7 +1225,10 @@ describe("Reacting to and quoting Pip's messages", () => {
     },
   };
 
-  function ReactingHost() {
+  function ReactingHost(props: {
+    readonly items?: ReadonlyArray<DotChatItem>;
+    readonly onSaved?: (raw: Record<string, unknown>) => void;
+  }) {
     // Each pick goes through the same store update the dev server applies to reactions.json.
     const [raw, setRaw] = useState<Record<string, unknown>>({});
     return (
@@ -1236,14 +1239,20 @@ describe("Reacting to and quoting Pip's messages", () => {
           <div className="w-[640px] px-4">
             <div data-testid="react-lane" className="mx-auto flex w-full min-w-0 flex-col gap-1">
               <ChatItems
-                items={[PIP_ITEM]}
+                items={props.items ?? [PIP_ITEM]}
                 dot={DOT}
                 showAvatars={true}
                 reactions={parseReactionsStore(raw)}
-                onReact={(messageId, emoji) =>
-                  setRaw((current) =>
-                    applyYourReaction(current, { messageId, emoji, threadId: DOT.threadId }, NOW),
-                  )
+                onReact={(messageId, emoji, bubble) =>
+                  setRaw((current) => {
+                    const next = applyYourReaction(
+                      current,
+                      { messageId, emoji, threadId: DOT.threadId, bubble },
+                      NOW,
+                    );
+                    props.onSaved?.(next);
+                    return next;
+                  })
                 }
                 onDraftChange={vi.fn()}
                 cwd="/workspace/app"
@@ -1283,7 +1292,7 @@ describe("Reacting to and quoting Pip's messages", () => {
           '[data-slot="dot-react-button"]',
         );
         expect(triggers).toHaveLength(2);
-        await userEvent.click(triggers[0]!);
+        await userEvent.click(triggers[1]!);
         const option = () => document.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
         await expect.poll(option).not.toBeNull();
         await userEvent.click(option()!);
@@ -1291,7 +1300,7 @@ describe("Reacting to and quoting Pip's messages", () => {
 
       await pick("React 👍");
       await expect.poll(() => pill()?.textContent).toBe("👍");
-      // The pill hangs off the last bubble's outer edge; the bubble itself does not move.
+      // The pill hangs off the reacted bubble's outer edge; the bubble itself does not move.
       const after = bubbleBox();
       expect(bubbles()[1]!.contains(pill())).toBe(true);
       expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(0.5);
@@ -1315,6 +1324,60 @@ describe("Reacting to and quoting Pip's messages", () => {
       await expect
         .poll(() => screen.container.querySelector('[data-slot="dot-react-button"]'))
         .toBeNull();
+    } finally {
+      resetStores();
+    }
+  });
+
+  it("reacts to the bubble I picked, even in an older message, not to the newest one", async () => {
+    resetStores();
+    const OLDER: DotChatItem = {
+      ...PIP_ITEM,
+      id: "r0:dot",
+      at: NOW - 60_000,
+      bubbles: ["The issue now exists."],
+      response: {
+        messageId: "a0",
+        itemId: TurnItemId.make("item-a0"),
+        text: "The issue now exists.",
+      },
+    };
+    let saved: Record<string, unknown> = {};
+    try {
+      await using screen = await render(
+        <ReactingHost items={[OLDER, PIP_ITEM]} onSaved={(raw) => (saved = raw)} />,
+      );
+      const rowOf = (text: string) =>
+        [...screen.container.querySelectorAll<HTMLElement>('[data-slot="dot-row"]')].find((row) =>
+          row.textContent?.includes(text),
+        );
+      const pillOn = (text: string) =>
+        rowOf(text)?.querySelector('[data-slot="dot-your-reaction-pill"]')?.textContent ?? null;
+      const react = async (text: string, label: string) => {
+        await expect.poll(() => rowOf(text)).toBeDefined();
+        await userEvent.click(
+          rowOf(text)!.querySelector<HTMLElement>('[data-slot="dot-react-button"]')!,
+        );
+        const option = () => document.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
+        await expect.poll(option).not.toBeNull();
+        await userEvent.click(option()!);
+        // The closing picker still holds the same options; wait for it to go.
+        await expect
+          .poll(() => document.querySelector('[data-slot="dot-reaction-picker"]'))
+          .toBeNull();
+      };
+
+      await react("The issue now exists.", "React 🎉");
+      await expect.poll(() => pillOn("The issue now exists.")).toBe("🎉");
+      await react("Shipped #42 to production today.", "React 👍");
+      await expect.poll(() => pillOn("Shipped #42 to production today.")).toBe("👍");
+      // The newest message's last bubble stays bare.
+      expect(pillOn("Next up: the flaky checkout test.")).toBeNull();
+
+      expect(saved).toEqual({
+        "a0#0": expect.objectContaining({ messageId: "a0", bubble: 0, emoji: "🎉", by: "you" }),
+        "a1#0": expect.objectContaining({ messageId: "a1", bubble: 0, emoji: "👍", by: "you" }),
+      });
     } finally {
       resetStores();
     }

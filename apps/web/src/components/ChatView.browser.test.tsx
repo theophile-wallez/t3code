@@ -258,6 +258,55 @@ it("answers Yes to a selection in Pip's chat: cites it and prefills without send
   );
 });
 
+it("reacts to the Pip message I picked, not the newest one", async () => {
+  const home = { ...threadWithHistory("pip-home", 3), withMessages: true as const };
+  using _environment = installFakeEnvironment([home], { acceptCommands: true });
+  using stack = new DisposableStack();
+  const previous = useDotStore.getState();
+  stack.defer(() => useDotStore.setState(previous, true));
+  previous.hatch({
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+    threadId: home.id,
+    name: "Pip",
+    hue: "blue",
+    instructions: "",
+    memory: "pip.md",
+    hatchedAt: 1_700_000_000_000,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const saved: Array<{ messageId: string; emoji: string }> = [];
+  const realFetch = globalThis.fetch;
+  using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.endsWith("/__fork/dot-reactions.json")) return Response.json({ reactions: {} });
+    if (url.endsWith("/__fork/dot-reaction")) {
+      saved.push(JSON.parse(String(init?.body)));
+      return Response.json({ reactions: {} });
+    }
+    return realFetch(input, init);
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/dot"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("Answer 2 for pip-home.")).toBeVisible();
+
+  const oldest = document
+    .querySelector<HTMLElement>('[data-assistant-citation-source="pip-home-assistant-0"]')!
+    .closest<HTMLElement>('[data-slot="dot-row"]')!;
+  await userEvent.hover(oldest);
+  await userEvent.click(oldest.querySelector<HTMLElement>('[data-slot="dot-react-button"]')!);
+  await page.getByRole("button", { name: "React 🎉" }).click();
+  await vi.waitFor(() =>
+    expect(saved).toEqual([
+      expect.objectContaining({ messageId: "pip-home-assistant-0", emoji: "🎉" }),
+    ]),
+  );
+});
+
 it("a fork chat's attached context rides on the next message as a chip and a record", async () => {
   const thread = threadWithHistory("attached", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
