@@ -1,6 +1,6 @@
 import type { ComposerContextRecord } from "@t3tools/contracts";
 import { createContext } from "react";
-import type { ComposerContextReference } from "../../lib/composerContextReferences";
+import type { ComposerContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 /** Fork: a chat that answers follow-ups its own way, whatever the global setting says. */
