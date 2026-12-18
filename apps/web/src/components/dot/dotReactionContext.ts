@@ -9,7 +9,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 
 import type { DotReactionsMap } from "../../../vite/dotReactionsModel";
-import type { ComposerContextReference } from "../../lib/composerContextReferences";
+import type { ComposerContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { DotChatItem } from "./dot.logic";
 
 export const PIP_REACTIONS_CONTEXT_KIND = "pip-reactions";
