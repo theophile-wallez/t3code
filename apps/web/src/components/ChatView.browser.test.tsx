@@ -228,7 +228,8 @@ it("answers Yes to a selection in Pip's chat: cites it and prefills without send
   await userEvent.click(yes);
 
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, home.id);
-  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("👍 Yes"));
+  // The emoji stays on the button; the reply itself is the plain word.
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("Yes"));
   const editor = page.getByTestId("composer-editor").element();
   await vi.waitFor(() => expect(editor.contains(document.activeElement)).toBe(true));
   expect(document.getSelection()?.toString()).toBe("");
@@ -239,7 +240,7 @@ it("answers Yes to a selection in Pip's chat: cites it and prefills without send
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({
         type: "message.dispatch",
-        text: expect.stringContaining("👍 Yes"),
+        text: expect.stringMatching(/\(t3-context:\/\/v1\/response\/[^)]+\) Yes$/),
         context: expect.objectContaining({
           records: expect.arrayContaining([
             expect.objectContaining({
