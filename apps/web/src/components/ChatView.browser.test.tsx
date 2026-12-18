@@ -5,6 +5,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  ComposerContextId,
   ORCHESTRATION_V2_WS_METHODS,
   ScheduledTaskId,
   ThreadId,
@@ -21,6 +22,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import { useDotStore } from "~/components/dot/dotStore";
+import { ForkComposerAttachedContextContext } from "~/components/chat/followUpBehaviorOverride";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -175,6 +177,56 @@ it("opens Pip's Live events dispatcher from settings without listing it in the s
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${dispatcher.id}`),
   );
   expect(row(dispatcher.id)).toBeNull();
+});
+
+it("a fork chat's attached context rides on the next message as a chip and a record", async () => {
+  const thread = threadWithHistory("attached", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const record = {
+    version: 1 as const,
+    kind: "pip-reactions",
+    contextId: ComposerContextId.make("pip-reactions_1"),
+    label: "Reacted 🎉",
+    payload: { reactions: [{ emoji: "🎉", itemId: "attached-assistant-0" }] },
+  };
+  const attached = vi.fn(() => ({
+    reference: { kind: record.kind, contextId: record.contextId, label: record.label },
+    record,
+  }));
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(
+    <ForkComposerAttachedContextContext value={attached}>
+      <AppRoot router={router} />
+    </ForkComposerAttachedContextContext>,
+    { router: false },
+  );
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  // An empty composer sends nothing, so it attaches nothing either.
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Enter}");
+  expect(attached).not.toHaveBeenCalled();
+
+  await insertText("thanks");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: expect.stringContaining(
+          "thanks [Reacted 🎉](t3-context://v1/pip-reactions/pip-reactions_1)",
+        ),
+        context: { version: 1, records: [record] },
+      }),
+    ),
+  );
 });
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {

@@ -53,7 +53,10 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
 import { type SetStateAction, use, useLayoutEffect, useRef } from "react";
-import { ForkComposerReplyContext } from "./followUpBehaviorOverride";
+import {
+  ForkComposerAttachedContextContext,
+  ForkComposerReplyContext,
+} from "./followUpBehaviorOverride";
 import { newInteractiveMessageId } from "../dot/dotStore";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -430,6 +433,7 @@ export function useComposerSend(input: ComposerSendInput) {
     reportFailure: false,
   });
   const forkComposerReply = use(ForkComposerReplyContext);
+  const readForkAttachedContext = use(ForkComposerAttachedContextContext);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const sendToMultipleModels = useMultipleModelSend({
@@ -885,7 +889,14 @@ export function useComposerSend(input: ComposerSendInput) {
     const promptWithForkReply = applyForkReply
       ? forkComposerReply.formatPrompt(draftPrompt)
       : draftPrompt;
-    const promptForSend = withReplyReference(promptWithForkReply, replyTo);
+    const forkAttached =
+      !queuedRunEdit.isEditing && hasForkReplyContent
+        ? (readForkAttachedContext?.() ?? null)
+        : null;
+    const promptWithReply = withReplyReference(promptWithForkReply, replyTo);
+    const promptForSend = forkAttached
+      ? ensureInlineContextReferences(promptWithReply, [forkAttached.reference])
+      : promptWithReply;
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
@@ -1197,6 +1208,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
         replyTo,
+        ...(forkAttached ? { extraRecords: [forkAttached.record] } : {}),
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
           attachmentId: attachmentIds[index] ?? attachment.id,

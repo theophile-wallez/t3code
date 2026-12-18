@@ -9,6 +9,7 @@ import {
   ProjectId,
   ThreadId,
   TurnItemId,
+  type AssistantCitation,
   type ServerProviderSkill,
 } from "@t3tools/contracts";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
@@ -19,7 +20,13 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import "../../index.css";
 import type { DotDraft } from "../../../vite/dotDraftsModel";
-import type { DotReactionsMap } from "../../../vite/dotReactionsModel";
+import {
+  applyYourReaction,
+  parseReactionsStore,
+  type DotReactionsMap,
+} from "../../../vite/dotReactionsModel";
+import { captureAssistantTextSelection } from "../../lib/assistantTextSelection";
+import { AssistantSelectionToolbar } from "../chat/AssistantSelectionToolbar";
 import { useForkFeatureStore } from "../../forkFeatures/forkFeatureStore";
 import { useForkNetworkStore } from "../../forkFeatures/forkNetworkStore";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
@@ -39,7 +46,13 @@ import { DotConversationScroll, DotHistoryControl, useDotHistoryAutoLoad } from 
 import { DotDraftCard } from "./DotDraftCard";
 import { DotMessageAvatarSetting } from "./DotSettings";
 import { DotSkillsContext } from "./DotText";
-import { buildDotChat, buildDotFeed, withReply } from "./dot.logic";
+import {
+  buildDotChat,
+  buildDotFeed,
+  dotSelectionReply,
+  withReply,
+  type DotChatItem,
+} from "./dot.logic";
 import type { DotIdentity } from "./dotStore";
 import type { DotTimelineItem } from "./dotDrafts.logic";
 import { useDotFind } from "./useDotFind";
@@ -470,6 +483,7 @@ describe("Pip message acknowledgments and emoji reactions", () => {
           emoji: "👀",
           updatedAt: NOW + 500,
           threadId: DOT.threadId,
+          by: "dot",
         },
       };
       await screen.rerender(renderAckLane(items, reactions));
@@ -1194,6 +1208,210 @@ describe("Inline reference chips inside Pip user vs dot bubbles", () => {
   });
 });
 
+describe("Reacting to and quoting Pip's messages", () => {
+  const PIP_ITEM: DotChatItem = {
+    id: "r1:dot",
+    kind: "dot",
+    at: NOW,
+    level: "chat",
+    source: null,
+    session: null,
+    bubbles: ["Shipped #42 to production today.", "Next up: the flaky checkout test."],
+    more: null,
+    response: {
+      messageId: "a1",
+      itemId: TurnItemId.make("item-a1"),
+      text: "Shipped #42 to production today.\n\nNext up: the flaky checkout test.",
+    },
+  };
+
+  function ReactingHost() {
+    // Each pick goes through the same store update the dev server applies to reactions.json.
+    const [raw, setRaw] = useState<Record<string, unknown>>({});
+    return (
+      <SharedTooltipProvider>
+        <ReferenceThreadContext
+          value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}
+        >
+          <div className="w-[640px] px-4">
+            <div data-testid="react-lane" className="mx-auto flex w-full min-w-0 flex-col gap-1">
+              <ChatItems
+                items={[PIP_ITEM]}
+                dot={DOT}
+                showAvatars={true}
+                reactions={parseReactionsStore(raw)}
+                onReact={(messageId, emoji) =>
+                  setRaw((current) =>
+                    applyYourReaction(current, { messageId, emoji, threadId: DOT.threadId }, NOW),
+                  )
+                }
+                onDraftChange={vi.fn()}
+                cwd="/workspace/app"
+                openedAt={NOW}
+                onRetry={vi.fn()}
+                onReply={undefined}
+                onImageExpand={vi.fn()}
+              />
+            </div>
+          </div>
+        </ReferenceThreadContext>
+      </SharedTooltipProvider>
+    );
+  }
+
+  it("toggles my reaction on a Pip message from the picker and the pill without moving the bubble", async () => {
+    resetStores();
+    try {
+      await using screen = await render(<ReactingHost />);
+      const pill = () =>
+        screen.container.querySelector<HTMLElement>('[data-slot="dot-your-reaction-pill"]');
+      const bubbles = () =>
+        screen.container.querySelectorAll<HTMLElement>('[data-slot="dot-bubble"]');
+      await expect.poll(() => bubbles()[1]?.textContent).toContain("flaky checkout test.");
+      const lane = screen.container.querySelector<HTMLElement>('[data-testid="react-lane"]')!;
+      // Relative to the lane: clicking into the popover may scroll the test page itself.
+      const bubbleBox = () => {
+        const bubble = bubbles()[1]!.getBoundingClientRect();
+        const origin = lane.getBoundingClientRect();
+        return { top: bubble.top - origin.top, right: bubble.right - origin.left };
+      };
+      const before = bubbleBox();
+      expect(pill()).toBeNull();
+
+      const pick = async (label: string) => {
+        const triggers = screen.container.querySelectorAll<HTMLElement>(
+          '[data-slot="dot-react-button"]',
+        );
+        expect(triggers).toHaveLength(2);
+        await userEvent.click(triggers[0]!);
+        const option = () => document.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
+        await expect.poll(option).not.toBeNull();
+        await userEvent.click(option()!);
+      };
+
+      await pick("React 👍");
+      await expect.poll(() => pill()?.textContent).toBe("👍");
+      // The pill hangs off the last bubble's outer edge; the bubble itself does not move.
+      const after = bubbleBox();
+      expect(bubbles()[1]!.contains(pill())).toBe(true);
+      expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(after.right - before.right)).toBeLessThanOrEqual(0.5);
+      expect(pill()!.getBoundingClientRect().right).toBeGreaterThan(
+        bubbles()[1]!.getBoundingClientRect().right,
+      );
+
+      // Picking the same emoji again takes it back.
+      await pick("Remove 👍");
+      await expect.poll(() => pill()).toBeNull();
+
+      // Another one, then the pill itself removes it.
+      await pick("React ❤️");
+      await expect.poll(() => pill()?.textContent).toBe("❤️");
+      await userEvent.click(pill()!);
+      await expect.poll(() => pill()).toBeNull();
+
+      // Off removes the picker.
+      useForkFeatureStore.getState().set("pipReactToMessages", false);
+      await expect
+        .poll(() => screen.container.querySelector('[data-slot="dot-react-button"]'))
+        .toBeNull();
+    } finally {
+      resetStores();
+    }
+  });
+
+  it("cites exactly a partial selection in one bubble, and refuses one that spans two bubbles", async () => {
+    resetStores();
+    const cited: Array<AssistantCitation> = [];
+    function QuotingHost() {
+      const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+      return (
+        <SharedTooltipProvider>
+          <ReferenceThreadContext
+            value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}
+          >
+            <div className="flex h-[480px] w-[640px] flex-col">
+              <AssistantSelectionToolbar
+                viewport={viewport}
+                isWorking={false}
+                threadRef={scopeThreadRef(DOT.environmentId, DOT.threadId)}
+                onCite={(citation) => {
+                  cited.push(citation);
+                  return true;
+                }}
+              />
+              <DotConversationScroll composerInset={0} containerRef={setViewport}>
+                <ChatItems
+                  items={[PIP_ITEM]}
+                  dot={DOT}
+                  showAvatars={true}
+                  onDraftChange={vi.fn()}
+                  cwd="/workspace/app"
+                  openedAt={NOW}
+                  onRetry={vi.fn()}
+                  onReply={undefined}
+                  onImageExpand={vi.fn()}
+                />
+              </DotConversationScroll>
+            </div>
+          </ReferenceThreadContext>
+        </SharedTooltipProvider>
+      );
+    }
+    try {
+      await using screen = await render(<QuotingHost />);
+      const textNode = (needle: string) => {
+        const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.textContent?.includes(needle)) return node as Text;
+        }
+        throw new Error(`No text node with ${needle}`);
+      };
+      const select = (start: Text, startOffset: number, end: Text, endOffset: number) => {
+        const range = document.createRange();
+        range.setStart(start, startOffset);
+        range.setEnd(end, endOffset);
+        const selection = document.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return selection;
+      };
+      const viewport = screen.container.querySelector<HTMLElement>(
+        '[data-slot="dot-chat-scroll"]',
+      )!;
+
+      // Across two bubbles of the same message: nothing to cite.
+      const first = textNode("Shipped #42");
+      const second = textNode("flaky checkout");
+      const across = select(first, 8, second, 12);
+      expect(captureAssistantTextSelection(viewport, across)).toBeNull();
+
+      // Part of one bubble: T3's own Cite action, carrying the exact text.
+      const start = first.data.indexOf("#42");
+      select(first, start, first, start + "#42 to production".length);
+      const cite = () =>
+        document.querySelector<HTMLElement>('[aria-label="Cite selection in composer"]');
+      await expect.poll(cite).not.toBeNull();
+      await userEvent.click(cite()!);
+      expect(cited).toHaveLength(1);
+      expect(cited[0]).toMatchObject({
+        messageId: "a1",
+        threadId: DOT.threadId,
+        environmentId: DOT.environmentId,
+        text: "#42 to production",
+      });
+      expect(dotSelectionReply([PIP_ITEM], cited[0]!)).toMatchObject({
+        kind: "response",
+        itemId: "item-a1",
+        citation: { text: "#42 to production" },
+      });
+    } finally {
+      document.getSelection()?.removeAllRanges();
+      resetStores();
+    }
+  });
+});
+
 describe("Replying to own user messages in Pip chat", () => {
   it("renders a reply action on user bubbles without shifting right alignment or colliding with reactions, and labels self-replies vs Pip replies", async () => {
     resetStores();
@@ -1256,7 +1474,13 @@ describe("Replying to own user messages in Pip chat", () => {
         },
       ];
       const reactions: DotReactionsMap = {
-        u1: { messageId: "u1", emoji: "👀", updatedAt: NOW + 500, threadId: DOT.threadId },
+        u1: {
+          messageId: "u1",
+          emoji: "👀",
+          updatedAt: NOW + 500,
+          threadId: DOT.threadId,
+          by: "dot",
+        },
       };
 
       await using screen = await render(

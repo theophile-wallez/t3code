@@ -12,7 +12,7 @@ import type { RootContent } from "hast";
 import { markdownTree } from "../../markdown/wordsHast";
 import { hasPullRequestPreviewHash, parseReferenceLink } from "../references/references.logic";
 import { useNavigate } from "@tanstack/react-router";
-import { MessageId } from "@t3tools/contracts";
+import { MessageId, type AssistantCitation } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 import {
   CheckCheckIcon,
@@ -22,6 +22,7 @@ import {
   ReplyIcon,
   SearchIcon,
   SettingsIcon,
+  SmilePlusIcon,
 } from "lucide-react";
 import { type CSSProperties, type Ref, useContext, useEffect, useRef, useState } from "react";
 
@@ -59,9 +60,11 @@ import { openExpandedImagePreview } from "../chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { BuildkiteSummary } from "../chat/BuildkiteSummary";
 import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
+import { AssistantSelectionToolbar } from "../chat/AssistantSelectionToolbar";
 import {
   ComposerDictationOff,
   FollowUpBehaviorOverride,
+  ForkComposerAttachedContextContext,
   ForkComposerReplyContext,
   type ForkComposerReply,
 } from "../chat/followUpBehaviorOverride";
@@ -70,7 +73,9 @@ import { openThreadFind } from "../chat/threadFindStore";
 import { useForkFeature } from "../../forkFeatures/forkFeatureStore";
 import { usePipMessageAvatars } from "../../forkFeatures/forkNetworkStore";
 import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 import { SidebarInset } from "../ui/sidebar";
 import { DotAvatar } from "./DotAvatar";
 import { DOT_SETTINGS_PATH } from "./DotCoordinator";
@@ -101,6 +106,7 @@ import {
   dotBubbleCornerClassName,
   dotBubblePosition,
   dotHue,
+  dotSelectionReply,
   findReplyTargetItemId,
   replyBannerPreview,
   routineEmoji,
@@ -133,9 +139,11 @@ import { useDot, useDotFeed, useDotMood, type DotState } from "./useDot";
 import { useDotActions } from "./useDotActions";
 import { useDotFind } from "./useDotFind";
 import { useDotReactions } from "./useDotReactions";
+import { pipReactionsContext } from "./dotReactionContext";
 import type { DotDraft } from "../../../vite/dotDraftsModel";
 import {
   resolveDotReactions,
+  resolveYourReactions,
   type DotMessageReaction,
   type DotReactionsMap,
 } from "../../../vite/dotReactionsModel";
@@ -182,6 +190,8 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   // T3's own composer, through ChatView; replying to a bubble goes through its handle.
   const composer = useRef<ChatComposerHandle | null>(null);
   const replyEnabled = useForkFeature("pipReplyToBubble");
+  const quoteEnabled = useForkFeature("pipQuoteSelection");
+  const reactEnabled = useForkFeature("pipReactToMessages");
   const dictation = useForkFeature("pipDictation");
   const liveWorkersEnabled = useForkFeature("pipLiveWorkers");
   const showMessageAvatars = usePipMessageAvatars();
@@ -207,7 +217,11 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   const timeline =
     items && draftsEnabled ? withDrafts(items, drafts.drafts ?? [], { oldestLoadedAt }) : items;
   const typing = items?.at(-1)?.kind === "typing";
-  const reactions = useDotReactions(acksEnabled, state.running || typing);
+  const { reactions, react } = useDotReactions(
+    acksEnabled || reactEnabled,
+    state.running || typing,
+    dot.threadId,
+  );
   const repo = usualRepo(
     (items ?? []).flatMap((item) =>
       item.kind === "dot"
@@ -275,6 +289,28 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
     );
     if (accepted) composer.current?.focusAtEnd();
   };
+
+  /** Cites exactly the text I selected in one of the dot's messages, with the item it came from. */
+  const citeSelection = (citation: AssistantCitation) => {
+    const record = dotSelectionReply(items ?? [], citation);
+    if (!record) return false;
+    setUserReply(null);
+    const accepted = composer.current?.replyToResponse(record) ?? false;
+    if (accepted) composer.current?.focusAtEnd();
+    return accepted;
+  };
+
+  const reactToDot = (messageId: string, emoji: string) => {
+    void react(messageId, emoji).then((saved) => {
+      if (!saved) toastManager.add({ type: "error", title: "The reaction could not be saved" });
+    });
+  };
+
+  /** Read when I send: my reactions since my last message ride along to the dot. */
+  const readReactionsContext = () =>
+    reactEnabled && items
+      ? pipReactionsContext({ items, reactions, threadId: dot.threadId })
+      : null;
 
   /** Quotes one of my own earlier messages in the composer so I can repeat or reference it. */
   const replyToYou = (quote: string, itemId: string) => {
@@ -446,6 +482,9 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
           onRetry={(text) => void actions.ask(dot, text)}
           onReply={replyEnabled ? reply : undefined}
           onReplyYou={replyEnabled ? replyToYou : undefined}
+          onReact={reactEnabled ? reactToDot : undefined}
+          onCite={quoteEnabled ? citeSelection : undefined}
+          working={typing}
           onImageExpand={expandImage}
           onFocusComposer={() => composer.current?.focusAtEnd()}
           onJumpToItem={jumpToItem}
@@ -504,14 +543,16 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
                 <FollowUpBehaviorOverride value="steer">
                   <ComposerDictationOff value={!dictation}>
                     <ForkComposerReplyContext value={forkComposerReply}>
-                      <ChatView
-                        environmentId={dot.environmentId}
-                        threadId={dot.threadId}
-                        routeKind="server"
-                        forkHeader={header}
-                        forkHeaderActions={headerActions}
-                        forkTimeline={conversation}
-                      />
+                      <ForkComposerAttachedContextContext value={readReactionsContext}>
+                        <ChatView
+                          environmentId={dot.environmentId}
+                          threadId={dot.threadId}
+                          routeKind="server"
+                          forkHeader={header}
+                          forkHeaderActions={headerActions}
+                          forkTimeline={conversation}
+                        />
+                      </ForkComposerAttachedContextContext>
                     </ForkComposerReplyContext>
                   </ComposerDictationOff>
                 </FollowUpBehaviorOverride>
@@ -717,6 +758,9 @@ function DotConversationArea(props: {
   readonly onRetry: (text: string) => void;
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
   readonly onReplyYou: ((quote: string, itemId: string) => void) | undefined;
+  readonly onReact: ((messageId: string, emoji: string) => void) | undefined;
+  readonly onCite: ((citation: AssistantCitation) => boolean) | undefined;
+  readonly working: boolean;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
   readonly onFocusComposer: () => void;
   readonly onJumpToItem: (itemId: string) => void;
@@ -770,6 +814,14 @@ function DotConversationArea(props: {
         }}
       />
       {props.liveWorkersEnabled ? <DotLiveWorkers dot={dot} /> : null}
+      {props.onCite ? (
+        <AssistantSelectionToolbar
+          viewport={scrollContainer}
+          isWorking={props.working}
+          threadRef={props.threadRef}
+          onCite={props.onCite}
+        />
+      ) : null}
       <DotConversationScroll
         composerInset={props.composerInset}
         containerRef={registerScrollContainer}
@@ -809,6 +861,7 @@ function DotConversationArea(props: {
             onRetry={props.onRetry}
             onReply={props.onReply}
             onReplyYou={props.onReplyYou}
+            onReact={props.onReact}
             onJumpToItem={props.onJumpToItem}
             highlightedItemId={props.highlightedItemId}
             findQuery={find.trimmedQuery}
@@ -1052,6 +1105,8 @@ export function ChatItems(props: {
   readonly onRetry: (text: string) => void;
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
   readonly onReplyYou?: ((quote: string, itemId: string) => void) | undefined;
+  /** Sets my reaction on one of the dot's messages; `""` removes it. */
+  readonly onReact?: ((messageId: string, emoji: string) => void) | undefined;
   readonly onJumpToItem?: ((itemId: string) => void) | undefined;
   readonly highlightedItemId?: string | null | undefined;
   readonly findQuery?: string | undefined;
@@ -1075,10 +1130,16 @@ export function ChatItems(props: {
   const prVisualsEnabled = useForkFeature("chatPullRequestVisuals");
   const pullRequestRollup = useForkFeature("chatPullRequestRollup");
   const acksEnabled = props.acksEnabled ?? defaultAcksEnabled;
+  const reactEnabled = useForkFeature("pipReactToMessages");
   const resolvedReactions =
     acksEnabled && props.reactions
       ? resolveDotReactions(props.items, props.reactions, props.dot.threadId)
       : null;
+  const yourReactions =
+    reactEnabled && props.reactions
+      ? resolveYourReactions(props.items, props.reactions, props.dot.threadId)
+      : null;
+  const onReact = reactEnabled ? props.onReact : undefined;
   const visualPrsByItem = selectVisualPullRequestsByItem(props.items, repo, prVisualsEnabled);
 
   const analyzedBubblesByItem = new Map<string, ReadonlyArray<AnalyzedDotBubble>>();
@@ -1126,6 +1187,7 @@ export function ChatItems(props: {
         ping: item.level === "ping",
         hasHeader: item.source !== null || item.session !== null,
         hasMore: Boolean(item.more),
+        hasReaction: yourReactions?.has(item.id) ?? false,
         bubbles: analyzed.map((entry) => ({
           mediaOnly: entry.mediaOnly,
           hasVisualPrs: entry.visualPrs.length > 0,
@@ -1212,6 +1274,7 @@ export function ChatItems(props: {
             acksEnabled={acksEnabled}
             showAck={showAck}
             reaction={reaction}
+            yourReaction={yourReactions?.get(item.id) ?? null}
             replyTargetId={replyTargetId}
             grouping={grouping}
             analyzedBubbles={analyzedBubblesByItem.get(item.id)}
@@ -1221,6 +1284,7 @@ export function ChatItems(props: {
             onRetry={props.onRetry}
             onReply={props.onReply}
             onReplyYou={props.onReplyYou}
+            onReact={onReact}
             onJumpToItem={props.onJumpToItem}
             onImageExpand={props.onImageExpand}
           />
@@ -1242,6 +1306,8 @@ function ChatItem(props: {
   readonly acksEnabled: boolean;
   readonly showAck: boolean;
   readonly reaction: DotMessageReaction | null;
+  /** Mine, on a dot message. */
+  readonly yourReaction: DotMessageReaction | null;
   readonly replyTargetId: string | null;
   readonly grouping: DotItemBubbleGrouping;
   readonly analyzedBubbles?: ReadonlyArray<AnalyzedDotBubble> | undefined;
@@ -1251,6 +1317,7 @@ function ChatItem(props: {
   readonly onRetry: (text: string) => void;
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
   readonly onReplyYou?: ((quote: string, itemId: string) => void) | undefined;
+  readonly onReact?: ((messageId: string, emoji: string) => void) | undefined;
   readonly onJumpToItem?: ((itemId: string) => void) | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
@@ -1514,6 +1581,31 @@ function ChatItem(props: {
         !lastBubbleEntry.mediaOnly &&
         lastBubbleEntry.visualPrs.length === 0;
       const morePosition = dotBubblePosition(moreConnectsToLastBubble, false);
+      const messageId = item.response?.messageId ?? null;
+      const onReact = props.onReact;
+      const reactTo =
+        messageId !== null && onReact ? (emoji: string) => onReact(messageId, emoji) : undefined;
+      const yourEmoji = props.yourReaction?.emoji ?? null;
+      const picker = reactTo ? (
+        <DotReactionPicker
+          current={yourEmoji}
+          onPick={(emoji) => reactTo(emoji === yourEmoji ? "" : emoji)}
+        />
+      ) : null;
+      const yourPill =
+        yourEmoji === null ? null : (
+          <YourReactionPill
+            key={yourEmoji}
+            emoji={yourEmoji}
+            onRemove={reactTo ? () => reactTo("") : undefined}
+          />
+        );
+      // On the last bubble shown, so it never sits between two bubbles of the message.
+      const pillOnMore = showMore && moreText !== null;
+      const citation =
+        messageId === null
+          ? undefined
+          : { messageId, environmentId: dot.environmentId, threadId: dot.threadId };
       return (
         <div className="flex min-w-0 flex-col gap-0.5" data-image-gallery>
           <DotSourceHeader
@@ -1563,6 +1655,7 @@ function ChatItem(props: {
                           : undefined
                   }
                   avatar={showRowAvatar}
+                  react={picker}
                   onReply={
                     item.response === null || !props.onReply
                       ? undefined
@@ -1580,6 +1673,8 @@ function ChatItem(props: {
                     hasPrBatch={entry.hasPrBatch}
                     hasCompare={hasCompare}
                     hasVideo={hasVideo}
+                    citation={citation}
+                    overlay={isLastBubbleInItem && !pillOnMore ? yourPill : null}
                   />
                 </DotRow>
                 {entry.visualPrs.length > 0 ? (
@@ -1625,6 +1720,7 @@ function ChatItem(props: {
                               : "batch"
                             : undefined
                     }
+                    react={picker}
                   >
                     <DotBubble
                       text={moreText}
@@ -1637,6 +1733,8 @@ function ChatItem(props: {
                       message={props.message}
                       streaming={Boolean(item.streaming)}
                       streamingId={`${item.response?.messageId ?? item.id}:more`}
+                      citation={citation}
+                      overlay={pillOnMore ? yourPill : null}
                     />
                   </DotRow>
                 </div>
@@ -1748,6 +1846,8 @@ function DotRow(props: {
   readonly avatar?: boolean;
   readonly showAvatars?: boolean;
   readonly wide?: "batch" | "full" | "video" | undefined;
+  /** The reaction picker, shown on hover beside Reply. */
+  readonly react?: React.ReactNode;
   readonly onReply?: (() => void) | undefined;
   readonly children: React.ReactNode;
 }) {
@@ -1774,6 +1874,7 @@ function DotRow(props: {
       >
         {props.children}
       </div>
+      {props.react}
       {props.onReply ? (
         <button
           type="button"
@@ -1800,8 +1901,21 @@ function DotBubble(props: {
   readonly hasPrBatch: boolean;
   readonly hasCompare: boolean;
   readonly hasVideo?: boolean;
+  /** Marks the text as one of the dot's messages, so selecting part of it can cite it. */
+  readonly citation?:
+    | { readonly messageId: string; readonly environmentId: string; readonly threadId: string }
+    | undefined;
+  /** Pinned to the bubble's edge, such as my reaction. */
+  readonly overlay?: React.ReactNode;
 }) {
   const repo = useContext(DotRepoContext);
+  const citationSource = props.citation
+    ? {
+        "data-assistant-citation-source": props.citation.messageId,
+        "data-assistant-citation-environment": props.citation.environmentId,
+        "data-assistant-citation-thread": props.citation.threadId,
+      }
+    : {};
   const body = (
     <ReferenceChipContext value={{ onAccent: false, Media: PullRequestChipMediaTrigger }}>
       <AssistantMessageBody
@@ -1820,12 +1934,14 @@ function DotBubble(props: {
       <div
         data-dot-frameless-media=""
         data-thread-find-text="true"
+        {...citationSource}
         className={cn(
-          "min-w-0 max-w-full",
+          "relative min-w-0 max-w-full",
           props.hasCompare || props.hasVideo ? "w-full" : "w-fit",
         )}
       >
         {body}
+        {props.overlay}
       </div>
     );
   }
@@ -1835,12 +1951,13 @@ function DotBubble(props: {
       position={props.position}
       fullWidth={props.hasPrBatch || props.hasCompare || Boolean(props.hasVideo)}
     >
-      <div data-thread-find-text="true" className="min-w-0">
+      <div data-thread-find-text="true" {...citationSource} className="min-w-0">
         {body}
         {props.hasPrBatch ? (
           <PullRequestRollup text={props.text} repo={repo} variant="bubble" className="mt-2.5" />
         ) : null}
       </div>
+      {props.overlay}
     </Bubble>
   );
 }
@@ -1908,6 +2025,103 @@ function DotReactionPill(props: { readonly emoji: string; readonly dotName: stri
   );
 }
 
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "🙏"] as const;
+
+/** Picks my reaction on a dot message; the same markup as T3's pull request reaction picker. */
+function DotReactionPicker(props: {
+  readonly current: string | null;
+  readonly onPick: (emoji: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            data-slot="dot-react-button"
+            aria-label="React"
+            className="flex size-7 shrink-0 cursor-pointer items-center justify-center self-center rounded-full text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:opacity-100 pointer-coarse:opacity-100"
+          />
+        }
+      >
+        <SmilePlusIcon className="size-3.5" />
+      </PopoverTrigger>
+      <PopoverPopup align="center" side="top" padding="compact">
+        <div
+          role="group"
+          aria-label="Reactions"
+          data-slot="dot-reaction-picker"
+          className="flex items-center gap-0.5"
+        >
+          {QUICK_REACTIONS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              aria-pressed={props.current === emoji}
+              aria-label={props.current === emoji ? `Remove ${emoji}` : `React ${emoji}`}
+              className={cn(
+                "flex size-7 cursor-pointer items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                props.current === emoji &&
+                  "bg-primary/10 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
+              )}
+              onClick={() => {
+                setOpen(false);
+                props.onPick(emoji);
+              }}
+            >
+              <span aria-hidden>{emoji}</span>
+            </button>
+          ))}
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+/** My reaction, tucked on the dot bubble's outer edge; clicking it takes it back. */
+function YourReactionPill(props: {
+  readonly emoji: string;
+  readonly onRemove?: (() => void) | undefined;
+}) {
+  const label = props.onRemove
+    ? `You reacted ${props.emoji}. Remove`
+    : `You reacted ${props.emoji}`;
+  const className =
+    "motion-safe:animate-reaction-pop absolute -right-2 -bottom-1.5 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-border/80 bg-card px-1.5 text-xs leading-none shadow-xs ring-2 ring-background select-none";
+  return (
+    <SharedTooltipTrigger
+      render={
+        props.onRemove ? (
+          <button
+            type="button"
+            data-slot="dot-your-reaction-pill"
+            data-thread-find-ignore=""
+            aria-label={label}
+            onClick={props.onRemove}
+            className={cn(
+              className,
+              "cursor-pointer outline-hidden hover:border-primary/60 focus-visible:ring-ring",
+            )}
+          />
+        ) : (
+          <span
+            data-slot="dot-your-reaction-pill"
+            data-thread-find-ignore=""
+            role="img"
+            aria-label={label}
+            className={className}
+          />
+        )
+      }
+      label={props.onRemove ? "You reacted · click to remove" : "You reacted"}
+      side="bottom"
+    >
+      {props.emoji}
+    </SharedTooltipTrigger>
+  );
+}
+
 function Bubble(props: {
   readonly ping: boolean;
   readonly position?: DotBubblePosition | undefined;
@@ -1920,7 +2134,7 @@ function Bubble(props: {
       data-slot="dot-bubble"
       data-bubble-position={position}
       className={cn(
-        "min-w-0 max-w-full bg-foreground/8 text-sm",
+        "relative min-w-0 max-w-full bg-foreground/8 text-sm",
         dotBubbleCornerClassName("left", position),
         props.fullWidth ? "w-full px-3.5 py-2.5" : "w-fit px-3.5 py-2",
         props.ping && "bg-warning/14",

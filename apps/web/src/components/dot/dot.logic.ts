@@ -2,15 +2,19 @@
 import { splitMarkdownBlocks } from "../chat/markdownStreamBlocks";
 import { isBeforeAfterPair } from "../media/imageCompare.logic";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { withoutPipReactionsReference } from "./dotReactionContext";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import { responseContextRecord } from "../../lib/composerContextRecords";
 import {
   ThreadId,
+  type AssistantCitation,
   type ChatAttachment,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type ScheduledTask,
+  type ResponseContextRecord,
   type ScheduledTaskUpsertSchedule,
   type TurnItemId,
 } from "@t3tools/contracts";
@@ -1434,7 +1438,26 @@ export function withReply(
   return text.length > 0 ? `${prefix}${line}\n\n${text}` : `${prefix}${line}`;
 }
 
-export function splitReply(text: string, replyContext?: DotReplyContext | null): DotSplitReply {
+/**
+ * The reply a text selection in one of the dot's messages makes: exactly the selected excerpt,
+ * plus the turn item it came from so the dot can reread the whole message. `null` when the
+ * message is not in the chat.
+ */
+export function dotSelectionReply(
+  items: ReadonlyArray<DotChatItem>,
+  citation: AssistantCitation,
+): ResponseContextRecord | null {
+  const item = items.find(
+    (candidate) => candidate.kind === "dot" && candidate.response?.messageId === citation.messageId,
+  );
+  const response = item?.kind === "dot" ? item.response : null;
+  return response
+    ? responseContextRecord({ citation, itemId: response.itemId, subagents: [] })
+    : null;
+}
+
+export function splitReply(rawText: string, replyContext?: DotReplyContext | null): DotSplitReply {
+  const text = withoutPipReactionsReference(rawText);
   const firstRef = collectComposerContextReferences(text)[0];
   if (firstRef?.kind === "response" && firstRef.start === 0) {
     const matchedRecord =
@@ -1605,6 +1628,8 @@ export type DotBubbleGroupItem =
       readonly ping: boolean;
       readonly hasHeader: boolean;
       readonly hasMore: boolean;
+      /** My reaction hangs off its last bubble. */
+      readonly hasReaction?: boolean;
       readonly bubbles: ReadonlyArray<{
         readonly mediaOnly: boolean;
         readonly hasVisualPrs: boolean;
@@ -1644,6 +1669,7 @@ function canGroupAdjacentItems(previous: DotBubbleGroupItem, current: DotBubbleG
     return (
       previous.ping === current.ping &&
       !previous.hasMore &&
+      !previous.hasReaction &&
       !current.hasHeader &&
       prevLast !== undefined &&
       !prevLast.mediaOnly &&
@@ -1670,9 +1696,9 @@ export function computeDotBubbleGrouping(
     const groupedWithNext = connectedToPrev[index + 1] === true;
     const afterReaction =
       previous !== undefined &&
-      previous.kind === "you" &&
-      previous.hasReaction &&
-      item.kind === "you" &&
+      previous.kind !== "other" &&
+      previous.hasReaction === true &&
+      item.kind === previous.kind &&
       item.at - previous.at <= DOT_STAMP_GAP_MS;
 
     if (item.kind !== "dot") {

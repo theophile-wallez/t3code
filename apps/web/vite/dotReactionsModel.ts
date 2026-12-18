@@ -1,5 +1,6 @@
-// Fork-only: emoji reactions Pip places on user messages, shared by the dev server and the chat.
-// No Node or app imports: both the Vite plugin and the browser bundle this file.
+// Fork-only: emoji reactions in Pip's chat, shared by the dev server and the chat. Pip places
+// them on my messages with its MCP server; I place them on Pip's (`by: "you"`). No Node or app
+// imports: both the Vite plugin and the browser bundle this file.
 
 export const LATEST_REACTION_PREFIX = "@latest:";
 export const MAX_REACTION_ENTRIES = 200;
@@ -12,14 +13,18 @@ export const REACTION_KEY = /^(?:@latest:\d{1,16}(?:_\d{1,6})?|[A-Za-z0-9_.:-]{1
 const EMOJI_PATTERN = /\p{Extended_Pictographic}|\u{20E3}|^[\u{1F1E6}-\u{1F1FF}]{2}$/u;
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+export type DotReactionAuthor = "dot" | "you";
+
 export interface DotMessageReaction {
   /** Real message id, or `@latest:<timestamp>` when Pip omitted `messageId`. */
   readonly messageId: string;
   /** Single emoji grapheme, or `""` for a removal tombstone on an `@latest:*` target. */
   readonly emoji: string;
   readonly updatedAt: number;
-  /** The T3 thread that reacted, when its agent provided `T3CODE_THREAD_ID`. */
+  /** Pip's thread: the agent's `T3CODE_THREAD_ID` for Pip's reactions, the chat's for mine. */
   readonly threadId: string | null;
+  /** Who reacted: Pip on my message (stored without `by`), or me on one of Pip's. */
+  readonly by: DotReactionAuthor;
 }
 
 export type DotReactionsMap = Readonly<Record<string, DotMessageReaction>>;
@@ -59,12 +64,58 @@ export function parseReaction(key: string, value: unknown): DotMessageReaction |
   if (emoji === null || updatedAt === null) return null;
   // Empty-string tombstones are only kept for `@latest:*` entries; explicit ids are deleted.
   if (emoji === "" && !key.startsWith(LATEST_REACTION_PREFIX)) return null;
+  const by: DotReactionAuthor = input.by === "you" ? "you" : "dot";
+  if (by === "you" && key.startsWith(LATEST_REACTION_PREFIX)) return null;
   return {
     messageId: key,
     emoji,
     updatedAt,
     threadId: text(input.threadId),
+    by,
   };
+}
+
+/** Keeps the newest entries, as Pip's MCP server does, so both writers prune alike. */
+function pruneRawReactions(raw: Record<string, unknown>): Record<string, unknown> {
+  const updatedAt = (entry: unknown) =>
+    time((entry as { updatedAt?: unknown } | null)?.updatedAt) ?? -1;
+  const entries = Object.entries(raw)
+    .filter(([, entry]) => updatedAt(entry) >= 0)
+    .sort(([, a], [, b]) => updatedAt(b) - updatedAt(a))
+    .slice(0, MAX_REACTION_ENTRIES);
+  return Object.fromEntries(entries);
+}
+
+/**
+ * My reaction on one of Pip's messages, applied to the raw `reactions.json` object. `""` removes
+ * it. Other entries, including Pip's, pass through untouched. Throws on invalid input.
+ */
+export function applyYourReaction(
+  raw: unknown,
+  input: { readonly messageId: unknown; readonly emoji: unknown; readonly threadId: unknown },
+  now: number,
+): Record<string, unknown> {
+  const store: Record<string, unknown> =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? { ...(raw as Record<string, unknown>) }
+      : {};
+  const messageId = typeof input.messageId === "string" ? input.messageId : "";
+  if (!EXPLICIT_MESSAGE_ID.test(messageId) || messageId.startsWith(LATEST_REACTION_PREFIX)) {
+    throw new Error("A reaction needs the id of one of Pip's messages");
+  }
+  const emoji = validateReactionEmoji(input.emoji);
+  if (emoji === null) throw new Error("A reaction is a single emoji");
+  if (emoji === "") delete store[messageId];
+  else {
+    store[messageId] = {
+      messageId,
+      emoji,
+      updatedAt: now,
+      threadId: text(input.threadId),
+      by: "you",
+    };
+  }
+  return pruneRawReactions(store);
 }
 
 export function parseReactionsStore(value: unknown): Record<string, DotMessageReaction> {
@@ -111,6 +162,7 @@ export function resolveDotReactions(
   };
 
   for (const reaction of Object.values(reactions)) {
+    if (reaction.by === "you") continue;
     if (threadId && reaction.threadId && reaction.threadId !== threadId) continue;
 
     if (reaction.messageId.startsWith(LATEST_REACTION_PREFIX)) {
@@ -135,6 +187,29 @@ export function resolveDotReactions(
   const resolved = new Map<string, DotMessageReaction>();
   for (const [itemId, { reaction }] of winners) {
     if (reaction.emoji) resolved.set(itemId, reaction);
+  }
+  return resolved;
+}
+
+export interface DotYourReactionTargetItem {
+  readonly kind: string;
+  readonly id: string;
+  readonly response?: { readonly messageId: string } | null | undefined;
+}
+
+/** My reactions on Pip's messages, keyed by the timeline item that shows each message. */
+export function resolveYourReactions(
+  items: ReadonlyArray<DotYourReactionTargetItem>,
+  reactions: DotReactionsMap,
+  threadId?: string | null,
+): Map<string, DotMessageReaction> {
+  const resolved = new Map<string, DotMessageReaction>();
+  for (const item of items) {
+    if (item.kind !== "dot" || !item.response) continue;
+    const reaction = reactions[item.response.messageId];
+    if (!reaction || reaction.by !== "you" || !reaction.emoji) continue;
+    if (threadId && reaction.threadId && reaction.threadId !== threadId) continue;
+    resolved.set(item.id, reaction);
   }
   return resolved;
 }
