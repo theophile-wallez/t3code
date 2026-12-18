@@ -300,6 +300,16 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
     return accepted;
   };
 
+  /** Cites the selection like Cite and starts my answer with it, leaving the send to me. */
+  const answerSelection = (citation: AssistantCitation, answer: string) => {
+    if (!citeSelection(citation)) return false;
+    // Never overwrite a draft I already started; the citation still lands on it.
+    if (composer.current?.readSnapshot().value.trim() === "") {
+      composer.current.insertTextAtEnd(answer);
+    }
+    return true;
+  };
+
   const reactToDot = (messageId: string, emoji: string) => {
     void react(messageId, emoji).then((saved) => {
       if (!saved) toastManager.add({ type: "error", title: "The reaction could not be saved" });
@@ -484,6 +494,7 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
           onReplyYou={replyEnabled ? replyToYou : undefined}
           onReact={reactEnabled ? reactToDot : undefined}
           onCite={quoteEnabled ? citeSelection : undefined}
+          onAnswerSelection={quoteEnabled ? answerSelection : undefined}
           working={typing}
           onImageExpand={expandImage}
           onFocusComposer={() => composer.current?.focusAtEnd()}
@@ -738,6 +749,24 @@ export function DotHistoryControl({
   );
 }
 
+const SELECTION_ANSWERS = [
+  { emoji: "👍", label: "Yes" },
+  { emoji: "👎", label: "No" },
+] as const;
+
+/** Yes and No beside Cite: each cites the selection and starts my reply with the button's text. */
+function answerSelectionActions(
+  onAnswer: ((citation: AssistantCitation, answer: string) => boolean) | undefined,
+) {
+  if (!onAnswer) return undefined;
+  return SELECTION_ANSWERS.map(({ emoji, label }) => ({
+    label,
+    icon: <span aria-hidden="true">{emoji}</span>,
+    ariaLabel: label,
+    onSelect: (citation: AssistantCitation) => onAnswer(citation, `${emoji} ${label}`),
+  }));
+}
+
 function DotConversationArea(props: {
   readonly composerInset: number;
   readonly findStepRef: Ref<(delta: 1 | -1) => void>;
@@ -760,6 +789,9 @@ function DotConversationArea(props: {
   readonly onReplyYou: ((quote: string, itemId: string) => void) | undefined;
   readonly onReact: ((messageId: string, emoji: string) => void) | undefined;
   readonly onCite: ((citation: AssistantCitation) => boolean) | undefined;
+  readonly onAnswerSelection:
+    | ((citation: AssistantCitation, answer: string) => boolean)
+    | undefined;
   readonly working: boolean;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
   readonly onFocusComposer: () => void;
@@ -820,6 +852,7 @@ function DotConversationArea(props: {
           isWorking={props.working}
           threadRef={props.threadRef}
           onCite={props.onCite}
+          quickReplies={answerSelectionActions(props.onAnswerSelection)}
         />
       ) : null}
       <DotConversationScroll
