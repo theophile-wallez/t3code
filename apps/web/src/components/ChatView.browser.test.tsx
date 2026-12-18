@@ -179,6 +179,84 @@ it("opens Pip's Live events dispatcher from settings without listing it in the s
   expect(row(dispatcher.id)).toBeNull();
 });
 
+it("answers Yes to a selection in Pip's chat: cites it and prefills without sending", async () => {
+  const home = { ...threadWithHistory("pip-home", 1), withMessages: true as const };
+  using _environment = installFakeEnvironment([home], { acceptCommands: true });
+  using stack = new DisposableStack();
+  const previous = useDotStore.getState();
+  stack.defer(() => useDotStore.setState(previous, true));
+  previous.hatch({
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+    threadId: home.id,
+    name: "Pip",
+    hue: "blue",
+    instructions: "",
+    memory: "pip.md",
+    hatchedAt: 1_700_000_000_000,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/dot"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("Answer 0 for pip-home.")).toBeVisible();
+
+  const source = document.querySelector<HTMLElement>(
+    '[data-assistant-citation-source="pip-home-assistant-0"]',
+  )!;
+  const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+  let answer: Text | null = null;
+  for (let node = walker.nextNode(); node && !answer; node = walker.nextNode()) {
+    if (node.textContent?.includes("Answer 0 for")) answer = node as Text;
+  }
+  const start = answer!.data.indexOf("0 for");
+  const range = document.createRange();
+  range.setStart(answer!, start);
+  range.setEnd(answer!, start + "0 for pip-home".length);
+  document.getSelection()!.removeAllRanges();
+  document.getSelection()!.addRange(range);
+  const yes = page.getByRole("toolbar", { name: "Selection actions" }).getByRole("button", {
+    name: "Yes",
+    exact: true,
+  });
+  await expect.element(yes).toBeVisible();
+  // The emoji is decoration: the button reads "Yes" once to a screen reader.
+  expect(yes.element().querySelector("[aria-hidden=true]")?.textContent).toBe("👍");
+  await userEvent.click(yes);
+
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, home.id);
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("👍 Yes"));
+  const editor = page.getByTestId("composer-editor").element();
+  await vi.waitFor(() => expect(editor.contains(document.activeElement)).toBe(true));
+  expect(document.getSelection()?.toString()).toBe("");
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: expect.stringContaining("👍 Yes"),
+        context: expect.objectContaining({
+          records: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "response",
+              itemId: "pip-home-assistant-0",
+              citation: expect.objectContaining({
+                messageId: "pip-home-assistant-0",
+                text: "0 for pip-home",
+              }),
+            }),
+          ]),
+        }),
+      }),
+    ),
+  );
+});
+
 it("a fork chat's attached context rides on the next message as a chip and a record", async () => {
   const thread = threadWithHistory("attached", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });

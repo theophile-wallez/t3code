@@ -257,6 +257,32 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  /** Projects the thread's conversation messages too, which Pip's feed reads. Off by default. */
+  readonly withMessages?: true;
+}
+
+function messagesOf(thread: FakeThread): OrchestrationV2ThreadProjection["messages"] {
+  if (!thread.withMessages) return [];
+  return thread.items.flatMap((item) =>
+    item.type === "user_message" || item.type === "assistant_message"
+      ? [
+          {
+            id: item.messageId,
+            threadId: item.threadId,
+            runId: item.runId,
+            nodeId: null,
+            role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
+            text: item.text,
+            attachments: item.type === "user_message" ? item.attachments : [],
+            streaming: item.type === "assistant_message" && item.streaming,
+            createdBy: item.type === "user_message" ? ("user" as const) : ("agent" as const),
+            creationSource: "web" as const,
+            createdAt: AT,
+            updatedAt: AT,
+          },
+        ]
+      : [],
+  );
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -381,7 +407,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
-    messages: [],
+    messages: messagesOf(thread),
     plans: [],
     turnItems: [...thread.items],
     checkpointScopes: [],

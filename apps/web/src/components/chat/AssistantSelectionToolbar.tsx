@@ -9,6 +9,7 @@ import { useGT } from "gt-react";
 import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import {
   type MouseEvent,
+  type ReactNode,
   use,
   useEffect,
   useEffectEvent,
@@ -44,6 +45,7 @@ export function AssistantSelectionToolbar({
   getShortcutContext,
   onAskInSideChat,
   readFromHere,
+  quickReplies,
 }: {
   viewport: HTMLElement | null;
   isWorking: boolean;
@@ -57,6 +59,15 @@ export function AssistantSelectionToolbar({
     readonly canRead: (messageId: MessageId) => boolean;
     readonly read: (messageId: MessageId, node: Node, offset: number) => void;
   };
+  /** Extra actions after Cite that answer the selection; false keeps the selection. */
+  quickReplies?:
+    | ReadonlyArray<{
+        readonly label: string;
+        readonly ariaLabel: string;
+        readonly icon: ReactNode;
+        readonly onSelect: (citation: AssistantCitation) => boolean;
+      }>
+    | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
@@ -308,6 +319,24 @@ export function AssistantSelectionToolbar({
             : gt({ context: "verb, button that quotes the selected text" })`Cite`}
         </Button>
       ) : null}
+      {quickReplies?.map((reply) => (
+        <Button
+          key={reply.label}
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={tooLong}
+          aria-label={reply.ariaLabel}
+          onClick={() => {
+            if (tooLong || !reply.onSelect(selection.citation)) return;
+            view.getSelection()?.removeAllRanges();
+            dismiss();
+          }}
+        >
+          {reply.icon}
+          {reply.label}
+        </Button>
+      ))}
       {onAskInSideChat ? (
         <Button type="button" size="sm" variant="ghost" disabled={tooLong} onClick={askInSideChat}>
           <MessagesSquareIcon aria-hidden="true" />
