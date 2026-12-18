@@ -1,4 +1,4 @@
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName, matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { createContext, useContext, type ReactNode } from "react";
 import ChatMarkdown from "../ChatMarkdown";
@@ -7,7 +7,7 @@ import { useReferenceThread } from "../references/ReferenceCards";
 import { notificationMarkdown, notificationText } from "./dot.logic";
 
 export const DotRepoContext = createContext<string | null>(null);
-export const DotSkillsContext = createContext<ReadonlyArray<ServerProviderSkill>>([]);
+export const DotSkillsContext = createContext<ReadonlyArray<ProviderMentionSkill>>([]);
 
 /** Only notifications and reply previews. A quote is already a button, so it cannot host links. */
 export function DotText({ text, compact }: { text: string; compact?: boolean }) {
