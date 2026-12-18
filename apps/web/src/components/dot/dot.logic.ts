@@ -1669,11 +1669,13 @@ export type DotBubbleGroupItem =
       readonly ping: boolean;
       readonly hasHeader: boolean;
       readonly hasMore: boolean;
-      /** My reaction hangs off its last bubble. */
+      /** My reaction hangs off its last bubble or its More fold. */
       readonly hasReaction?: boolean;
       readonly bubbles: ReadonlyArray<{
         readonly mediaOnly: boolean;
         readonly hasVisualPrs: boolean;
+        /** My reaction hangs off this bubble, so the next one keeps its distance. */
+        readonly hasReaction?: boolean;
       }>;
     }
   | {
@@ -1755,11 +1757,17 @@ export function computeDotBubbleGrouping(
       const bubblePrev =
         bubbleIndex === 0
           ? groupedWithPrevious
-          : prevBubble !== undefined && !prevBubble.mediaOnly && !prevBubble.hasVisualPrs;
+          : prevBubble !== undefined &&
+            !prevBubble.mediaOnly &&
+            !prevBubble.hasVisualPrs &&
+            !prevBubble.hasReaction;
       const bubbleNext =
         bubbleIndex === item.bubbles.length - 1
           ? groupedWithNext
-          : !bubble.hasVisualPrs && nextBubble !== undefined && !nextBubble.mediaOnly;
+          : !bubble.hasVisualPrs &&
+            !bubble.hasReaction &&
+            nextBubble !== undefined &&
+            !nextBubble.mediaOnly;
       return {
         groupedWithPrevious: bubblePrev,
         groupedWithNext: bubbleNext,

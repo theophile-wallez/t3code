@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   parseReactionsStore,
+  reactionKey,
   validateReactionEmoji,
   type DotReactionsMap,
 } from "../../../vite/dotReactionsModel";
@@ -13,8 +14,8 @@ const EMPTY_REACTIONS: DotReactionsMap = {};
 
 export interface DotReactions {
   readonly reactions: DotReactionsMap;
-  /** Sets my reaction on one of Pip's messages; `""` removes it. Resolves to whether it saved. */
-  readonly react: (messageId: string, emoji: string) => Promise<boolean>;
+  /** Sets my reaction on one bubble of Pip's message; `""` removes it. Resolves to whether it saved. */
+  readonly react: (messageId: string, emoji: string, bubble?: number) => Promise<boolean>;
 }
 
 /**
@@ -62,19 +63,32 @@ export function useDotReactions(
     };
   }, [enabled, active]);
 
-  const react = async (messageId: string, emoji: string) => {
+  const react = async (messageId: string, emoji: string, bubble?: number) => {
     const checked = validateReactionEmoji(emoji);
     if (checked === null) return false;
     const previous = reactions;
+    const key = reactionKey(messageId, bubble);
     // Shown at once; the poll or the answer below settles it.
     setReactions((current) => {
       const next = { ...current };
-      if (checked === "") delete next[messageId];
+      if (checked === "") delete next[key];
       else
-        next[messageId] = { messageId, emoji: checked, updatedAt: Date.now(), threadId, by: "you" };
+        next[key] = {
+          messageId,
+          emoji: checked,
+          updatedAt: Date.now(),
+          threadId,
+          by: "you",
+          ...(bubble === undefined ? {} : { bubble }),
+        };
       return next;
     });
-    const body = await forkPost("/__fork/dot-reaction", { messageId, emoji: checked, threadId })
+    const body = await forkPost("/__fork/dot-reaction", {
+      messageId,
+      emoji: checked,
+      threadId,
+      ...(bubble === undefined ? {} : { bubble }),
+    })
       .then((response) =>
         response.ok ? (response.json() as Promise<{ reactions?: unknown }>) : null,
       )

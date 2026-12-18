@@ -144,6 +144,7 @@ import type { DotDraft } from "../../../vite/dotDraftsModel";
 import {
   resolveDotReactions,
   resolveYourReactions,
+  WHOLE_MESSAGE_BUBBLE,
   type DotMessageReaction,
   type DotReactionsMap,
 } from "../../../vite/dotReactionsModel";
@@ -310,8 +311,8 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
     return true;
   };
 
-  const reactToDot = (messageId: string, emoji: string) => {
-    void react(messageId, emoji).then((saved) => {
+  const reactToDot = (messageId: string, emoji: string, bubble: number | undefined) => {
+    void react(messageId, emoji, bubble).then((saved) => {
       if (!saved) toastManager.add({ type: "error", title: "The reaction could not be saved" });
     });
   };
@@ -787,7 +788,9 @@ function DotConversationArea(props: {
   readonly onRetry: (text: string) => void;
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
   readonly onReplyYou: ((quote: string, itemId: string) => void) | undefined;
-  readonly onReact: ((messageId: string, emoji: string) => void) | undefined;
+  readonly onReact:
+    | ((messageId: string, emoji: string, bubble: number | undefined) => void)
+    | undefined;
   readonly onCite: ((citation: AssistantCitation) => boolean) | undefined;
   readonly onAnswerSelection:
     | ((citation: AssistantCitation, answer: string) => boolean)
@@ -1139,7 +1142,9 @@ export function ChatItems(props: {
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
   readonly onReplyYou?: ((quote: string, itemId: string) => void) | undefined;
   /** Sets my reaction on one of the dot's messages; `""` removes it. */
-  readonly onReact?: ((messageId: string, emoji: string) => void) | undefined;
+  readonly onReact?:
+    | ((messageId: string, emoji: string, bubble: number | undefined) => void)
+    | undefined;
   readonly onJumpToItem?: ((itemId: string) => void) | undefined;
   readonly highlightedItemId?: string | null | undefined;
   readonly findQuery?: string | undefined;
@@ -1220,10 +1225,15 @@ export function ChatItems(props: {
         ping: item.level === "ping",
         hasHeader: item.source !== null || item.session !== null,
         hasMore: Boolean(item.more),
-        hasReaction: yourReactions?.has(item.id) ?? false,
-        bubbles: analyzed.map((entry) => ({
+        hasReaction: hasYourReactionBelow(
+          yourReactions?.get(item.id),
+          item.bubbles.length,
+          item.more,
+        ),
+        bubbles: analyzed.map((entry, index) => ({
           mediaOnly: entry.mediaOnly,
           hasVisualPrs: entry.visualPrs.length > 0,
+          hasReaction: yourReactions?.get(item.id)?.has(index) ?? false,
         })),
       };
     }
@@ -1307,7 +1317,7 @@ export function ChatItems(props: {
             acksEnabled={acksEnabled}
             showAck={showAck}
             reaction={reaction}
-            yourReaction={yourReactions?.get(item.id) ?? null}
+            yourReactions={yourReactions?.get(item.id) ?? null}
             replyTargetId={replyTargetId}
             grouping={grouping}
             analyzedBubbles={analyzedBubblesByItem.get(item.id)}
@@ -1327,6 +1337,20 @@ export function ChatItems(props: {
   });
 }
 
+/** Whether my reaction hangs below a dot message's last bubble, its More fold or the whole message. */
+function hasYourReactionBelow(
+  byBubble: ReadonlyMap<number, DotMessageReaction> | undefined,
+  bubbleCount: number,
+  more: string | null,
+) {
+  if (byBubble === undefined) return false;
+  return (
+    byBubble.has(WHOLE_MESSAGE_BUBBLE) ||
+    byBubble.has(bubbleCount - 1) ||
+    (more !== null && byBubble.has(bubbleCount))
+  );
+}
+
 function side(item: DotTimelineItem) {
   return item.kind === "you" ? "right" : item.kind === "note" ? "center" : "left";
 }
@@ -1339,8 +1363,8 @@ function ChatItem(props: {
   readonly acksEnabled: boolean;
   readonly showAck: boolean;
   readonly reaction: DotMessageReaction | null;
-  /** Mine, on a dot message. */
-  readonly yourReaction: DotMessageReaction | null;
+  /** Mine, on a dot message's bubbles; `WHOLE_MESSAGE_BUBBLE` for one on the whole message. */
+  readonly yourReactions: ReadonlyMap<number, DotMessageReaction> | null;
   readonly replyTargetId: string | null;
   readonly grouping: DotItemBubbleGrouping;
   readonly analyzedBubbles?: ReadonlyArray<AnalyzedDotBubble> | undefined;
@@ -1350,7 +1374,9 @@ function ChatItem(props: {
   readonly onRetry: (text: string) => void;
   readonly onReply: ((bubble: string, response: DotResponse) => void) | undefined;
   readonly onReplyYou?: ((quote: string, itemId: string) => void) | undefined;
-  readonly onReact?: ((messageId: string, emoji: string) => void) | undefined;
+  readonly onReact?:
+    | ((messageId: string, emoji: string, bubble: number | undefined) => void)
+    | undefined;
   readonly onJumpToItem?: ((itemId: string) => void) | undefined;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
@@ -1616,25 +1642,39 @@ function ChatItem(props: {
       const morePosition = dotBubblePosition(moreConnectsToLastBubble, false);
       const messageId = item.response?.messageId ?? null;
       const onReact = props.onReact;
-      const reactTo =
-        messageId !== null && onReact ? (emoji: string) => onReact(messageId, emoji) : undefined;
-      const yourEmoji = props.yourReaction?.emoji ?? null;
-      const picker = reactTo ? (
-        <DotReactionPicker
-          current={yourEmoji}
-          onPick={(emoji) => reactTo(emoji === yourEmoji ? "" : emoji)}
-        />
-      ) : null;
-      const yourPill =
-        yourEmoji === null ? null : (
-          <YourReactionPill
-            key={yourEmoji}
-            emoji={yourEmoji}
-            onRemove={reactTo ? () => reactTo("") : undefined}
-          />
-        );
-      // On the last bubble shown, so it never sits between two bubbles of the message.
-      const pillOnMore = showMore && moreText !== null;
+      // Each bubble reads as its own message, so each takes its own reaction; More is the last.
+      const moreBubble = analyzedBubbles.length;
+      const lastShownBubble = showMore && moreText !== null ? moreBubble : moreBubble - 1;
+      const wholeMessage = props.yourReactions?.get(WHOLE_MESSAGE_BUBBLE) ?? null;
+      const reactionOn = (bubble: number) =>
+        props.yourReactions?.get(bubble) ?? (bubble === lastShownBubble ? wholeMessage : null);
+      const reactionControls = (bubble: number) => {
+        const reaction = reactionOn(bubble);
+        const yourEmoji = reaction?.emoji ?? null;
+        // A reaction saved for the whole message is taken back as it was saved.
+        const savedOn = reaction !== null && reaction.bubble === undefined ? undefined : bubble;
+        const reactTo =
+          messageId !== null && onReact
+            ? (emoji: string) => onReact(messageId, emoji, emoji === "" ? savedOn : bubble)
+            : undefined;
+        return {
+          picker: reactTo ? (
+            <DotReactionPicker
+              current={yourEmoji}
+              onPick={(emoji) => reactTo(emoji === yourEmoji ? "" : emoji)}
+            />
+          ) : null,
+          pill:
+            yourEmoji === null ? null : (
+              <YourReactionPill
+                key={yourEmoji}
+                emoji={yourEmoji}
+                onRemove={reactTo ? () => reactTo("") : undefined}
+              />
+            ),
+        };
+      };
+      const moreControls = reactionControls(moreBubble);
       const citation =
         messageId === null
           ? undefined
@@ -1664,6 +1704,7 @@ function ChatItem(props: {
             const bubblePosition = dotBubblePosition(bubbleGroupedPrev, bubbleGroupedNext);
             const showRowAvatar =
               isLastBubbleInItem && !(item.more && showMore) && !grouping.groupedWithNext;
+            const controls = reactionControls(index);
             return (
               <div
                 // oxlint-disable-next-line react/no-array-index-key -- the text changes while a reply streams
@@ -1688,7 +1729,7 @@ function ChatItem(props: {
                           : undefined
                   }
                   avatar={showRowAvatar}
-                  react={picker}
+                  react={controls.picker}
                   onReply={
                     item.response === null || !props.onReply
                       ? undefined
@@ -1707,7 +1748,7 @@ function ChatItem(props: {
                     hasCompare={hasCompare}
                     hasVideo={hasVideo}
                     citation={citation}
-                    overlay={isLastBubbleInItem && !pillOnMore ? yourPill : null}
+                    overlay={controls.pill}
                   />
                 </DotRow>
                 {entry.visualPrs.length > 0 ? (
@@ -1753,7 +1794,7 @@ function ChatItem(props: {
                               : "batch"
                             : undefined
                     }
-                    react={picker}
+                    react={moreControls.picker}
                   >
                     <DotBubble
                       text={moreText}
@@ -1767,7 +1808,7 @@ function ChatItem(props: {
                       streaming={Boolean(item.streaming)}
                       streamingId={`${item.response?.messageId ?? item.id}:more`}
                       citation={citation}
-                      overlay={pillOnMore ? yourPill : null}
+                      overlay={moreControls.pill}
                     />
                   </DotRow>
                 </div>

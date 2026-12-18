@@ -34,6 +34,7 @@ import {
   parseReactionsStore,
   resolveDotReactions,
   resolveYourReactions,
+  WHOLE_MESSAGE_BUBBLE,
   validateReactionEmoji,
 } from "../../../vite/dotReactionsModel";
 import { forkDesktopActionsPlugin, resolveRequestOrigin } from "../../../vite/forkDesktopActions";
@@ -607,7 +608,9 @@ describe("dot reactions model", () => {
       threadId: "t",
       by: "you",
     });
-    expect(resolveYourReactions(items, saved, "t").get("r1:dot")?.emoji).toBe("👍");
+    expect(
+      resolveYourReactions(items, saved, "t").get("r1:dot")?.get(WHOLE_MESSAGE_BUBBLE)?.emoji,
+    ).toBe("👍");
     // Mine never lands on my own bubble as if Pip had reacted; Pip's stays on mine.
     const pips = resolveDotReactions(items, saved, "t");
     expect([...pips.entries()].map(([id, r]) => [id, r.emoji])).toEqual([["r1:you", "👀"]]);
@@ -627,6 +630,21 @@ describe("dot reactions model", () => {
       "message:provider:pi:native-item:provider-turn%3Aprovider%3Api%3Anative-turn%3Aprovider-thread%253Aprovider%253Api%253Anative-thread%253Apending%25253Arun%25253Athread%25253A00000000-0000-4000-8000-000000000000%25253Aordinal%25253A1090%253Aattempt%253Arun-attempt%253AKaowPyuL5zLx6seTUheiN1%253A1%3Am2%3Ac0";
     await setYourReaction(file, { messageId: piMessageId, emoji: "❤️", threadId: "t" }, 4_500);
     expect((await readReactions(file))[piMessageId]).toMatchObject({ emoji: "❤️", by: "you" });
+
+    // Each bubble of one message keeps its own reaction.
+    await setYourReaction(file, { messageId: "a1", emoji: "👀", threadId: "t", bubble: 0 }, 4_600);
+    await setYourReaction(file, { messageId: "a1", emoji: "🙏", threadId: "t", bubble: 1 }, 4_700);
+    const byBubble = resolveYourReactions(items, await readReactions(file), "t").get("r1:dot");
+    expect([...(byBubble ?? new Map()).entries()].map(([bubble, r]) => [bubble, r.emoji])).toEqual([
+      [1, "🙏"],
+      [0, "👀"],
+    ]);
+    await setYourReaction(file, { messageId: "a1", emoji: "", threadId: "t", bubble: 0 }, 4_800);
+    expect((await readReactions(file))["a1#1"]?.emoji).toBe("🙏");
+    expect((await readReactions(file))["a1#0"]).toBeUndefined();
+    await expect(
+      setYourReaction(file, { messageId: "a1", emoji: "👍", threadId: "t", bubble: 1.5 }, 4_900),
+    ).rejects.toMatchObject({ status: 400 });
 
     await expect(
       setYourReaction(file, { messageId: "../escape", emoji: "👍", threadId: "t" }, 5_000),
