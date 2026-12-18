@@ -7,6 +7,7 @@ import {
   chipTitle,
   cadenceSchedule,
   computeDotBubbleGrouping,
+  dotQuestionAnswerText,
   DOT_CLUSTER_GAP_MS,
   DOT_STAMP_GAP_MS,
   dotBubbleCornerClassName,
@@ -2147,5 +2148,37 @@ describe("markdown video and audio segments in Dot bubbles", () => {
     );
     expect(parseDotReply("[fyi]\n![](/tmp/demo.mp4)").headline).toBe("[video]");
     expect(parseDotReply("[fyi]\n![](/tmp/voice.mp3)").headline).toBe("[audio]");
+  });
+});
+
+describe("my answers to the dot's questions", () => {
+  const line = (text: string) => ({ label: text, description: text, value: text });
+  const question = {
+    id: "q",
+    header: "Question",
+    question:
+      "[Endpoint name] Which endpoint?\n\n--- 1. Mirror members preview ---\nDELETE /groups/{id}/workspaces",
+    options: [line("1. Mirror members — `DELETE` with a body."), line("2. Type something.")],
+  };
+  const answer = (value: string) => ({
+    requestId: "request",
+    answers: { q: value },
+    attachmentsByQuestionId: {},
+    questionTextById: { q: question.question },
+  });
+
+  it("shows only what I typed, quoting the question's header", () => {
+    const text = dotQuestionAnswerText([question], answer("who made the members one?"))!;
+    expect(text).toBe("> Endpoint name\n\nwho made the members one?");
+    expect(splitReply(text)).toMatchObject({
+      quote: "Endpoint name",
+      text: "who made the members one?",
+    });
+  });
+
+  it("names a picked option by its label, not the extension's whole line", () => {
+    expect(dotQuestionAnswerText([question], answer(question.options[0]!.value))).toBe(
+      "> Endpoint name\n\nMirror members",
+    );
   });
 });
