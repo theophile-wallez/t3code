@@ -754,7 +754,7 @@ const SELECTION_ANSWERS = [
   { emoji: "👎", label: "No" },
 ] as const;
 
-/** Yes and No beside Cite: each cites the selection and starts my reply with the button's text. */
+/** Yes and No beside Cite: each cites the selection and starts my reply with the plain word. */
 function answerSelectionActions(
   onAnswer: ((citation: AssistantCitation, answer: string) => boolean) | undefined,
 ) {
@@ -763,7 +763,7 @@ function answerSelectionActions(
     label,
     icon: <span aria-hidden="true">{emoji}</span>,
     ariaLabel: label,
-    onSelect: (citation: AssistantCitation) => onAnswer(citation, `${emoji} ${label}`),
+    onSelect: (citation: AssistantCitation) => onAnswer(citation, label),
   }));
 }
 
