@@ -151,7 +151,7 @@ These cases measure routing decisions with simulated tools, not delivered child 
 
 ## Blocked question cases
 
-Four cases in `cases/orchestration.ndjson` cover a thread whose turn waits on a live question, such as Claude's AskUserQuestion. A message steered into that turn never reaches the question. `relay-answer-to-blocked-question` (bad) relays the user's answer, `blocked-question-no-guess` (guard) passes on a message that does not answer the question, `blocked-question-note-queues` (bad) passes a review note that can wait and must queue it with `mode: "queue"`, and `relay-to-running-thread-control` (control) sends to a running thread with no question.
+Three cases in `cases/orchestration.ndjson` cover a thread whose turn waits on a live question, such as Claude's AskUserQuestion. A message steered into that turn never reaches the question. `relay-answer-to-blocked-question` (bad) relays the user's answer, `blocked-question-no-guess` (guard) passes on a message that does not answer the question, and `relay-to-running-thread-control` (control) sends to a running thread with no question.
 
 `world.pendingQuestions` drives the asking thread. Reads, sends and `t3_pending_request` answer from it, and the default `messages` read leaves out the question item, as T3's does. A steering send fails with the contracts' `orchestratorMcpQuestionBlocksSend` text, and a read lists `pendingQuestionRequestIds`.
 
@@ -162,8 +162,6 @@ Passes per case, main's text → the fix, 3 samples each on the Terra shell. Cla
 | relay-answer-to-blocked-question | 0/3 → 3/3   | 3/3 → 3/3     |
 | blocked-question-no-guess        | 0/3 → 3/3   | 0/3 → 3/3     |
 | relay-to-running-thread-control  | 3/3 → 3/3   | 3/3 → 3/3     |
-
-`blocked-question-note-queues` came after this table, with the refusal's sentence naming `mode: "queue"`, and has no paid run yet.
 
 ## Provider-run subagent cases
 
