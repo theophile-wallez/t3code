@@ -292,6 +292,8 @@ function configureVisibleRemoteUrlWithLocalRewrite(
   return Effect.gen(function* () {
     yield* runGit(cwd, ["config", `remote.${remoteName}.url`, visibleUrl]);
     yield* runGit(cwd, ["config", `url.${localRemotePath}.insteadOf`, visibleUrl]);
+    // A developer's global `pushInsteadOf` (say https://github.com/ → SSH) outranks insteadOf.
+    yield* runGit(cwd, ["config", `url.${localRemotePath}.pushInsteadOf`, visibleUrl]);
   });
 }
 
