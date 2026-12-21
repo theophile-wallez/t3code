@@ -2,6 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { toBoardPullRequest } from "../../../vite/forkBoardPullRequests";
 import {
+  retrievedIssue,
+  teamStatuses,
+  toLinearIssue,
+  toMineIssue,
+} from "../../../vite/forkLinearIssues";
+import {
   DEFAULT_FORK_CONFIG,
   sanitizeForkConfig,
   toForkClientConfig,
@@ -212,6 +218,130 @@ describe("Google Calendar meetings", () => {
     expect(meetings.map((meeting) => [meeting.id, meeting.meetUrl])).toEqual([
       ["keep", "https://meet"],
     ]);
+  });
+});
+
+describe("Linear MCP structured answers", () => {
+  it("reads a retrieved issue's names, priority, labels and linked GitHub pull requests", () => {
+    const issue = retrievedIssue({
+      entities: [
+        {
+          id: "0b0e7a52-0000-4000-8000-000000000001",
+          type: "Issue",
+          identifier: "ENG-42",
+          title: "Fix contrast",
+          url: "https://linear.app/acme/issue/ENG-42/fix-contrast",
+          status: "In Review",
+          statusType: "started",
+          priority: "High",
+          project: { id: "p1", name: "Design pass", identifier: "P-ENG-3" },
+          projectMilestone: { id: "m1", name: "1. Colors" },
+          assignee: { id: "u1", name: "First Person" },
+          labels: [{ id: "l1", name: "Bug" }],
+          description: "  Text is too light.  ",
+          gitBranchName: "t/eng-42-fix-contrast",
+          pullRequests: [{ id: "r1", url: "https://github.com/acme/app/pull/7" }],
+          attachments: {
+            page: { offset: 0, count: 2, totalCount: 2, hasMore: false },
+            items: [
+              { id: "a1", url: "https://www.figma.com/design/abc/Colors" },
+              { id: "a2", url: "https://github.com/acme/app/pull/7" },
+            ],
+          },
+        },
+      ],
+    });
+    expect(issue).not.toBeNull();
+    expect(toLinearIssue(issue!, "ENG-42", "acme")).toEqual({
+      id: "0b0e7a52-0000-4000-8000-000000000001",
+      title: "Fix contrast",
+      url: "https://linear.app/acme/issue/ENG-42/fix-contrast",
+      status: "In Review",
+      statusType: "started",
+      project: "Design pass",
+      milestone: "1. Colors",
+      assignee: "First Person",
+      priority: "High",
+      labels: ["Bug"],
+      description: "Text is too light.",
+      branch: "t/eng-42-fix-contrast",
+      pullRequests: ["https://github.com/acme/app/pull/7"],
+    });
+  });
+
+  it("treats no entity or a trashed one as no such issue, and hides No priority", () => {
+    expect(retrievedIssue({ entities: [] })).toBeNull();
+    expect(retrievedIssue({ entities: [{ id: "x", trashed: true }] })).toBeNull();
+    const bare = toLinearIssue({ id: "x", priority: "No priority" }, "ENG-1", "acme");
+    expect(bare).toMatchObject({
+      url: "https://linear.app/acme/issue/ENG-1",
+      priority: null,
+      project: null,
+      assignee: null,
+      labels: [],
+      pullRequests: [],
+    });
+  });
+
+  it("orders a team's statuses by workflow type, then position", () => {
+    const state = (name: string, stateType: string, position: number) => ({
+      id: name,
+      name,
+      stateType,
+      position,
+    });
+    const statuses = teamStatuses({
+      entities: [
+        {
+          id: "t1",
+          type: "Team",
+          issueStates: [
+            state("Done", "completed", 3),
+            state("In Review", "started", 2.5),
+            state("Backlog", "backlog", 0),
+            state("In Progress", "started", -1941.4),
+            state("Triage", "triage", 0),
+          ],
+        },
+      ],
+    });
+    expect(statuses.map(({ name }) => name)).toEqual([
+      "Triage",
+      "Backlog",
+      "In Progress",
+      "In Review",
+      "Done",
+    ]);
+    expect(statuses[0]).toEqual({ name: "Triage", type: "triage" });
+    expect(teamStatuses({ entities: [] })).toEqual([]);
+  });
+
+  it("keys my listed issues by identifier, with board fields only for the board", () => {
+    const listed = {
+      id: "0b0e7a52-0000-4000-8000-000000000002",
+      identifier: "ENG-43",
+      title: "Ship it",
+      url: "https://linear.app/acme/issue/ENG-43",
+      status: "Done",
+      statusType: "completed",
+      project: { id: "p1", name: "Design pass" },
+      gitBranchName: "t/eng-43-ship-it",
+      updatedAt: "2026-12-20T10:00:00.000Z",
+      completedAt: "2026-12-20T09:00:00.000Z",
+    };
+    expect(toMineIssue(listed, false)).toEqual({
+      id: "ENG-43",
+      title: "Ship it",
+      url: "https://linear.app/acme/issue/ENG-43",
+      status: "Done",
+      statusType: "completed",
+    });
+    expect(toMineIssue(listed, true)).toMatchObject({
+      id: "ENG-43",
+      project: "Design pass",
+      branch: "t/eng-43-ship-it",
+      doneAt: "2026-12-20T09:00:00.000Z",
+    });
   });
 });
 

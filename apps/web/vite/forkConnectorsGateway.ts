@@ -69,8 +69,7 @@ export async function openConnectorSession(connector: "slack" | "linear" | "goog
   await init.text();
   await post({ jsonrpc: "2.0", method: "notifications/initialized" }, session);
   let id = 1;
-  /** Runs a tool and returns its text answer as is. */
-  const text = async (name: string, args: Record<string, unknown>): Promise<string> => {
+  const invoke = async (name: string, args: Record<string, unknown>) => {
     id += 1;
     const response = await post(
       { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } },
@@ -83,18 +82,31 @@ export async function openConnectorSession(connector: "slack" | "linear" | "goog
       );
     }
     const answer = (await response.json()) as {
-      result?: { content?: Array<{ text?: string }>; isError?: boolean };
+      result?: {
+        content?: Array<{ text?: string }>;
+        structuredContent?: Record<string, unknown>;
+        isError?: boolean;
+      };
       error?: { message?: string };
     };
     const content = answer.result?.content?.[0]?.text;
     if (answer.error || answer.result?.isError || !content) {
       throw new Error(answer.error?.message ?? content ?? `${connector} ${name} failed`);
     }
-    return content;
+    return { content, structured: answer.result?.structuredContent };
+  };
+  /** Runs a tool and returns its text answer as is. */
+  const text = async (name: string, args: Record<string, unknown>) =>
+    (await invoke(name, args)).content;
+  /** Runs a tool and returns its `structuredContent`, for tools whose text isn't JSON. */
+  const structured = async (name: string, args: Record<string, unknown>) => {
+    const answer = await invoke(name, args);
+    if (!answer.structured) throw new Error(`${connector} ${name} returned no structured content`);
+    return answer.structured;
   };
   const call = async (name: string, args: Record<string, unknown>): Promise<unknown> =>
     JSON.parse(await text(name, args));
-  return Object.assign(call, { text });
+  return Object.assign(call, { text, structured });
 }
 
 // Last outcome of each integration, so the sidebar can say when one is failing instead of

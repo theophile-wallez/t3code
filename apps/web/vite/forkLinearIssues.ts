@@ -45,6 +45,93 @@ type Outcome =
   | { readonly unreachable: string };
 type Held = { readonly at: number; readonly outcome: Promise<Outcome> };
 
+// Linear's MCP takes UUIDs and answers in YAML text; its `structuredContent` holds the same
+// answer as JSON. The fields we select, per DescribeEntityTypes:
+const ISSUE_SELECTION = {
+  identifier: true,
+  title: true,
+  url: true,
+  status: true,
+  statusType: true,
+  project: true,
+  projectMilestone: true,
+  assignee: true,
+  priority: true,
+  labels: true,
+  description: true,
+  gitBranchName: true,
+  attachments: { select: { url: true } },
+  pullRequests: { select: { url: true } },
+};
+const MINE_SELECTION = {
+  identifier: true,
+  title: true,
+  url: true,
+  status: true,
+  statusType: true,
+  project: true,
+  gitBranchName: true,
+  updatedAt: true,
+  completedAt: true,
+  canceledAt: true,
+};
+const DONE_TYPES = ["completed", "canceled", "duplicate"];
+/** Linear's workflow order of status types; within one, by `position`. */
+const STATUS_TYPE_ORDER = [
+  "triage",
+  "backlog",
+  "unstarted",
+  "started",
+  "completed",
+  "canceled",
+  "duplicate",
+];
+const LIST_PAGE = 50;
+
+type Entity = Record<string, unknown>;
+
+function isEntity(value: unknown): value is Entity {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function field(value: unknown, key: string): unknown {
+  return isEntity(value) ? value[key] : undefined;
+}
+
+/** A list field, which Linear windows as `{ page, items }` for some lists. */
+function entities(value: unknown): Array<Entity> {
+  const list = Array.isArray(value) ? value : field(value, "items");
+  return Array.isArray(list) ? list.filter(isEntity) : [];
+}
+
+function entityName(value: unknown) {
+  const name = field(value, "name");
+  return typeof name === "string" ? name : null;
+}
+
+/** The issue a `RetrieveEntities` answer holds, or null for no such (or a trashed) issue. */
+export function retrievedIssue(answer: Record<string, unknown>) {
+  const [issue] = entities(answer.entities);
+  return issue && issue.trashed !== true ? issue : null;
+}
+
+/** A team's statuses in Linear's workflow order, as the issue card's status menu lists them. */
+export function teamStatuses(answer: Record<string, unknown>) {
+  const [team] = entities(answer.entities);
+  return entities(team?.issueStates)
+    .map((state) => ({
+      name: String(state.name ?? ""),
+      type: String(state.stateType ?? ""),
+      position: Number(state.position ?? 0),
+    }))
+    .toSorted(
+      (a, b) =>
+        STATUS_TYPE_ORDER.indexOf(a.type) - STATUS_TYPE_ORDER.indexOf(b.type) ||
+        a.position - b.position,
+    )
+    .map(({ name, type }) => ({ name, type }));
+}
+
 /** Linear's MCP answers an unknown key with "Could not find referenced Issue." */
 function isMissingIssue(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
@@ -64,10 +151,8 @@ export function linearUnreachableReason(error: unknown) {
   return message.slice(0, 80);
 }
 
-function toLinearIssue(issue: Record<string, unknown>, id: string, workspaceSlug: string) {
-  const milestone = issue.projectMilestone as { name?: string } | null | undefined;
-  const priority = issue.priority as { value?: number; name?: string } | null;
-  const attachments = (issue.attachments ?? []) as Array<{ url?: string }>;
+export function toLinearIssue(issue: Entity, id: string, workspaceSlug: string) {
+  const priority = typeof issue.priority === "string" ? issue.priority : null;
   const description = typeof issue.description === "string" ? issue.description : "";
   const fallbackUrl = workspaceSlug
     ? `https://linear.app/${workspaceSlug}/issue/${id}`
@@ -78,18 +163,56 @@ function toLinearIssue(issue: Record<string, unknown>, id: string, workspaceSlug
     url: String(issue.url ?? fallbackUrl),
     status: String(issue.status ?? ""),
     statusType: String(issue.statusType ?? ""),
-    project: typeof issue.project === "string" ? issue.project : null,
-    milestone: milestone?.name ?? null,
-    assignee: typeof issue.assignee === "string" ? issue.assignee : null,
-    priority: priority?.value ? (priority.name ?? null) : null,
-    labels: Array.isArray(issue.labels) ? issue.labels.map(String).slice(0, 6) : [],
+    project: entityName(issue.project),
+    milestone: entityName(issue.projectMilestone),
+    assignee: entityName(issue.assignee),
+    priority: priority && priority !== "No priority" ? priority : null,
+    labels: entities(issue.labels)
+      .map(entityName)
+      .filter((name) => name !== null)
+      .slice(0, 6),
     description: description.trim() ? description.trim().slice(0, 400) : null,
     branch: typeof issue.gitBranchName === "string" ? issue.gitBranchName : null,
-    pullRequests: attachments
-      .map((attachment) => attachment.url ?? "")
-      .filter((url) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/.test(url))
-      .slice(0, 6),
+    pullRequests: [
+      ...new Set(
+        [...entities(issue.pullRequests), ...entities(issue.attachments)]
+          .map((link) => String(link.url ?? ""))
+          .filter((url) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/.test(url)),
+      ),
+    ].slice(0, 6),
   } satisfies LinearIssue;
+}
+
+/** One of my issues, as the composer's autocomplete or (with `board`) the board shows it. */
+export interface MineIssue {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+  readonly status: string;
+  readonly statusType: string;
+  readonly project?: string | null;
+  readonly branch?: string | null;
+  readonly updatedAt?: string;
+  readonly doneAt?: string | null;
+}
+
+export function toMineIssue(issue: Entity, board: boolean): MineIssue {
+  const doneAt = issue.completedAt ?? issue.canceledAt;
+  return {
+    id: String(issue.identifier ?? issue.id),
+    title: String(issue.title ?? ""),
+    url: String(issue.url ?? ""),
+    status: String(issue.status ?? ""),
+    statusType: String(issue.statusType ?? ""),
+    ...(board
+      ? {
+          project: entityName(issue.project),
+          branch: typeof issue.gitBranchName === "string" ? issue.gitBranchName : null,
+          updatedAt: String(issue.updatedAt ?? ""),
+          doneAt: typeof doneAt === "string" ? doneAt : null,
+        }
+      : {}),
+  };
 }
 
 export function forkLinearIssuesPlugin(): Plugin {
@@ -139,8 +262,13 @@ export function forkLinearIssuesPlugin(): Plugin {
           const resolve = settled.get(id)!;
           try {
             const call = await session;
-            const issue = (await call("get_issue", { id })) as Record<string, unknown>;
-            resolve({ issue: toLinearIssue(issue, id, workspaceSlug) });
+            const issue = retrievedIssue(
+              await call.structured("RetrieveEntities", {
+                entities: [{ type: "Issue", id }],
+                selectByType: { Issue: ISSUE_SELECTION },
+              }),
+            );
+            resolve(issue ? { issue: toLinearIssue(issue, id, workspaceSlug) } : { missing: true });
             reportIntegration("Linear", null);
           } catch (error) {
             // A key that isn't a Linear issue (e.g. a team key in another workspace) fails alone.
@@ -174,71 +302,75 @@ export function forkLinearIssuesPlugin(): Plugin {
     if (!connectorsConfigured()) return Promise.resolve({ issues: [] });
     const cached = mine.get(scope);
     if (cached && Date.now() - cached.at < MINE_FRESH_MS) return cached.read;
-    const doneSince = Date.now() - BOARD_DONE_DAYS * 86_400_000;
-    const read = openConnectorSession("linear")
-      .then((call) =>
-        call("list_issues", {
-          assignee: "me",
-          limit: scope === "board" ? 250 : 100,
-          orderBy: "updatedAt",
-          ...(scope === "board"
-            ? {
-                fields: [
-                  "id",
-                  "title",
-                  "url",
-                  "status",
-                  "statusType",
-                  "project",
-                  "gitBranchName",
-                  "updatedAt",
-                  "completedAt",
-                  "canceledAt",
-                ],
-              }
-            : {}),
-        }),
-      )
-      .then((answer) => {
-        const issues = ((answer as { issues?: Array<Record<string, unknown>> }).issues ?? [])
-          .filter((issue) => {
-            if (!["completed", "canceled", "duplicate"].includes(String(issue.statusType))) {
-              return true;
-            }
-            if (scope === "composer") return false;
-            const doneAt = Date.parse(String(issue.completedAt ?? issue.canceledAt ?? ""));
-            return doneAt >= doneSince;
-          })
-          .map((issue) => ({
-            id: String(issue.id),
-            title: String(issue.title ?? ""),
-            url: String(issue.url ?? ""),
-            status: String(issue.status ?? ""),
-            statusType: String(issue.statusType ?? ""),
-            ...(scope === "board"
-              ? {
-                  project: typeof issue.project === "string" ? issue.project : null,
-                  branch: typeof issue.gitBranchName === "string" ? issue.gitBranchName : null,
-                  updatedAt: String(issue.updatedAt ?? ""),
-                  doneAt:
-                    typeof (issue.completedAt ?? issue.canceledAt) === "string"
-                      ? String(issue.completedAt ?? issue.canceledAt)
-                      : null,
-                }
-              : {}),
-          }));
-        return { issues };
-      });
+    const board = scope === "board";
+    const cap = board ? 250 : 100;
+    const open = { statusType: { $not: DONE_TYPES } };
+    const recentlyDone = `-P${BOARD_DONE_DAYS}D`;
+    const filter = {
+      assignee: { $is: "current" },
+      ...(board
+        ? {
+            $or: [
+              open,
+              { completedAt: { $after: recentlyDone } },
+              { canceledAt: { $after: recentlyDone } },
+            ],
+          }
+        : open),
+    };
+    const read = openConnectorSession("linear").then(async (call) => {
+      const issues: Array<MineIssue> = [];
+      // ListIssues returns at most 50 per page.
+      for (let skip = 0; skip < cap; skip += LIST_PAGE) {
+        const page = entities(
+          (
+            await call.structured("ListIssues", {
+              view: { type: "All" },
+              filter,
+              orderBy: "updatedAt",
+              limit: LIST_PAGE,
+              skip,
+              select: MINE_SELECTION,
+            })
+          ).issues,
+        );
+        issues.push(...page.map((issue) => toMineIssue(issue, board)));
+        if (page.length < LIST_PAGE) break;
+      }
+      return { issues };
+    });
     mine.set(scope, { at: Date.now(), read });
     read.catch(() => mine.delete(scope));
     return read;
   };
   const act = async (id: string, body: { action?: string; status?: string }) => {
+    if (body.action !== "assign-me" && !(body.action === "status" && body.status)) {
+      throw new Error("Unknown action");
+    }
     const call = await openConnectorSession("linear");
-    if (body.action === "assign-me") await call("save_issue", { id, assignee: "me" });
-    else if (body.action === "status" && body.status) {
-      await call("save_issue", { id, state: body.status });
-    } else throw new Error("Unknown action");
+    const issue = retrievedIssue(
+      await call.structured("RetrieveEntities", {
+        entities: [{ type: "Issue", id }],
+        selectByType: {
+          Issue: {
+            identifier: true,
+            team: { select: { issueStates: { select: { id: true, name: true } } } },
+          },
+        },
+      }),
+    );
+    if (!issue) throw new Error(`No issue ${id}`);
+    if (body.action === "assign-me") {
+      const userId = field((await call.structured("GetCurrentUser", {})).user, "id");
+      if (typeof userId !== "string") throw new Error("Linear didn't say who you are");
+      await call.structured("UpdateIssue", { issue: { id: issue.id }, assignee: { id: userId } });
+    } else {
+      const state = entities(field(issue.team, "issueStates")).find(
+        (candidate) => candidate.name === body.status,
+      );
+      if (!state) throw new Error(`No status "${body.status}" in ${id}'s team`);
+      await call.structured("UpdateIssue", { issue: { id: issue.id }, state: { id: state.id } });
+    }
     held.delete(id);
   };
   const send = (response: import("node:http").ServerResponse, body: unknown, code = 200) => {
@@ -263,8 +395,17 @@ export function forkLinearIssuesPlugin(): Plugin {
         if (!connectorsConfigured()) return send(response, { statuses: [] });
         let read = statuses.get(team);
         if (!read) {
-          read = openConnectorSession("linear").then((call) =>
-            call("list_issue_statuses", { team }),
+          read = openConnectorSession("linear").then(async (call) =>
+            teamStatuses(
+              await call.structured("RetrieveEntities", {
+                entities: [{ type: "Team", id: team }],
+                selectByType: {
+                  Team: {
+                    issueStates: { select: { name: true, stateType: true, position: true } },
+                  },
+                },
+              }),
+            ),
           );
           statuses.set(team, read);
           read.catch(() => statuses.delete(team));
