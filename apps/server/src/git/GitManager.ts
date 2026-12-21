@@ -1894,6 +1894,48 @@ export const make = Effect.gen(function* () {
     }
     return lastKnown;
   };
+  // Retargeting a stacked PR (restacked, or the layer below merged) leaves the recorded base on
+  // the old branch, and the Changes totals then count every commit between the two bases.
+  const followPullRequestBase = Effect.fn("GitManager.followPullRequestBase")(
+    function* (cwd: string, branch: string, baseBranch: string, remoteName: string | null) {
+      const remoteRef = remoteName === null ? null : `refs/remotes/${remoteName}/${baseBranch}`;
+      const localRef = `refs/heads/${baseBranch}`;
+      const recordedRef = yield* gitCore.readConfigValue(cwd, `branch.${branch}.t3-merge-base-ref`);
+      if (recordedRef === localRef || recordedRef === remoteRef) return;
+      if (recordedRef === null) {
+        const recorded = yield* gitCore.readBranchBase(cwd, branch);
+        if (recorded === baseBranch || (remoteName && recorded === `${remoteName}/${baseBranch}`))
+          return;
+      }
+      const baseRef =
+        remoteName !== null &&
+        (yield* gitCore.remoteBranchExists({ cwd, remoteName, refName: baseBranch }))
+          ? remoteRef
+          : (yield* gitCore.resolveBranchName(cwd, localRef)) === baseBranch
+            ? localRef
+            : null;
+      // Not fetched yet: the next status read after a fetch retries.
+      if (baseRef === null) return;
+      yield* gitCore.writeConfigValue({
+        cwd,
+        key: `branch.${branch}.t3-merge-base`,
+        value: baseBranch,
+      });
+      yield* gitCore.writeConfigValue({
+        cwd,
+        key: `branch.${branch}.t3-merge-base-ref`,
+        value: baseRef,
+      });
+      yield* shareBranchBase(cwd, branch);
+      yield* invalidateLocalStatusResultCache(cwd);
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("GitManager.followPullRequestBase failed", { cause }),
+        ),
+      ),
+  );
   const lookupStatusPr = Effect.fn("lookupStatusPr")(function* (
     cwd: string,
     details: {
@@ -1935,6 +1977,14 @@ export const make = Effect.gen(function* () {
             headRemoteUrlKey: headContext.headRemoteUrlKey,
           }),
         ),
+      ),
+      Effect.tap(({ pr, headContext }) =>
+        pr?.state === "open" &&
+        !details.isDefaultBranch &&
+        !headContext.isCrossRepository &&
+        pr.baseRef !== details.branch
+          ? followPullRequestBase(cwd, details.branch, pr.baseRef, headContext.remoteName)
+          : Effect.void,
       ),
       Effect.map(({ pr, headSha }) => ({ pr, headSha })),
       Effect.catch((error) => {

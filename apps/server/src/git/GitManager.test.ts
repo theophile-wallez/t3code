@@ -918,6 +918,66 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("status moves a stale recorded base to the open PR's retargeted base", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      const commitFile = (name: string, lines: number) =>
+        Effect.gen(function* () {
+          NodeFS.writeFileSync(NodePath.join(repoDir, name), "line\n".repeat(lines));
+          yield* runGit(repoDir, ["add", name]);
+          yield* runGit(repoDir, ["commit", "-m", `Add ${name}`]);
+        });
+      // The old base layer sits on an older main; the branch was restacked onto a newer layer.
+      yield* runGit(repoDir, ["checkout", "-b", "stack/old-base"]);
+      yield* commitFile("old.txt", 1);
+      yield* runGit(repoDir, ["checkout", "main"]);
+      yield* commitFile("main.txt", 5);
+      yield* runGit(repoDir, ["checkout", "-b", "stack/new-base"]);
+      yield* commitFile("new.txt", 1);
+      yield* runGit(repoDir, ["checkout", "-b", "stack/top"]);
+      yield* commitFile("top.txt", 1);
+      yield* runGit(repoDir, ["push", "origin", "main", "stack/old-base", "stack/new-base"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "stack/top"]);
+      yield* runGit(repoDir, ["config", "branch.stack/top.t3-merge-base", "stack/old-base"]);
+      yield* runGit(repoDir, [
+        "config",
+        "branch.stack/top.t3-merge-base-ref",
+        "refs/remotes/origin/stack/old-base",
+      ]);
+
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          prListSequence: [
+            [
+              {
+                number: 16,
+                title: "Top layer",
+                url: "https://github.com/pingdotgg/codething-mvp/pull/16",
+                baseRefName: "stack/new-base",
+                headRefName: "stack/top",
+              },
+            ],
+          ],
+        },
+      });
+
+      expect((yield* manager.status({ cwd: repoDir })).pr?.baseRef).toBe("stack/new-base");
+      const config = (key: string) =>
+        runGit(repoDir, ["config", "--get", `branch.stack/top.${key}`]).pipe(
+          Effect.map((result) => result.stdout.trim()),
+        );
+      expect(yield* config("t3-merge-base")).toBe("stack/new-base");
+      expect(yield* config("t3-merge-base-ref")).toBe("refs/remotes/origin/stack/new-base");
+      expect((yield* manager.localStatus({ cwd: repoDir })).branchChanges).toMatchObject({
+        insertions: 1,
+        deletions: 0,
+      });
+    }),
+  );
+
   it.effect("status returns an explicit non-repo result for deleted directories", () =>
     Effect.gen(function* () {
       const rootDir = yield* makeTempDir("t3code-git-manager-missing-dir-");
