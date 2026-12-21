@@ -102,6 +102,29 @@ describe("diffWorld", () => {
     ]);
   });
 
+  it("announces a conflict once per head, through UNKNOWN mergeability reads", () => {
+    const at = (mergeable: string, headSha: string, minutes: number) =>
+      world({
+        at: world().at + minutes * 60_000,
+        pullRequests: { [pr().url]: pr({ mergeable, headSha }) },
+      });
+    const reads = [
+      at("MERGEABLE", "a", 0),
+      at("CONFLICTING", "a", 1),
+      at("UNKNOWN", "a", 2),
+      at("CONFLICTING", "a", 3),
+      at("UNKNOWN", "b", 4),
+      at("CONFLICTING", "b", 5),
+    ];
+    let snapshot = mergeSnapshots(null, reads[0]!);
+    const ids: Array<string> = [];
+    for (const next of reads.slice(1)) {
+      ids.push(...diffWorld(snapshot, next, "me", new Set()).map((event) => event.id));
+      snapshot = mergeSnapshots(snapshot, next);
+    }
+    expect(ids).toEqual([`gh:conflict:${pr().url}:a`, `gh:conflict:${pr().url}:b`]);
+  });
+
   it("infers nothing from a source that failed to read", () => {
     expect(diffWorld(world(), world({ pullRequests: null, slack: null }), "me", new Set())).toEqual(
       [],
