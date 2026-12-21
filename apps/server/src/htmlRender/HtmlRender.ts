@@ -44,6 +44,7 @@ import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 
 const MIB = 1024 * 1024;
+// Applies to every inlined file: images, video and audio.
 const MAX_IMAGE_BYTES = 10 * MIB;
 const MAX_PAGE_BYTES = 25 * MIB;
 const HTML_FILE_EXTENSION = /\.html?$/i;
@@ -84,7 +85,7 @@ export class HtmlRenderImagesNotFoundError extends Schema.TaggedError<HtmlRender
   { paths: Schema.Array(Schema.String) },
 ) {
   override get message(): string {
-    return `These local images could not be read: ${this.paths.join(", ")}. Use absolute paths to existing image files, or remove them.`;
+    return `These local files could not be read: ${this.paths.join(", ")}. Use absolute paths to existing image, video or audio files, or remove them.`;
   }
 }
 
@@ -93,7 +94,7 @@ export class HtmlRenderLocalImagesDeniedError extends Schema.TaggedError<HtmlRen
   { paths: Schema.Array(Schema.String) },
 ) {
   override get message(): string {
-    return `Embed these images as data: URIs instead of local paths: ${this.paths.join(", ")}. Only full-access threads may pass a local image path.`;
+    return `Embed these files as data: URIs instead of local paths: ${this.paths.join(", ")}. Only full-access threads may pass a local file path.`;
   }
 }
 
@@ -102,7 +103,7 @@ export class HtmlRenderImageTooLargeError extends Schema.TaggedError<HtmlRenderI
   { path: Schema.String, sizeBytes: Schema.Number },
 ) {
   override get message(): string {
-    return `${this.path} is ${formatMib(this.sizeBytes)}; each local image must be at most ${formatMib(MAX_IMAGE_BYTES)}.`;
+    return `${this.path} is ${formatMib(this.sizeBytes)}; each local image, video or audio file must be at most ${formatMib(MAX_IMAGE_BYTES)}.`;
   }
 }
 
@@ -111,7 +112,7 @@ export class HtmlRenderPageTooLargeError extends Schema.TaggedError<HtmlRenderPa
   { sizeBytes: Schema.Number },
 ) {
   override get message(): string {
-    return `With its images inlined the page is ${formatMib(this.sizeBytes)}; the limit is ${formatMib(MAX_PAGE_BYTES)}. Use smaller images.`;
+    return `With its local files inlined the page is ${formatMib(this.sizeBytes)}; the limit is ${formatMib(MAX_PAGE_BYTES)}. Use smaller files.`;
   }
 }
 
@@ -266,7 +267,7 @@ export class HtmlRender extends Context.Service<
   }
 >()("t3/htmlRender/HtmlRender") {}
 
-const IMAGE_MIME_TYPES: Record<string, string> = {
+const INLINE_MIME_TYPES: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
@@ -276,8 +277,22 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   svg: "image/svg+xml",
   bmp: "image/bmp",
   ico: "image/x-icon",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  // Chrome plays H.264 QuickTime as MP4 but not under video/quicktime.
+  mov: "video/mp4",
+  webm: "video/webm",
+  ogv: "video/ogg",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/ogg",
+  flac: "audio/flac",
 };
-const IMAGE_EXTENSIONS = Object.keys(IMAGE_MIME_TYPES).join("|");
+const IMAGE_EXTENSIONS = Object.keys(INLINE_MIME_TYPES).join("|");
 const ABSOLUTE_PATH = String.raw`(?:file:\/\/(?=\/(?![\\/]))|file:\/\/\/(?=[a-z]:[\\/]))?(?:/(?![\\/])|[a-z]:[\\/])`;
 const LOCAL_IMAGE_PATTERN = new RegExp(
   String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#(?:(?!\1)[^\r\n]){0,2048})?\1` +
@@ -373,7 +388,7 @@ const filePathCandidatesFor = (reference: string) => {
 };
 
 const dataUriPrefix = (path: string) =>
-  `data:${IMAGE_MIME_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream"};base64,`;
+  `data:${INLINE_MIME_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream"};base64,`;
 
 const latin1 = (bytes: Uint8Array, start: number, end: number) =>
   String.fromCharCode(...bytes.subarray(start, end));
@@ -393,6 +408,21 @@ const isImageBytes = (bytes: Uint8Array) => {
     return true;
   }
   return hasSvgRoot(new TextDecoder().decode(bytes.subarray(0, 4096)));
+};
+
+const isAudioVideoBytes = (bytes: Uint8Array) => {
+  const head = latin1(bytes, 0, 12);
+  return (
+    // ISO BMFF (MP4, M4A, MOV) starts with a sized ftyp box; older QuickTime with moov, mdat or wide.
+    /^(?:ftyp|moov|mdat|wide)$/.test(head.slice(4, 8)) ||
+    head.startsWith("\x1a\x45\xdf\xa3") ||
+    head.startsWith("OggS") ||
+    head.startsWith("fLaC") ||
+    head.startsWith("ID3") ||
+    (head.startsWith("RIFF") && head.slice(8, 12) === "WAVE") ||
+    // MPEG audio and ADTS AAC frame sync: eleven set bits.
+    (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0)
+  );
 };
 
 const after = (text: string, token: string, from: number) => {
@@ -487,7 +517,9 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
         const read = yield* fileSystem
           .stream(file.filePath, { bytesToRead: MAX_IMAGE_BYTES + 1 })
           .pipe(Stream.mkUint8Array, Effect.option);
-        if (Option.isNone(read) || !isImageBytes(read.value)) return [];
+        if (Option.isNone(read) || !(isImageBytes(read.value) || isAudioVideoBytes(read.value))) {
+          return [];
+        }
         const bytes = read.value;
         if (bytes.byteLength > MAX_IMAGE_BYTES) {
           return yield* new HtmlRenderImageTooLargeError({

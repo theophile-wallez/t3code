@@ -650,4 +650,37 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(`<img src="data:image/png;base64,${Base64.encode(PNG_BYTES)}">`);
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("inlines local video and audio, judged by their bytes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-media-" });
+      const MP4_BYTES = new Uint8Array([0, 0, 0, 0x18, ...new TextEncoder().encode("ftypisom")]);
+      const OGG_BYTES = new TextEncoder().encode("OggS\0\x02");
+      const mp4 = path.join(directory, "morph 1x.mp4");
+      const mov = path.join(directory, "clip.mov");
+      const ogg = path.join(directory, "note.ogg");
+      const secret = path.join(directory, "secret.mp4");
+      yield* fileSystem.writeFile(mp4, MP4_BYTES);
+      yield* fileSystem.writeFile(mov, MP4_BYTES);
+      yield* fileSystem.writeFile(ogg, OGG_BYTES);
+      yield* fileSystem.writeFileString(secret, "API_KEY=abc123");
+
+      const prepared = yield* htmlRender.prepare(
+        `<video controls src="${NodeURL.pathToFileURL(mp4).href}"></video><video><source src="${mov}"></video><audio src='${ogg}'></audio>`,
+        true,
+      );
+      const mp4Uri = `data:video/mp4;base64,${Base64.encode(MP4_BYTES)}`;
+      expect(prepared).toContain(`<video controls src="${mp4Uri}"></video>`);
+      expect(prepared).toContain(`<source src="${mp4Uri}">`);
+      expect(prepared).toContain(`<audio src='data:audio/ogg;base64,${Base64.encode(OGG_BYTES)}'>`);
+
+      const error = yield* htmlRender
+        .prepare(`<video src="${secret}"></video>`, true)
+        .pipe(Effect.flip);
+      expect(error._tag === "HtmlRenderImagesNotFoundError" && error.paths).toEqual([secret]);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

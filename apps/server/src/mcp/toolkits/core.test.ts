@@ -373,7 +373,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     for (const name of ["html_preview", "html_render"]) {
       for (const html of localImagePages) {
         expect(yield* withLocalImage(name, scope, html), `${name}: ${html}`).toContain(
-          "Only full-access threads may pass a local image path",
+          "Only full-access threads may pass a local file path",
         );
       }
     }
