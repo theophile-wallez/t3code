@@ -207,7 +207,7 @@ const MAX_OPEN_PR_PAGES = 6;
 const REVIEWS_PER_PR = 30;
 const COMMENTS_PER_PR = 20;
 
-const PULL_REQUEST_FIELDS = `number title url isDraft mergeable repository { nameWithOwner }
+const PULL_REQUEST_FIELDS = `number title url isDraft mergeable headRefOid repository { nameWithOwner }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   reviews(last: ${REVIEWS_PER_PR}) { nodes { id author { login __typename } state submittedAt } }
   comments(last: ${COMMENTS_PER_PR}) { nodes { id author { login __typename } createdAt } }`;
@@ -224,6 +224,7 @@ export interface GraphPullRequest {
   url: string;
   isDraft: boolean;
   mergeable: string;
+  headRefOid?: string;
   repository: { nameWithOwner: string };
   author?: { login: string } | null;
   commits?: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } }> };
@@ -291,6 +292,7 @@ export function toPullRequestState(pr: GraphPullRequest): PullRequestState {
     number: pr.number,
     draft: pr.isDraft,
     mergeable: pr.mergeable,
+    ...(pr.headRefOid ? { headSha: pr.headRefOid } : {}),
     checks: pr.commits?.nodes[0]?.commit.statusCheckRollup?.state ?? null,
     reviews,
     reviewEvents,

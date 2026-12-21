@@ -22,7 +22,9 @@ export interface PullRequestState {
   readonly repo: string;
   readonly number: number;
   readonly draft: boolean;
+  /** GitHub recomputes this whenever the base moves, reading `UNKNOWN` until it settles. */
   readonly mergeable: string;
+  readonly headSha?: string;
   readonly checks: string | null;
   /** Reviewer login to their latest review state. */
   readonly reviews: Readonly<Record<string, string>>;
@@ -186,7 +188,11 @@ export function diffWorld(
         add(`gh:checks:${url}:${after.at}`, "github", `Checks are green again on ${link(pr)}`);
       }
       if (pr.mergeable === "CONFLICTING" && old.mergeable !== "CONFLICTING") {
-        add(`gh:conflict:${url}:${after.at}`, "github", `${link(pr)} has merge conflicts`);
+        add(
+          `gh:conflict:${url}:${pr.headSha ?? after.at}`,
+          "github",
+          `${link(pr)} has merge conflicts`,
+        );
       }
       if (old.draft && !pr.draft) {
         add(`gh:ready:${url}:${after.at}`, "github", `${link(pr)} was marked ready for review`);
@@ -264,6 +270,17 @@ export function diffWorld(
   return events;
 }
 
+/**
+ * An `UNKNOWN` read between two `CONFLICTING` ones must not re-announce the conflict, so the
+ * last known value carries through it, but only for the same head: a new push is news again.
+ */
+function carriedMergeable(previous: PullRequestState | undefined, pr: PullRequestState) {
+  if (pr.mergeable !== "UNKNOWN" || !previous || previous.headSha !== pr.headSha) {
+    return pr.mergeable;
+  }
+  return previous.mergeable;
+}
+
 /** A snapshot keeps the last known value of any source that failed this time. */
 export function mergeSnapshots(previous: WorldSnapshot | null, next: WorldSnapshot): WorldSnapshot {
   const pullRequests = next.pullRequests
@@ -272,6 +289,7 @@ export function mergeSnapshots(previous: WorldSnapshot | null, next: WorldSnapsh
           url,
           {
             ...pr,
+            mergeable: carriedMergeable(previous?.pullRequests?.[url], pr),
             wasFailing:
               pr.checks === "FAILURE" ||
               (pr.checks !== "SUCCESS" && (previous?.pullRequests?.[url]?.wasFailing ?? false)),
