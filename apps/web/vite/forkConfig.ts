@@ -100,6 +100,25 @@ export function expandHome(filePath: string): string {
   return filePath.startsWith("~/") ? NodePath.join(NodeOS.homedir(), filePath.slice(2)) : filePath;
 }
 
+/**
+ * Puts `~/.local/bin/<name>` on PATH as a symlink to an installed CLI, so agents can run the
+ * command its own `--help` prints. Leaves a real file of that name alone.
+ */
+export async function linkCommandOnPath(name: string, target: string): Promise<void> {
+  const binDir = NodePath.join(NodeOS.homedir(), ".local", "bin");
+  const link = NodePath.join(binDir, name);
+  const existing = await NodeFSP.lstat(link).catch(() => null);
+  if (existing && !existing.isSymbolicLink()) return;
+  if (existing) {
+    if ((await NodeFSP.readlink(link)) === target) return;
+    await NodeFSP.unlink(link);
+  }
+  await NodeFSP.mkdir(binDir, { recursive: true });
+  await NodeFSP.symlink(target, link).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "EEXIST") throw error;
+  });
+}
+
 export function sanitizeForkConfig(raw: unknown): ForkConfig {
   const root = asRecord(raw);
   const connectors = asRecord(root.connectors);

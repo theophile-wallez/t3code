@@ -5,6 +5,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import { linkCommandOnPath } from "./forkConfig";
+
 // Fork-only: watches are the dot's cheap, exact triggers. The dot writes one file per watch
 // with `pip-watch`; the pump checks them without the model and wakes the dot only when one
 // fires, carrying the note the dot left itself about what to do next.
@@ -683,10 +685,11 @@ export async function migrateWatchCadence() {
   await NodeFSP.writeFile(CADENCE_MARKER, String(Date.now()), { mode: 0o600 });
 }
 
-/** Keeps `~/.t3-dots/bin/pip-watch.mjs` in step with the copy in the fork. */
+/** Keeps `~/.t3-dots/bin/pip-watch.mjs` in step with the copy in the fork, as `pip-watch` on PATH. */
 export async function installWatchCli() {
   await NodeFSP.mkdir(NodePath.dirname(CLI_PATH), { recursive: true, mode: 0o700 });
   await NodeFSP.mkdir(WATCH_DIR, { recursive: true, mode: 0o700 });
   await NodeFSP.copyFile(CLI_SOURCE, CLI_PATH);
   await NodeFSP.chmod(CLI_PATH, 0o700);
+  await linkCommandOnPath("pip-watch", CLI_PATH);
 }

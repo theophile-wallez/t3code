@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 
 import type { Plugin } from "vite-plus";
 
-import { expandHome } from "./forkConfig";
+import { expandHome, linkCommandOnPath } from "./forkConfig";
 import {
   acknowledgeTaskInStore,
   emptyTaskTrackerStore,
@@ -68,6 +68,7 @@ export async function installTaskTrackerCli(targetPath = DEFAULT_CLI_PATH): Prom
   await NodeFSP.mkdir(NodePath.dirname(targetPath), { recursive: true, mode: 0o700 });
   await NodeFSP.copyFile(CLI_SOURCE, targetPath);
   await NodeFSP.chmod(targetPath, 0o700);
+  if (targetPath === DEFAULT_CLI_PATH) await linkCommandOnPath("pip-track", targetPath);
 }
 
 function sendJson(response: NodeHttp.ServerResponse, body: unknown, statusCode = 200): void {
