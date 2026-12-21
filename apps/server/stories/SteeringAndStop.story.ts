@@ -828,8 +828,19 @@ describe("Regressions: Steering & Stop Safety", () => {
         ),
         Story.rejected("OrchestratorSteerBlockedByQuestionError"),
 
+        // The refusal's way to leave a note that is not an answer: it waits for the next turn.
+        Story.when(
+          Thread.queue(t1, "agent review note", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            explicitQueue: true,
+          }),
+        ),
+        Story.runs(t1, ["running", "queued"]),
+
         Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["completed"]),
+        Story.turnStarts(t1, /agent review note/),
+        Story.runs(t1, ["completed", "running"]),
       );
     },
   );
