@@ -55,6 +55,7 @@ function makeTimelineCtx(overrides: Partial<TimelineRowSharedState> = {}): Timel
     onAppFullscreenChange: vi.fn(),
     onRunShellCommand: undefined,
     findActive: false,
+    readAloudEnabled: false,
     onImageExpand: vi.fn(),
     onOpenToolDiff: undefined,
     renderHtmlRender: undefined,
