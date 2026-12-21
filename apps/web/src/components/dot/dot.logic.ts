@@ -1,5 +1,5 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
-import { splitMarkdownBlocks } from "../chat/markdownStreamBlocks";
+import { splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { isBeforeAfterPair } from "../media/imageCompare.logic";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
