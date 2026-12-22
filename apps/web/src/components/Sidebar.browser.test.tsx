@@ -36,6 +36,7 @@ import { useState } from "react";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { useForkFeatureStore } from "../forkFeatures/forkFeatureStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -1659,40 +1660,52 @@ describe("sidebar thread group collapse", () => {
 
 describe("sidebar thread group rows", () => {
   // regression: #62559 grouped rows drew the project icon after the layout hid it
-  it("hides the project icon on a grouped row when the layout hides it", async () => {
-    const previousSettings = getClientSettings();
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      sidebarRowLayout: { hidden: ["projectIcon"] },
-    });
-    await using _restore = {
-      [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
-    };
-    const activeProject = project("active");
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([
-      makeThreadFixture({
-        environmentId: activeProject.environmentId,
-        projectId: activeProject.id,
-        id: ThreadId.make("grouped-thread"),
-        title: "Grouped thread",
-        group: { id: "icon-group", name: "Icon group" },
-      }),
-    ]);
-    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
-      new Set([activeProject.environmentId]),
-    );
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    const groupedRow = () =>
-      screen.container.querySelector<HTMLElement>('[data-testid="sidebar-row-outline"]');
-    await expect.poll(groupedRow).not.toBeNull();
+  it.each([
+    { rows: "the fork's full rows", sidebarNestedRows: true },
+    { rows: "T3's outline rows", sidebarNestedRows: false },
+  ])(
+    "hides the project icon on a grouped row when the layout hides it ($rows)",
+    async ({ sidebarNestedRows }) => {
+      useForkFeatureStore.setState({ values: sidebarNestedRows ? {} : { sidebarNestedRows } });
+      const previousSettings = getClientSettings();
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        sidebarRowLayout: { hidden: ["projectIcon"] },
+      });
+      await using _restore = {
+        [Symbol.asyncDispose]: async () => {
+          __setClientSettingsForTests(previousSettings);
+          useForkFeatureStore.setState({ values: {} });
+        },
+      };
+      const activeProject = project("active");
+      vi.mocked(useProjects).mockReturnValue([activeProject]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([
+        makeThreadFixture({
+          environmentId: activeProject.environmentId,
+          projectId: activeProject.id,
+          id: ThreadId.make("grouped-thread"),
+          title: "Grouped thread",
+          group: { id: "icon-group", name: "Icon group" },
+        }),
+      ]);
+      vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+        new Set([activeProject.environmentId]),
+      );
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      const groupedRow = () =>
+        screen.container.querySelector<HTMLElement>(
+          '[data-sidebar-row][data-testid^="sidebar-row-"]',
+        );
+      await expect.poll(groupedRow).not.toBeNull();
 
-    expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
-  });
+      expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
+    },
+  );
 });
 
 describe("sidebar thread hover card", () => {
