@@ -1003,16 +1003,27 @@ const make = Effect.gen(function* () {
       ];
       const ordered = [...preferred(exact), ...preferred(onTracker)];
       const accounts = [...new Set(ordered.map((project) => project.accountId))];
+      const servedByCaller = (projectId: ProjectId) =>
+        requireStandaloneProject({ projectId, tracker, scope: link.scope }, standalone.api);
+      const resolvedBy = (
+        served: SupportedProject & { readonly writable: boolean },
+        issue: TrackerIssueDetail,
+      ) => ({
+        projectId: served.project.id,
+        tracker: served.tracker,
+        host: served.host,
+        scope: served.scope,
+        key: link.key,
+        writable: served.writable,
+        issue: toDetail(served, issue),
+      });
       if (accounts.length === 0) {
         // No project is bound to the tracker: the caller's project, the No project included,
         // reads the link with the environment's credential.
         if (preferredProjectId === undefined) {
           return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
         }
-        const served = yield* requireStandaloneProject(
-          { projectId: preferredProjectId, tracker, scope: link.scope },
-          standalone.api,
-        );
+        const served = yield* servedByCaller(preferredProjectId);
         const issue = yield* served.api
           .getIssue({
             cwd: served.project.workspaceRoot,
@@ -1030,15 +1041,7 @@ const make = Effect.gen(function* () {
             detail: "This issue URL does not belong to the connected workspace.",
           });
         }
-        return {
-          projectId: served.project.id,
-          tracker: served.tracker,
-          host: served.host,
-          scope: served.scope,
-          key: link.key,
-          writable: served.writable,
-          issue: toDetail(served, issue),
-        };
+        return resolvedBy(served, issue);
       }
       let failure: IssueError | null = null;
       for (const accountId of accounts) {
@@ -1060,6 +1063,16 @@ const make = Effect.gen(function* () {
         const canonicalUrl = parseUrl(read.success.url);
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
         if (canonical !== null && canonical.workspace === standalone.link.workspace) {
+          // No bound project owns the team, so an unbound caller serves it with the environment's
+          // credential, as when nothing is bound, instead of borrowing a bound project read-only.
+          if (
+            !found.served.writable &&
+            accountId === null &&
+            preferredProjectId !== undefined &&
+            !onTracker.some((project) => project.project.id === preferredProjectId)
+          ) {
+            return resolvedBy(yield* servedByCaller(preferredProjectId), read.success);
+          }
           return { ...found.resolved, issue: toDetail(found.served, read.success) };
         }
       }

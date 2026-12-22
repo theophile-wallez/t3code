@@ -70,17 +70,10 @@ function fakeStandaloneTracker(
       credential: { label: "Personal API key", helpUrl: null },
     },
     parseIssueUrl: (url) => {
-      const links = new Map([
-        ["https://linear.app/acme/issue/ENG-1/old-title", "acme"],
-        ["https://linear.app/acme/issue/ENG-1/issue-title", "acme"],
-        ["https://linear.app/acme/issue/ENG-1/canonical-title", "acme"],
-        ["https://linear.app/other-workspace/issue/ENG-1/old-title", "other-workspace"],
-        ["https://linear.app/other-workspace/issue/ENG-1/canonical-title", "other-workspace"],
-      ]);
-      const workspace = links.get(url.href);
-      return workspace === undefined
+      const match = /^https:\/\/linear\.app\/([^/]+)\/issue\/(([A-Z]+)-\d+)\/[^/]+$/.exec(url.href);
+      return match === null
         ? null
-        : { host: "linear.app", workspace, scope: "ENG", key: "ENG-1" };
+        : { host: "linear.app", workspace: match[1]!, scope: match[3]!, key: match[2]! };
     },
     probeCredential: () => Effect.succeed({ account: "julius", scopes: [] }),
   };
@@ -831,6 +824,24 @@ describe("IssueService with a standalone tracker", () => {
           writable: true,
         },
       });
+      // A team no bound project owns belongs to an unbound caller, not read-only to the bound one.
+      const otherTeam = "https://linear.app/acme/issue/QA-1/issue-title";
+      expect(yield* bound.resolveUrl(otherTeam, "notes" as ProjectId)).toMatchObject({
+        projectId: "notes",
+        scope: "QA",
+        writable: true,
+      });
+      expect(yield* bound.resolveUrl(otherTeam, "web" as ProjectId)).toMatchObject({
+        projectId: "web",
+        scope: "QA",
+        writable: false,
+      });
+      expect(
+        yield* bound.resolveUrl(
+          "https://linear.app/acme/issue/ENG-1/issue-title",
+          "notes" as ProjectId,
+        ),
+      ).toMatchObject({ projectId: "web", writable: true });
 
       // Unbound, the standalone scope leaves the listing, but the environment's credential still
       // serves references, from a project with no repository (No project) too.
