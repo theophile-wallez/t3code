@@ -90,14 +90,27 @@ export const toOperationError = (
   });
 };
 
-/** Playwright puts why an element was not actionable in its call log, below the first line. */
+const ACTIONABLE = "element is visible, enabled and stable";
+
+/**
+ * Playwright puts why an element was not actionable in its call log, below the first line.
+ * Each retry logs the passed check before the failing one (an element covering the target),
+ * so a failure outranks it.
+ */
 const withActionabilityReason = (message: string, cause: Error) => {
   // Playwright dims call-log lines with ANSI escapes when colour is on.
-  const reason = NodeUtil.stripVTControlCharacters(cause.message)
+  const reasons = NodeUtil.stripVTControlCharacters(cause.message)
     .split("\n")
     .map((line) => line.trim())
-    .findLast((line) => line.startsWith("- element is "))
-    ?.slice(2);
+    .filter((line) => line.startsWith("- "))
+    .map((line) => line.slice(2))
+    .filter(
+      (line) =>
+        line.startsWith("element is ") ||
+        line.startsWith("element was detached") ||
+        line.endsWith(" intercepts pointer events"),
+    );
+  const reason = reasons.findLast((line) => line !== ACTIONABLE) ?? reasons.at(-1);
   return reason === undefined ? message : `${message} Playwright last saw: ${reason}.`;
 };
 

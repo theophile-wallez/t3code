@@ -211,6 +211,20 @@ describe("server browser element refs", () => {
     expect(await page.locator("li").count()).toBe(5);
   });
 
+  it("names the element covering a click target when the click times out", async () => {
+    await page.setContent(
+      `<button>Remove</button><div data-testid="cover" style="position:fixed;inset:0"></div>`,
+    );
+    await expect(
+      ServerBrowserPage.click(page, { selector: "button", timeoutMs: 1_000 }),
+    ).rejects.toMatchObject({
+      tag: "PreviewAutomationTimeoutError",
+      message: expect.stringMatching(
+        /Playwright last saw: <div data-testid="cover"[^>]*><\/div> intercepts pointer events\.$/,
+      ),
+    });
+  });
+
   it("does not retarget a removed ref to a replacement node", async () => {
     await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
     const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
