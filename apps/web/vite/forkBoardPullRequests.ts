@@ -6,6 +6,7 @@ import type { Plugin } from "vite-plus";
 
 import { forkConfigStamp, readForkConfig } from "./forkConfig";
 import { reportIntegration } from "./forkConnectorsGateway";
+import { withGithubDns } from "./forkGithubDns";
 
 // Fork-only: every PR the viewer authored (optionally filtered by configured orgs), open or
 // merged in the last two weeks, read in one GraphQL call for the board. Dev server only; `gh`
@@ -248,19 +249,21 @@ async function readBoardPullRequests(): Promise<BoardPullRequestsAnswer> {
   const { orgs, ciCheck, lgtmCheck } = readForkConfig().github;
   const orgFilter = orgs.length > 0 ? `${orgs.map((org) => `org:${org}`).join(" ")} ` : "";
   const since = new Date(Date.now() - MERGED_DAYS * 86_400_000).toISOString().slice(0, 10);
-  const { stdout } = await run(
-    "gh",
-    [
-      "api",
-      "graphql",
-      "-f",
-      `query=${QUERY}`,
-      "-f",
-      `open=is:pr author:@me ${orgFilter}is:open archived:false sort:updated-desc`,
-      "-f",
-      `merged=is:pr author:@me ${orgFilter}is:merged merged:>=${since} sort:updated-desc`,
-    ],
-    { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
+  const { stdout } = await withGithubDns("board PR read", () =>
+    run(
+      "gh",
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=${QUERY}`,
+        "-f",
+        `open=is:pr author:@me ${orgFilter}is:open archived:false sort:updated-desc`,
+        "-f",
+        `merged=is:pr author:@me ${orgFilter}is:merged merged:>=${since} sort:updated-desc`,
+      ],
+      { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
+    ),
   );
   const answer = JSON.parse(stdout) as {
     data?: {

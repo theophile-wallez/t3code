@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import { linkCommandOnPath } from "./forkConfig";
+import { withGithubDns } from "./forkGithubDns";
 
 // Fork-only: watches are the dot's cheap, exact triggers. The dot writes one file per watch
 // with `pip-watch`; the pump checks them without the model and wakes the dot only when one
@@ -454,10 +455,12 @@ export async function githubGraphql<T>(
 ): Promise<T & { rateLimit?: GithubRateLimit }> {
   let stdout: string;
   try {
-    ({ stdout } = await run("gh", ["api", "graphql", "-f", `query=${query}`], {
-      timeout: 30_000,
-      maxBuffer: 16 * 1024 * 1024,
-    }));
+    ({ stdout } = await withGithubDns("GitHub GraphQL read", () =>
+      run("gh", ["api", "graphql", "-f", `query=${query}`], {
+        timeout: 30_000,
+        maxBuffer: 16 * 1024 * 1024,
+      }),
+    ));
   } catch (error) {
     // `gh` exits non-zero when any alias failed (a deleted PR), but still prints what it read.
     const partial = (error as { stdout?: string }).stdout;

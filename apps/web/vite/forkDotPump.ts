@@ -26,6 +26,7 @@ import {
   runWatches,
 } from "./forkDotWatches";
 import { forkFeatureRuns } from "./forkFeatures";
+import { healGithubDns } from "./forkGithubDns";
 
 const CHIP_TTL_MS = 60_000;
 /** While checks run, a chip refreshes four times as often, so its ring moves with CI. */
@@ -528,6 +529,9 @@ export function forkDotPumpPlugin(): Plugin {
     if (state.hookPath !== config.hookPath) {
       state = { ...state, hookPath: config.hookPath, snapshot: null, pending: [] };
     }
+    // Command watches, the dot's sweeps and every other `gh` or `curl` share the system resolver:
+    // clearing a stale "no such host" here unblinds them all within a tick.
+    await healGithubDns("dot pump tick");
     const at = Date.now();
     const errors: Array<string> = [];
     const fired = await runWatches(at).catch((error: unknown) => {
