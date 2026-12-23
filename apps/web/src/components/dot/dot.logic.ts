@@ -891,7 +891,7 @@ export const HEARTBEAT_INSTRUCTIONS = [
 
 /** The heartbeat's instructions once it knows its own job id, so it can retune itself. */
 export function heartbeatInstructions(jobId: string) {
-  return `${HEARTBEAT_INSTRUCTIONS}\nTo retune, call \`schedule_task\` with \`scheduledTaskId: "${jobId}"\` and only a new \`schedule\` (an interval in milliseconds).`;
+  return `${HEARTBEAT_INSTRUCTIONS}\nTo retune, call \`schedule_task\` with \`scheduledTaskId: "${jobId}"\` and only a new \`schedule\`: \`{ type: "interval", everyMs: <milliseconds> }\` (e.g. \`{ type: "interval", everyMs: 1800000 }\` for every 30 minutes).`;
 }
 
 export const EVENTS_INSTRUCTIONS = [
