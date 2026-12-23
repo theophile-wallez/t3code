@@ -1,4 +1,5 @@
 import { showBootError } from "./lib/bootError";
+import { onNextGoodUpdate } from "./lib/hmrGuardChannel";
 import {
   chunkLoadState,
   clearBootModuleRetry,
@@ -25,4 +26,6 @@ export const boot = import("./main")
     if (chunkLoadState.reloadScheduled) return;
     if (scheduleBootModuleReload(error)) return;
     showBootError(error);
+    // In dev, an edit can break boot; the next valid update fixes it, so start again then.
+    if (import.meta.hot) onNextGoodUpdate(import.meta.hot, () => window.location.reload());
   });

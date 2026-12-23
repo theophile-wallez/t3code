@@ -3221,6 +3221,8 @@
   "75e52cedfdbdcedd": "无法解析补丁，正在显示原始补丁。",
   "d74d5325a3450db5": "无法恢复草稿",
   "ecdd89d2fc0f7e4b": "草稿有新内容。",
+  "6c2805c5d1d7d911": "Update held: these edits would break the app",
+  "33659786acdabd18": "Apply anyway",
   "9c29ef19c4e54e24": "无法读取图片数据。",
   "8569960e816d2e9b": "读取图片失败。",
   "c60e1bdea6022614": "此提交不在该会话的工作区中",

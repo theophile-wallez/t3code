@@ -44,30 +44,47 @@ stop its polling, and wrap a page route in `forkFeaturePage(id, Page)`. Backgrou
 
 - A Vite dev server for the main checkout runs all the time as a launchd service
   (`com.user.t3code-frontend`, log in `~/Library/Logs/t3code-frontend.log`), at
-  `http://127.0.0.1:5733/`. The desktop app loads that URL. Edits to files in the main checkout
-  show up in the user's window as soon as you save:
-  React and CSS changes without a reload, others with a full window reload. There's nothing to
-  build or start. Don't start another `dev:web` in the main checkout, and never start a backend
-  (`vp run dev`, `dev:server`, `dev:desktop`).
-- Because the user sees every save live, don't leave the code half-broken between edits for long.
-  A syntax error shows Vite's error overlay until you fix it.
+  `http://127.0.0.1:5733/`. The desktop app loads that URL: it is the user's everyday window, and
+  every write to the main checkout reaches it. Don't start another `dev:web` in the main checkout,
+  and never start a backend (`vp run dev`, `dev:server`, `dev:desktop`).
+- **Never write to the main checkout.** No edits, `git add`, `git commit`, `git apply`, hooks,
+  `vp fmt`/`check --fix`, checkout, stash or reset there: every write hot-reloads the user's
+  window, and a multi-file edit landing one write at a time shows its half-done state
+  (2026-12-23: a removed export crashed `/dot` before its importer was updated). Changes reach
+  it as verified patches, in batches, through one integrator:
+  1. `~/.t3-dots/bin/fork-promote new <name>`: a worktree in `~/.t3/worktrees/t3code/` holding
+     the main checkout as it is now, uncommitted work included.
+  2. Edit there. To see it, run `~/.t3-dots/bin/heavy-guard <sandbox>`, then `vp run dev:web` from
+     the sandbox root (its own port, from the `[dev-runner]` output); stop it when done.
+  3. Verify there (checks and tests below), then `fork-promote submit <name> "<commit subject>"`.
+     If it no longer applies, `fork-promote sync <name>`, re-verify, submit again.
+  4. The integrator (one thread, named by Pip) runs `fork-promote land`, which applies every
+     queued patch in one write, checks `__fork/hmr-guard.json`, then commits each landed patch
+     with `fork-promote commit` (index only, signed, no hooks) and pushes `custom`. Workers never
+     commit or push from the main checkout.
+- The dev server also guards the window (`apps/web/vite/hmrGuard.ts`): it holds hot updates to
+  files the page has loaded, waits a second for edits to settle, and sends them together only
+  once every import among them links. While held, the page keeps the last good version of those
+  files, even across a reload, and shows an "Update held" toast. `curl -s
+  127.0.0.1:5733/__fork/hmr-guard.json` says what is held and why: after a land it must report
+  `clear`. The guard is a backstop, not a license to edit live: it can't catch runtime
+  errors, and edits to files `vite.config.ts` imports restart the server unguarded.
 - If the window doesn't update, restart the service:
   `launchctl kickstart -k gui/$UID/com.user.t3code-frontend`, then read the log.
-- In a worktree, your edits don't reach the user's window. Run `vp run dev:web` from the
-  worktree's root, read its port from the `[dev-runner]` output, and give the user the Local URL
-  to paste into **View → Use Custom Frontend…**. When they're happy, merge your branch into
-  `custom` in the main checkout and tell them to switch back to `http://127.0.0.1:5733/`.
+- To let the user try a change before it lands, give them the sandbox's Local URL to paste into
+  **View → Use Custom Frontend…**, and tell them to switch back to `http://127.0.0.1:5733/` once
+  it has landed.
 - `vp` lives in `~/.local/share/vite-plus/bin`. If it isn't on PATH, prefix
   `PATH="$HOME/.local/share/vite-plus/bin:$PATH"`. Don't source `~/.config/vite-plus/env` in a
   non-interactive shell: its zsh completion fails there.
 - Fallback without Vite: `vp build` in `apps/web` writes `apps/web/dist`, which the user can load
   as a build folder instead.
 - Leave `VITE_HTTP_URL` and `VITE_WS_URL` unset, and keep hash routing.
-- Check your change with `vp run check apps/web`, `vp run knip:check` and `vp run i18n:check`,
-  then commit it on `custom`. Upstream CI enforces the last two, so `vp run check:changed` fails
+- Check your change in the sandbox with `vp run check apps/web`, `vp run knip:check` and
+  `vp run i18n:check`, then submit it. Upstream CI enforces the last two, so `vp run check:changed` fails
   on any drift they leave. Knip flags an export nothing imports: drop the `export` (tests count
   as importers). i18n flags fork copy missing from the catalogs: run `vp run i18n:generate` in
-  `apps/web`, then `vp fmt apps/web/src/i18n/translations` (gt writes unformatted JSON), and commit
+  `apps/web`, then `vp fmt apps/web/src/i18n/translations` (gt writes unformatted JSON), and submit
   the catalogs with the change. New keys keep their English seed in every locale.
 
 ## Local configuration

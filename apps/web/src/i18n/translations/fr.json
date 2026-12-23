@@ -4143,6 +4143,8 @@
   "75e52cedfdbdcedd": "Échec de l’analyse du patch. Affichage du patch brut.",
   "d74d5325a3450db5": "Échec de la restauration du brouillon",
   "ecdd89d2fc0f7e4b": "Le brouillon contient du nouveau contenu.",
+  "6c2805c5d1d7d911": "Update held: these edits would break the app",
+  "33659786acdabd18": "Apply anyway",
   "9c29ef19c4e54e24": "Impossible de lire les données de l’image.",
   "8569960e816d2e9b": "Échec de la lecture de l’image.",
   "c60e1bdea6022614": "Ce commit n’est pas dans l’espace de travail du fil",

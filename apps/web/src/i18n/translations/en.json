@@ -3618,6 +3618,8 @@
   "75e52cedfdbdcedd": "Failed to parse patch. Showing raw patch.",
   "d74d5325a3450db5": "Failed to restore draft",
   "ecdd89d2fc0f7e4b": "The draft has new content.",
+  "6c2805c5d1d7d911": "Update held: these edits would break the app",
+  "33659786acdabd18": "Apply anyway",
   "9c29ef19c4e54e24": "Could not read image data.",
   "8569960e816d2e9b": "Failed to read image.",
   "c60e1bdea6022614": "This commit is not in the thread's workspace",

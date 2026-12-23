@@ -3870,6 +3870,8 @@
   "75e52cedfdbdcedd": "Det gick inte att tolka patchen. Visar rå patch.",
   "d74d5325a3450db5": "Det gick inte att återställa utkastet",
   "ecdd89d2fc0f7e4b": "Utkastet har nytt innehåll.",
+  "6c2805c5d1d7d911": "Update held: these edits would break the app",
+  "33659786acdabd18": "Apply anyway",
   "9c29ef19c4e54e24": "Kunde inte läsa bilddata.",
   "8569960e816d2e9b": "Det gick inte att läsa bilden.",
   "c60e1bdea6022614": "Den här commiten finns inte i trådens arbetsyta",

@@ -72,6 +72,7 @@ import { readProject } from "../state/entities";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
+import { onNextGoodUpdate } from "../lib/hmrGuardChannel";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 
 // Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
@@ -284,6 +285,13 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
   const restoreBundledFrontend = window.desktopBridge?.isCustomFrontend?.()
     ? window.desktopBridge.restoreBundledFrontend
     : undefined;
+  // In dev, the crash may come from an edit in progress. Modules that failed to link stay failed
+  // until a reload, so start again once the dev server sends a valid update.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to the dev server's HMR channel while the error shows.
+  useEffect(() => {
+    if (!import.meta.hot) return;
+    return onNextGoodUpdate(import.meta.hot, () => window.location.reload());
+  }, []);
 
   return (
     <StandalonePage>

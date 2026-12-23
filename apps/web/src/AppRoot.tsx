@@ -11,6 +11,7 @@ import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotic
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
+import { startHmrGuardToast } from "./lib/hmrGuardToast";
 import { useStableCallback } from "./hooks/useStableCallback";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
@@ -34,6 +35,7 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
       startGuideRunNotifications(appAtomRegistry, router, m),
     ];
     if (isElectron) stop.push(startDesktopUpdateLaunchNotice(m));
+    if (import.meta.hot) stop.push(startHmrGuardToast(import.meta.hot, m));
     return () => {
       for (const unsubscribe of stop) unsubscribe();
     };

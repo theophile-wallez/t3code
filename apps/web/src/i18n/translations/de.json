@@ -4277,6 +4277,8 @@
   "75e52cedfdbdcedd": "Patch konnte nicht geparst werden. Roher Patch wird angezeigt.",
   "d74d5325a3450db5": "Entwurf konnte nicht wiederhergestellt werden",
   "ecdd89d2fc0f7e4b": "Der Entwurf hat neuen Inhalt.",
+  "6c2805c5d1d7d911": "Update held: these edits would break the app",
+  "33659786acdabd18": "Apply anyway",
   "9c29ef19c4e54e24": "Bilddaten konnten nicht gelesen werden.",
   "8569960e816d2e9b": "Bild konnte nicht gelesen werden.",
   "c60e1bdea6022614": "Dieser Commit ist nicht im Arbeitsbereich des Threads",

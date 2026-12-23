@@ -38,6 +38,7 @@ import { forkSlackMessagesPlugin } from "./vite/forkSlackMessages";
 import { forkNextMeetingsPlugin } from "./vite/forkNextMeetings";
 import { forkSlackInboxPlugin } from "./vite/forkSlackInbox";
 import { forkSlackPullRequestsPlugin } from "./vite/forkSlackPullRequests";
+import { hmrGuardPlugin } from "./vite/hmrGuard";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -441,6 +442,8 @@ export default defineConfig(({ command, mode }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      // First, so it keeps the last good source of a held file before other plugins transform it.
+      hmrGuardPlugin(),
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       desktopFrontendPlugin(),

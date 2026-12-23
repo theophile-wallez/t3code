@@ -4076,6 +4076,8 @@
   "75e52cedfdbdcedd": "Falha ao analisar o patch. Mostrando o patch bruto.",
   "d74d5325a3450db5": "Falha ao restaurar o rascunho",
   "ecdd89d2fc0f7e4b": "O rascunho tem conteúdo novo.",
+  "6c2805c5d1d7d911": "Update held: these edits would break the app",
+  "33659786acdabd18": "Apply anyway",
   "9c29ef19c4e54e24": "Não foi possível ler os dados da imagem.",
   "8569960e816d2e9b": "Falha ao ler a imagem.",
   "c60e1bdea6022614": "Este commit não está no workspace da thread",
