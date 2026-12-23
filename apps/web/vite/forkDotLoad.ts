@@ -12,7 +12,7 @@ import type { Plugin } from "vite-plus";
 // `mem-watchdog` last measured it. Read-only; dev server only.
 const ROUTE = "/__fork/dot-load.json";
 /** Pip's rule: at most 2 heavy workers at once (its memory.md under `~/.t3-dots`). */
-export const HEAVY_JOB_LIMIT = 2;
+const HEAVY_JOB_LIMIT = 2;
 const FRESH_MS = 10_000;
 const WATCHDOG_STATE = NodePath.join(NodeOS.homedir(), ".cache", "mem-watchdog", "state.json");
 /** mem-watchdog ticks every 5 s; an older reading means it isn't running. */
