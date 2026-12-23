@@ -62,6 +62,8 @@ export interface CanvasEdge {
   readonly from: string;
   readonly to: string;
   readonly d: string;
+  /** Points along the curve, in world units: what labels keep clear of. */
+  readonly points: ReadonlyArray<readonly [number, number]>;
   readonly state: CanvasNodeState;
   readonly tier: CanvasTier;
 }
@@ -169,6 +171,8 @@ function leafRoom(angle: number) {
   return (along + GAP) / TIER_2_ZOOM;
 }
 
+const CURVE_SAMPLES = 16;
+
 /** Curve from a parent to a child that leaves and arrives along the radial direction. */
 function curve(x1: number, y1: number, a1: number, x2: number, y2: number, a2: number) {
   const reach = Math.hypot(x2 - x1, y2 - y1) * 0.45;
@@ -177,7 +181,20 @@ function curve(x1: number, y1: number, a1: number, x2: number, y2: number, a2: n
   const c2x = x2 - Math.cos(a2) * reach;
   const c2y = y2 - Math.sin(a2) * reach;
   const r = (value: number) => Math.round(value * 10) / 10;
-  return `M${r(x1)},${r(y1)} C${r(c1x)},${r(c1y)} ${r(c2x)},${r(c2y)} ${r(x2)},${r(y2)}`;
+  const points: Array<readonly [number, number]> = [];
+  for (let index = 0; index <= CURVE_SAMPLES; index += 1) {
+    const t = index / CURVE_SAMPLES;
+    const u = 1 - t;
+    const a = u * u * u;
+    const b = 3 * u * u * t;
+    const c = 3 * u * t * t;
+    const e = t * t * t;
+    points.push([a * x1 + b * c1x + c * c2x + e * x2, a * y1 + b * c1y + c * c2y + e * y2]);
+  }
+  return {
+    d: `M${r(x1)},${r(y1)} C${r(c1x)},${r(c1y)} ${r(c2x)},${r(c2y)} ${r(x2)},${r(y2)}`,
+    points,
+  };
 }
 
 /**
@@ -297,7 +314,7 @@ export function layoutCanvas(input: {
         id: `edge:${topicId}`,
         from: PIP_NODE_ID,
         to: topicId,
-        d: curve(0, 0, angle, tx, ty, angle),
+        ...curve(0, 0, angle, tx, ty, angle),
         state,
         tier: 0,
       });
@@ -346,12 +363,11 @@ export function layoutCanvas(input: {
         });
       }
       // Zoomed out, the path to what waits on me stays; everything else hides.
-      const d = curve(parent.x, parent.y, parent.angle, x, y, nodeAngle);
       edges.push({
         id: `edge:${branch.id}`,
         from: parent.id,
         to: branch.id,
-        d,
+        ...curve(parent.x, parent.y, parent.angle, x, y, nodeAngle),
         state: branch.state,
         tier,
       });
@@ -388,7 +404,7 @@ export function layoutCanvas(input: {
       id: `edge:${id}`,
       from: PIP_NODE_ID,
       to: id,
-      d: curve(0, 0, angle, x, y, angle),
+      ...curve(0, 0, angle, x, y, angle),
       state: "done",
       tier: 0,
     });
@@ -411,6 +427,170 @@ function centreOut(branches: ReadonlyArray<Branch>) {
     else out.unshift(branch);
   });
   return out;
+}
+
+/** Where a label goes: its top-left corner from the glyph's centre, in pixels. */
+export interface LabelSpot {
+  readonly dx: number;
+  readonly dy: number;
+}
+
+/** Pixel sizes, which stay the same at every zoom. */
+interface PixelSize {
+  readonly w: number;
+  readonly h: number;
+}
+
+export interface LabelItem {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly angle: number;
+  /** `null` when the node shows no label (or a card in its place). */
+  readonly label: PixelSize | null;
+  /** The card drawn over the node, which nothing else's label may cover. */
+  readonly card: PixelSize | null;
+  /** Half the glyph's width. */
+  readonly radius: number;
+  /** Higher keeps its label first when two want the same room. */
+  readonly priority: number;
+}
+
+interface Box {
+  readonly l: number;
+  readonly t: number;
+  readonly r: number;
+  readonly b: number;
+}
+
+/** Room between a label and the glyph it names, and around everything it must not touch. */
+const LABEL_GAP = 6;
+const LABEL_MARGIN = 3;
+
+const overlaps = (a: Box, b: Box) =>
+  a.l < b.r + LABEL_MARGIN &&
+  b.l < a.r + LABEL_MARGIN &&
+  a.t < b.b + LABEL_MARGIN &&
+  b.t < a.b + LABEL_MARGIN;
+
+/** Whether a segment passes through a box (Liang-Barsky clipping). */
+function segmentCrosses(
+  [x1, y1]: readonly [number, number],
+  [x2, y2]: readonly [number, number],
+  box: Box,
+) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let enter = 0;
+  let leave = 1;
+  for (const [p, q] of [
+    [-dx, x1 - box.l],
+    [dx, box.r - x1],
+    [-dy, y1 - box.t],
+    [dy, box.b - y1],
+  ] as const) {
+    if (p === 0) {
+      if (q < 0) return false;
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) enter = Math.max(enter, t);
+    else leave = Math.min(leave, t);
+    if (enter > leave) return false;
+  }
+  return true;
+}
+
+/** Whether the node's label and card grow to its right: they sit on its far side from Pip. */
+export const growsRight = (angle: number) => Math.cos(angle) >= -0.05;
+
+/**
+ * The spots a label tries, best first: beside the glyph on its far side from Pip, then over or
+ * under the branch on that side (where a parent's own branches leave room), straight above or
+ * below, and last the near side.
+ */
+function labelSpots(item: LabelItem, size: PixelSize): ReadonlyArray<LabelSpot> {
+  const { w, h } = size;
+  const r = item.radius;
+  const beside = r + LABEL_GAP;
+  const over = -r - 2 - h;
+  const under = r + 2;
+  const middle = -h / 2;
+  const right = { far: beside, flank: -r };
+  const left = { far: -beside - w, flank: r - w };
+  const [out, back] = growsRight(item.angle) ? [right, left] : [left, right];
+  return [
+    { dx: out.far, dy: middle },
+    { dx: out.flank, dy: over },
+    { dx: out.flank, dy: under },
+    { dx: -w / 2, dy: over },
+    { dx: -w / 2, dy: under },
+    { dx: back.flank, dy: over },
+    { dx: back.flank, dy: under },
+    { dx: back.far, dy: middle },
+  ];
+}
+
+/**
+ * Where each label goes at zoom `k`, or `null` when it hides: labels keep their size while the
+ * world scales, so what fits changes with the zoom. Labels go most important first, each to the
+ * first spot that touches no other label, glyph or card and no edge. A spot crossed only by edges
+ * is the fallback (the label's halo covers them); a label with no free spot hides until zoomed in.
+ */
+export function placeLabels(
+  items: ReadonlyArray<LabelItem>,
+  edges: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+  k: number,
+): Map<string, LabelSpot | null> {
+  const solid: Array<Box & { readonly id: string }> = [];
+  for (const item of items) {
+    const x = item.x * k;
+    const y = item.y * k;
+    solid.push({
+      id: item.id,
+      l: x - item.radius,
+      r: x + item.radius,
+      t: y - item.radius,
+      b: y + item.radius,
+    });
+    if (item.card) {
+      const l = growsRight(item.angle) ? x - 13 : x + 13 - item.card.w;
+      solid.push({ id: item.id, l, r: l + item.card.w, t: y - 22, b: y - 22 + item.card.h });
+    }
+  }
+  const lines = edges.map((edge) => edge.map(([x, y]) => [x * k, y * k] as const));
+  const crossings = (box: Box) => {
+    let count = 0;
+    for (const line of lines) {
+      for (let index = 1; index < line.length; index += 1) {
+        if (segmentCrosses(line[index - 1]!, line[index]!, box)) {
+          count += 1;
+          break;
+        }
+      }
+    }
+    return count;
+  };
+  const placed = new Map<string, LabelSpot | null>();
+  const ordered = items
+    .filter((item) => item.label !== null)
+    .toSorted((a, b) => b.priority - a.priority || (a.id < b.id ? -1 : 1));
+  for (const item of ordered) {
+    const size = item.label!;
+    let best: { spot: LabelSpot; box: Box; crossed: number } | null = null;
+    for (const spot of labelSpots(item, size)) {
+      const l = item.x * k + spot.dx;
+      const t = item.y * k + spot.dy;
+      const box = { l, t, r: l + size.w, b: t + size.h };
+      if (solid.some((other) => other.id !== item.id && overlaps(box, other))) continue;
+      const crossed = crossings(box);
+      if (best === null || crossed < best.crossed) best = { spot, box, crossed };
+      if (crossed === 0) break;
+    }
+    placed.set(item.id, best?.spot ?? null);
+    if (best) solid.push({ id: item.id, ...best.box });
+  }
+  return placed;
 }
 
 /** World bounds of the nodes a tier shows, for fitting the camera. */

@@ -31,7 +31,9 @@ import {
   TIER_2_ZOOM,
   WRAPPED_KEY,
   canvasBounds,
+  growsRight,
   layoutCanvas,
+  placeLabels,
   recentEvents,
   shortTitle,
   tierOf,
@@ -39,6 +41,7 @@ import {
   type CanvasNode,
   type CanvasNodeState,
   type CanvasTier,
+  type LabelItem,
   type RecentEvent,
 } from "./dotCanvas.logic";
 import {
@@ -395,6 +398,32 @@ function nodeTitle(node: CanvasNode, pipName: string) {
   }
 }
 
+const LABEL_PRIORITY: Record<CanvasNodeState, number> = {
+  ask: 70,
+  needsYou: 70,
+  failed: 45,
+  fresh: 45,
+  running: 40,
+  queued: 30,
+  idle: 30,
+  done: 10,
+};
+
+/** Whose label keeps its room first: what I point at, then what needs me, topics, live work. */
+function labelPriority(node: CanvasNode, pointed: boolean) {
+  if (pointed) return 100;
+  if (node.kind === "topic") return LABEL_PRIORITY[node.state] >= 70 ? 75 : 60;
+  if (node.kind === "fold") return node.expands ? 20 : 5;
+  return LABEL_PRIORITY[node.state];
+}
+
+/** The labels to place: sizes come from the DOM, which only changes when the canvas renders. */
+interface LabelScene {
+  readonly items: ReadonlyArray<LabelItem>;
+  readonly edges: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
+  readonly elements: ReadonlyMap<string, HTMLElement>;
+}
+
 /**
  * One node on the canvas: a glyph and a few words, a small card at the card zoom, the full card when
  * focused. Its world position comes from CSS variables, so panning never re-renders it.
@@ -418,7 +447,7 @@ function CanvasNodeView(props: {
   readonly children?: ReactNode;
 }) {
   const { node, tier } = props;
-  const right = Math.cos(node.angle) >= -0.05;
+  const right = growsRight(node.angle);
   const visible = node.tier <= tier || props.focused || props.highlighted;
   const style = {
     "--x": node.x,
@@ -487,7 +516,7 @@ function CanvasNodeView(props: {
       // The card can appear over the glyph between press and release; listening here catches both.
       onClick={props.focused ? undefined : props.onClick}
       className={cn(
-        "pointer-events-none absolute top-0 left-0",
+        "group/node pointer-events-none absolute top-0 left-0",
         "transition-[translate,opacity] duration-420 ease-drawer group-data-[moving=true]/canvas:transition-none motion-reduce:transition-opacity",
         "starting:opacity-0",
         visible ? "opacity-100" : "opacity-0",
@@ -526,18 +555,25 @@ function CanvasNodeView(props: {
           onPointerLeave={props.onPointerLeave}
           disabled={node.kind === "fold" && !node.expands}
           className={cn(
-            "absolute flex -translate-y-1/2 items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            "absolute flex size-[18px] -translate-1/2 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             visible && "pointer-events-auto",
-            right
-              ? "-translate-x-[9px] flex-row"
-              : "translate-x-[calc(-100%+9px)] flex-row-reverse",
             card && node.kind !== "topic" && node.kind !== "fold" && "opacity-0",
           )}
         >
-          <span className="flex size-[18px] items-center justify-center">
-            <StateGlyph state={node.state} size={node.kind === "topic" ? "lg" : "sm"} />
-          </span>
-          <span className={cn("whitespace-nowrap", right ? "ps-1.5" : "pe-1.5")}>{label}</span>
+          <StateGlyph state={node.state} size={node.kind === "topic" ? "lg" : "sm"} />
+          {label ? (
+            // The canvas puts it on a free spot around the glyph (`--label-x`/`--label-y` from its
+            // centre, set on the node); the halo keeps an edge from running through the words.
+            <span
+              data-canvas-label
+              className={cn(
+                "absolute top-[calc(var(--label-y,-10px)+9px)] left-[calc(var(--label-x,15px)+9px)] rounded-md bg-background/85 px-1 whitespace-nowrap transition-opacity duration-200",
+                "group-data-[label=hidden]/node:pointer-events-none group-data-[label=hidden]/node:opacity-0",
+              )}
+            >
+              {label}
+            </span>
+          ) : null}
         </button>
       )}
       {props.highlighted ? (
@@ -555,6 +591,7 @@ function CanvasNodeView(props: {
         >
           <div
             role="group"
+            data-canvas-card
             aria-label={title}
             onPointerEnter={props.onPointerEnter}
             onPointerLeave={props.onPointerLeave}
@@ -655,6 +692,7 @@ export function DotCanvas(props: DotCanvasProps) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [branchDraft, setBranch] = useState<BranchDraft | null>(null);
   const placed = useRef(false);
+  const labelScene = useRef<LabelScene | null>(null);
 
   // A node that left the layout (settled, folded, archived elsewhere) takes its focus and branch with it.
   const focused = focusedId ? (layout.byId.get(focusedId) ?? null) : null;
@@ -662,6 +700,25 @@ export function DotCanvas(props: DotCanvasProps) {
   const branchSource = branchDraft ? (layout.byId.get(branchDraft.sourceId) ?? null) : null;
   const branch = branchSource ? branchDraft : null;
   const recent = recentEvents(layout, RECENT_LIMIT);
+
+  /** Puts each label on a free side for the current zoom, writing only the nodes that change. */
+  const placeAllLabels = () => {
+    const scene = labelScene.current;
+    if (!scene) return;
+    const spots = placeLabels(scene.items, scene.edges, camera.current.k);
+    for (const [id, element] of scene.elements) {
+      const spot = spots.get(id) ?? null;
+      const label = spot ? "shown" : "hidden";
+      if (element.dataset.label !== label) element.dataset.label = label;
+      if (!spot) continue;
+      const x = `${spot.dx}px`;
+      const y = `${spot.dy}px`;
+      if (element.style.getPropertyValue("--label-x") !== x)
+        element.style.setProperty("--label-x", x);
+      if (element.style.getPropertyValue("--label-y") !== y)
+        element.style.setProperty("--label-y", y);
+    }
+  };
 
   /** Moves the world under the camera. Panning only translates two layers; zoom restyles the nodes. */
   const apply = (moving: boolean) => {
@@ -673,6 +730,7 @@ export function DotCanvas(props: DotCanvasProps) {
       appliedZoom.current = k;
       if (zoomLabel.current) zoomLabel.current.textContent = `${Math.round(k * 100)}%`;
       setTier(tierOf(k));
+      placeAllLabels();
     }
     if (worldLayer.current) worldLayer.current.style.translate = `${x}px ${y}px`;
     edgesGroup.current?.setAttribute("transform", `translate(${x} ${y}) scale(${k})`);
@@ -752,7 +810,7 @@ export function DotCanvas(props: DotCanvasProps) {
   /** Where the camera sits to show a node in the middle, with room for its card on its far side. */
   const cameraFor = (node: CanvasNode, k: number): Camera => {
     const { w, h } = size();
-    const right = Math.cos(node.angle) >= -0.05;
+    const right = growsRight(node.angle);
     const shiftX = node.kind === "pip" ? 0 : right ? 150 : -150;
     const shiftY = node.kind === "pip" ? 130 : 90;
     return { x: w / 2 - node.x * k - shiftX, y: h / 2 - node.y * k - shiftY, k };
@@ -802,6 +860,41 @@ export function DotCanvas(props: DotCanvasProps) {
     if (dx === 0 && dy === 0) return;
     const { x, y, k } = camera.current;
     flyTo({ x: x - dx * k, y: y - dy * k, k }, false);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered labels and cards so zooming can place labels without reading the DOM.
+  useLayoutEffect(() => {
+    const layer = worldLayer.current;
+    if (!layer) return;
+    const elements = new Map<string, HTMLElement>();
+    for (const element of layer.querySelectorAll<HTMLElement>("[data-canvas-node]")) {
+      elements.set(element.dataset.canvasNode!, element);
+    }
+    const items: Array<LabelItem> = [];
+    for (const node of layout.nodes) {
+      const element = elements.get(node.id);
+      const pointed = node.id === activeFocusId || node.id === hoveredId || node.id === highlightId;
+      if (!element || !(node.tier <= tier || pointed)) continue;
+      const label = element.querySelector<HTMLElement>("[data-canvas-label]");
+      const card = element.querySelector<HTMLElement>("[data-canvas-card]");
+      // A card in place of the glyph hides its label.
+      const labelShown = label !== null && (card === null || node.kind === "topic");
+      items.push({
+        id: node.id,
+        x: node.x,
+        y: node.y,
+        angle: node.angle,
+        label: labelShown ? { w: label.offsetWidth, h: label.offsetHeight } : null,
+        card: card ? { w: card.offsetWidth, h: card.offsetHeight } : null,
+        radius: node.kind === "pip" ? (tier === 0 ? 26 : 30) : 9,
+        priority: labelPriority(node, pointed),
+      });
+    }
+    const edges = layout.edges
+      .filter((edge) => edge.tier <= tier || edge.to === activeFocusId || edge.to === highlightId)
+      .map((edge) => edge.points);
+    labelScene.current = { items, edges, elements };
+    placeAllLabels();
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a non-passive DOM wheel listener, so the page neither scrolls nor zooms.
@@ -900,7 +993,7 @@ export function DotCanvas(props: DotCanvasProps) {
     const { x: cx, y: cy, k } = camera.current;
     const at = { x: node.x * k + cx, y: node.y * k + cy };
     const { w, h } = size();
-    const right = Math.cos(node.angle) >= -0.05;
+    const right = growsRight(node.angle);
     // Beside the card on its far side, or on the near side when that runs off the canvas.
     const far = right ? at.x + 360 : at.x - 660;
     const near = right ? at.x - 330 : at.x + 30;

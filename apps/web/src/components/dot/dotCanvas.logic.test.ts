@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  placeLabels,
   WRAPPED_KEY,
   layoutCanvas,
   recentEvents,
   topicAttention,
   type CanvasNode,
+  type LabelItem,
 } from "./dotCanvas.logic";
 import { buildOverview, type OverviewAsk, type OverviewThread } from "./dotOverview.logic";
 
@@ -200,5 +202,41 @@ describe("recentEvents", () => {
       ["finished", "finished"],
       ["started", "started"],
     ]);
+  });
+});
+
+describe("placeLabels", () => {
+  const item = (id: string, x: number, patch: Partial<LabelItem> = {}): LabelItem => ({
+    id,
+    x,
+    y: 0,
+    angle: Math.PI,
+    label: { w: 140, h: 20 },
+    card: null,
+    radius: 9,
+    priority: 50,
+    ...patch,
+  });
+
+  it("moves a topic's label off the thread growing out past it, and hides what has no room", () => {
+    const topic = item("topic", -240, { priority: 60 });
+    const child = item("child", -400);
+    const edge = [
+      [-240, 0],
+      [-400, 0],
+    ] as const;
+    const spots = placeLabels([topic, child], [edge], 0.8);
+    // Due west, the far side is where its thread grows: the label sits over the branch instead.
+    const label = spots.get("topic")!;
+    expect(label.dy + 20).toBeLessThanOrEqual(-9);
+    expect(-240 * 0.8 + label.dx).toBeGreaterThan(-400 * 0.8 + 9);
+    expect(spots.get("child")).toEqual({ dx: -155, dy: -10 });
+
+    const crowd = [-240, -232, -224, -216, -208].map((x, index) =>
+      item(`n${index}`, x, { angle: 0, priority: 50 - index }),
+    );
+    const crowded = placeLabels(crowd, [], 1);
+    expect([...crowded.values()].filter((spot) => spot === null).length).toBeGreaterThan(0);
+    expect(crowded.get("n0")).not.toBeNull();
   });
 });

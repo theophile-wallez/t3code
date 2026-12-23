@@ -139,3 +139,40 @@ it("answers Pip's question from its node and keeps a failed send in the composer
   await vi.waitFor(() => expect(props.onSendToPip).toHaveBeenCalledWith(null, "Catch me up"));
   await expect.element(composer).toHaveValue("Catch me up");
 });
+
+it("keeps a topic's label clear of the thread growing out of it", async () => {
+  // These group ids put "Pip overview mode" due west of Pip, its thread straight out past its label.
+  const threads = ["g0-2", "g1-2", "g2-2", "g3-2"].map((group) =>
+    thread(`${group}-thread`, {
+      title: group === "g2-2" ? "Design a new overview mode (live canvas)" : `Work in ${group}`,
+      group: { id: group, name: group === "g2-2" ? "Pip overview mode" : group },
+      running: true,
+      runningSince: NOW - 60_000,
+    }),
+  );
+  await using screen = await mount(
+    canvasProps({
+      overview: buildOverview({
+        threads,
+        asks: [],
+        pipName: "Pip",
+        pipThreadId: "pip",
+        dayStart: 0,
+      }),
+      initialZoom: 0.8,
+    }),
+  );
+  await expect.element(screen.getByText("Pip overview mode")).toBeVisible();
+
+  const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+  const topicLabel = box('[data-canvas-node="topic:g2-2"] [data-canvas-label]');
+  const child = '[data-canvas-node="thread:g2-2-thread"]';
+  for (const other of [box(`${child} button`), box(`${child} [data-canvas-label]`)]) {
+    const apart =
+      topicLabel.right <= other.left ||
+      other.right <= topicLabel.left ||
+      topicLabel.bottom <= other.top ||
+      other.bottom <= topicLabel.top;
+    expect(apart).toBe(true);
+  }
+});
