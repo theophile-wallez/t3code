@@ -83,13 +83,15 @@ describe("overviewNodeState", () => {
 });
 
 describe("buildOverview", () => {
-  it("groups threads by sidebar group and nests workers, without Pip's plumbing", () => {
+  it("groups threads by sidebar group and nests workers, without Pip's plumbing or friction", () => {
     const overview = overviewOf([
       thread("design", { group: GROUP, running: true }),
       thread("worker", { group: GROUP, parentThreadId: "design", needsInput: "input" }),
       thread("pip-home", { group: GROUP, running: true }),
       thread("Pip · Live event dispatcher", { running: true }),
       thread("triage", { parentThreadId: "Pip · Live event dispatcher", needsInput: "input" }),
+      thread("fix", { group: { id: "f", name: "Friction fixes" }, needsInput: "input" }),
+      thread("Friction: pre-commit lint", { group: GROUP, completedAt: DAY + 5 }),
       thread("loose", { completedAt: DAY + 5 }),
     ]);
     const topics = new Map(overview.topics.map((topic) => [topic.key, topic]));

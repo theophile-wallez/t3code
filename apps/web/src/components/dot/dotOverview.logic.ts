@@ -194,6 +194,8 @@ function compareNodes(a: OverviewNode, b: OverviewNode) {
   return ORDER[a.state] - ORDER[b.state] || b.thread.activityAt - a.thread.activityAt;
 }
 
+const FRICTION = /^friction\b/i;
+
 /**
  * The overview at `now`: `dayStart` is local midnight. `pipName` names Pip's own threads
  * ("Pip · dot", "Pip · Live event dispatcher"), which form the Pip topic whatever their group.
@@ -207,7 +209,8 @@ export function buildOverview(input: {
 }): Overview {
   const pipPrefix = `${input.pipName} ·`;
   const ownGroup = `${input.pipName.toLowerCase()}'s `;
-  // Pip's own plumbing (its home, dispatcher, insights runs) and every worker under it never show.
+  // Pip's own plumbing (its home, dispatcher, insights runs), friction fixes (Pip's business: one
+  // that needs me reaches me as Pip's ask) and every worker under them never show.
   const all = new Map(input.threads.map((thread) => [thread.id, thread]));
   const plumbing = new Map<string, boolean>();
   const isPlumbing = (thread: OverviewThread): boolean => {
@@ -218,6 +221,8 @@ export function buildOverview(input: {
     const result =
       thread.id === input.pipThreadId ||
       thread.title.startsWith(pipPrefix) ||
+      FRICTION.test(thread.title) ||
+      (thread.group !== null && FRICTION.test(thread.group.name)) ||
       (parent !== undefined && isPlumbing(parent));
     plumbing.set(thread.id, result);
     return result;
