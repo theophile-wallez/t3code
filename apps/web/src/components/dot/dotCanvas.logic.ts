@@ -52,8 +52,12 @@ export type CanvasNode =
   | (CanvasNodeBase & {
       readonly kind: "fold";
       readonly count: number;
-      /** Topic and finished-topic folds open on click; a fold under a thread only counts. */
-      readonly expands: boolean;
+      /** What it opens or closes in the canvas's `expanded` set: a topic key, a thread node id. */
+      readonly foldKey: string;
+      /** `true` once opened: the node then folds the finished work back. */
+      readonly open: boolean;
+      /** What it folds, for its tooltip. */
+      readonly titles: ReadonlyArray<string>;
       readonly parentId: string;
     });
 
@@ -124,7 +128,9 @@ interface Branch {
   readonly node?: OverviewNode;
   readonly ask?: OverviewAsk;
   readonly count?: number;
-  readonly expands?: boolean;
+  readonly foldKey?: string;
+  readonly open?: boolean;
+  readonly titles?: ReadonlyArray<string>;
   readonly children: ReadonlyArray<Branch>;
   readonly leaves: number;
   /** Something under it waits on me, so tier 0 keeps it. */
@@ -134,14 +140,30 @@ interface Branch {
 function branchOf(
   node: OverviewNode,
   extraChildren: ReadonlyMap<string, ReadonlyArray<OverviewNode>>,
+  expanded: ReadonlySet<string>,
 ): Branch {
-  const childNodes = [...node.children, ...(extraChildren.get(node.thread.id) ?? [])];
-  const children: Array<Branch> = childNodes.map((child) => branchOf(child, extraChildren));
-  if (node.foldedDone > 0) {
-    children.push(fold(`fold:${node.thread.id}`, node.foldedDone, false));
+  const id = threadNodeId(node.thread.id);
+  const open = node.folded.length > 0 && expanded.has(id);
+  const childNodes = [
+    ...node.children,
+    ...(open ? node.folded : []),
+    ...(extraChildren.get(node.thread.id) ?? []),
+  ];
+  const children: Array<Branch> = childNodes.map((child) =>
+    branchOf(child, extraChildren, expanded),
+  );
+  if (node.folded.length > 0) {
+    children.push(
+      fold(
+        `fold:${node.thread.id}`,
+        id,
+        node.folded.map((child) => child.thread.title),
+        open,
+      ),
+    );
   }
   return {
-    id: threadNodeId(node.thread.id),
+    id,
     kind: "thread",
     state: node.state,
     node,
@@ -154,13 +176,15 @@ function branchOf(
   };
 }
 
-function fold(id: string, count: number, expands: boolean): Branch {
+function fold(id: string, foldKey: string, titles: ReadonlyArray<string>, open: boolean): Branch {
   return {
     id,
     kind: "fold",
     state: "done",
-    count,
-    expands,
+    count: titles.length,
+    foldKey,
+    open,
+    titles,
     children: [],
     leaves: 1,
     urgent: false,
@@ -268,9 +292,12 @@ export function layoutCanvas(input: {
           leaves: 1,
           urgent: true,
         })),
-        ...(expanded ? roots : open).map((root) => branchOf(root, extraChildren)),
+        ...(expanded ? roots : open).map((root) => branchOf(root, extraChildren, input.expanded)),
       ];
-      if (!expanded && done.length > 0) branches.push(fold(`fold:${topic.key}`, done.length, true));
+      if (!today && done.length > 0) {
+        const titles = done.map((root) => root.thread.title);
+        branches.push(fold(`fold:${topic.key}`, topic.key, titles, expanded));
+      }
       if (!today) branches.splice(0, branches.length, ...centreOut(branches));
       const leaves = Math.max(
         1,
@@ -369,7 +396,9 @@ export function layoutCanvas(input: {
           ...base,
           kind: "fold",
           count: branch.count!,
-          expands: branch.expands!,
+          foldKey: branch.foldKey!,
+          open: branch.open!,
+          titles: branch.titles!,
           tier: 1,
         });
       }
@@ -402,7 +431,9 @@ export function layoutCanvas(input: {
       id,
       kind: "fold",
       count: input.overview.wrapped.length,
-      expands: true,
+      foldKey: WRAPPED_KEY,
+      open: false,
+      titles: input.overview.wrapped.map((topic) => topic.name),
       parentId: PIP_NODE_ID,
       x,
       y,

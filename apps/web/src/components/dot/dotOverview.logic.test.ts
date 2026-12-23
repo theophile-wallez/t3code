@@ -138,7 +138,7 @@ describe("buildOverview", () => {
     expect(overview.topics.map((topic) => topic.key)).toEqual(["g1"]);
     const parent = overview.topics[0]!.roots[0]!;
     expect(parent.children).toHaveLength(2);
-    expect(parent.foldedDone).toBe(2);
+    expect(parent.folded).toHaveLength(2);
     expect(overview.topics[0]!.counts.done).toBe(4);
   });
 

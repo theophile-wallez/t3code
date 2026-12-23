@@ -108,8 +108,8 @@ export interface OverviewNode {
   readonly thread: OverviewThread;
   readonly state: OverviewNodeState;
   readonly children: ReadonlyArray<OverviewNode>;
-  /** Children finished today that the tree folds into a count. */
-  readonly foldedDone: number;
+  /** Children finished today that the tree folds into a "+N done" node until I open it. */
+  readonly folded: ReadonlyArray<OverviewNode>;
 }
 
 /** Something Pip said that waits on my answer. */
@@ -269,7 +269,7 @@ export function buildOverview(input: {
       thread,
       state: overviewNodeState(thread),
       children: [...open, ...done.slice(0, DONE_CHILDREN_SHOWN)],
-      foldedDone: Math.max(0, done.length - DONE_CHILDREN_SHOWN),
+      folded: done.slice(DONE_CHILDREN_SHOWN),
     };
   };
 
@@ -280,7 +280,7 @@ export function buildOverview(input: {
   const needsMe = (node: OverviewNode): OverviewNode | null => {
     const children = node.children.flatMap((child) => needsMe(child) ?? []);
     if (!NEEDS_ME.includes(node.state) && children.length === 0) return null;
-    return { ...node, children, foldedDone: 0 };
+    return { ...node, children, folded: [] };
   };
 
   const buckets = new Map<

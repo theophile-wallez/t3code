@@ -89,18 +89,39 @@ describe("layoutCanvas", () => {
     expect(zoomedOutEdges).not.toContain("thread:sibling");
   });
 
-  it("folds finished threads into one leaf per topic until the topic is opened", () => {
+  it("folds finished work into a leaf that opens in place and folds back", () => {
     const threads = [
       thread("open", { group: group("a"), running: true }),
       thread("done-1", { group: group("a"), settled: true, settledAt: DAY + 1 }),
       thread("done-2", { group: group("a"), settled: true, settledAt: DAY + 2 }),
+      ...[1, 2, 3, 4].map((index) =>
+        thread(`worker-${index}`, {
+          group: group("a"),
+          parentThreadId: "open",
+          settled: true,
+          settledAt: DAY + index,
+        }),
+      ),
     ];
     const folded = layoutOf(threads);
-    expect(folded.byId.get("fold:a")).toMatchObject({ kind: "fold", count: 2 });
+    expect(folded.byId.get("fold:a")).toMatchObject({
+      kind: "fold",
+      count: 2,
+      open: false,
+      titles: expect.arrayContaining(["done-1", "done-2"]),
+    });
     expect(folded.byId.has("thread:done-1")).toBe(false);
-    const expanded = layoutOf(threads, { expanded: ["a"] });
-    expect(expanded.byId.has("fold:a")).toBe(false);
-    expect(expanded.byId.has("thread:done-1")).toBe(true);
+    // Under a thread, two finished workers show and the rest fold.
+    const workers = (layout: ReturnType<typeof layoutOf>) =>
+      [1, 2, 3, 4].filter((index) => layout.byId.has(`thread:worker-${index}`)).length;
+    expect(folded.byId.get("fold:open")).toMatchObject({ count: 2, foldKey: "thread:open" });
+    expect(workers(folded)).toBe(2);
+
+    const opened = layoutOf(threads, { expanded: ["a", "thread:open"] });
+    expect(opened.byId.has("thread:done-1")).toBe(true);
+    expect(workers(opened)).toBe(4);
+    expect(opened.byId.get("fold:a")).toMatchObject({ open: true });
+    expect(opened.byId.get("fold:open")).toMatchObject({ open: true, count: 2 });
   });
 
   it("folds several topics finished today into one stub", () => {

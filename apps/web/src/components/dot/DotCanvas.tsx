@@ -37,6 +37,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
 import { DotAvatar } from "./DotAvatar";
 import { CanvasPalette, type PaletteGroup, type PaletteItem } from "./DotCanvasPalette";
@@ -479,7 +480,7 @@ function nodeTitle(node: CanvasNode, pipName: string) {
     case "ask":
       return node.ask.headline;
     case "fold":
-      return `${node.count} done`;
+      return node.open ? `Fold ${node.count} done` : `Show ${node.count} done`;
   }
 }
 
@@ -534,11 +535,20 @@ const LABEL_PRIORITY: Record<CanvasNodeState, number> = {
   done: 10,
 };
 
+const FOLD_TOOLTIP_TITLES = 8;
+
+/** What a fold node holds, one title a line. */
+function foldTooltip(node: Extract<CanvasNode, { kind: "fold" }>) {
+  const shown = node.titles.slice(0, FOLD_TOOLTIP_TITLES).map((title) => shortTitle(title, 60));
+  const more = node.titles.length - shown.length;
+  return [...shown, ...(more > 0 ? [`and ${more} more`] : [])].join("\n");
+}
+
 /** Whose label keeps its room first: what I point at, then what needs me, topics, live work. */
 function labelPriority(node: CanvasNode, pointed: boolean) {
   if (pointed) return 100;
   if (node.kind === "topic") return LABEL_PRIORITY[node.state] >= 70 ? 75 : 60;
-  if (node.kind === "fold") return node.expands ? 20 : 5;
+  if (node.kind === "fold") return 20;
   return LABEL_PRIORITY[node.state];
 }
 
@@ -614,7 +624,11 @@ function CanvasNodeView(props: {
   } else if (node.kind === "fold") {
     label = (
       <span className="rounded-full bg-muted/80 px-1.5 py-px text-2xs text-muted-foreground">
-        {node.topicKey === WRAPPED_KEY ? `${node.count} topics done today` : `+${node.count} done`}
+        {node.open
+          ? `Fold ${node.count} done`
+          : node.topicKey === WRAPPED_KEY
+            ? `${node.count} topics done today`
+            : `+${node.count} done`}
       </span>
     );
   } else if (tier >= 1 || urgent) {
@@ -669,21 +683,28 @@ function CanvasNodeView(props: {
           />
         </button>
       ) : (
-        <button
-          type="button"
-          aria-label={title}
-          tabIndex={visible ? 0 : -1}
-          onFocus={(event) =>
-            event.currentTarget.matches(":focus-visible") && props.onKeyboardFocus()
+        <SharedTooltipTrigger
+          disabled={node.kind !== "fold"}
+          label={node.kind === "fold" ? foldTooltip(node) : ""}
+          className="whitespace-pre-line"
+          render={
+            <button
+              type="button"
+              aria-label={title}
+              aria-expanded={node.kind === "fold" ? node.open : undefined}
+              tabIndex={visible ? 0 : -1}
+              onFocus={(event) =>
+                event.currentTarget.matches(":focus-visible") && props.onKeyboardFocus()
+              }
+              onPointerEnter={props.onPointerEnter}
+              onPointerLeave={props.onPointerLeave}
+              className={cn(
+                "absolute flex size-[18px] -translate-1/2 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                visible && "pointer-events-auto",
+                card && node.kind !== "topic" && node.kind !== "fold" && "opacity-0",
+              )}
+            />
           }
-          onPointerEnter={props.onPointerEnter}
-          onPointerLeave={props.onPointerLeave}
-          disabled={node.kind === "fold" && !node.expands}
-          className={cn(
-            "absolute flex size-[18px] -translate-1/2 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-            visible && "pointer-events-auto",
-            card && node.kind !== "topic" && node.kind !== "fold" && "opacity-0",
-          )}
         >
           {node.kind === "thread" && node.state === "running" && node.thread.runningSince ? (
             <ElapsedRing since={node.thread.runningSince} now={props.now} />
@@ -702,7 +723,7 @@ function CanvasNodeView(props: {
               {label}
             </span>
           ) : null}
-        </button>
+        </SharedTooltipTrigger>
       )}
       {props.highlighted ? (
         <span
@@ -1377,6 +1398,20 @@ export function DotCanvas(props: DotCanvasProps) {
     const threads: Array<PaletteItem> = [];
     const pullRequests: Array<PaletteItem> = [];
     for (const node of layout.nodes) {
+      if (node.kind !== "fold") continue;
+      const parent = layout.byId.get(node.parentId);
+      const under = parent && parent.kind !== "pip" ? nodeTitle(parent, props.pipName) : null;
+      commands.push({
+        id: node.id,
+        label:
+          node.topicKey === WRAPPED_KEY
+            ? `Show the ${node.count} topics done today`
+            : `${node.open ? "Fold" : "Show"} ${node.count} done under ${shortTitle(under ?? "", 40)}`,
+        detail: shortTitle(node.titles.join(", "), 50),
+        run: () => toggleExpanded(node.foldKey),
+      });
+    }
+    for (const node of layout.nodes) {
       if (node.kind === "topic") {
         topics.push({ id: node.id, label: node.topic.name, run: jump(node.id) });
       } else if (node.kind === "thread") {
@@ -1745,7 +1780,7 @@ export function DotCanvas(props: DotCanvasProps) {
             onKeyboardFocus={() => flyTo(cameraFor(node, camera.current.k))}
             onClick={() => {
               if (node.kind === "fold") {
-                if (node.expands) toggleExpanded(node.topicKey);
+                toggleExpanded(node.foldKey);
                 return;
               }
               focus(node.id === activeFocusId ? null : node.id);

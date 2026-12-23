@@ -278,3 +278,60 @@ it("jumps from ⌘K to a thread, and settles today's finished work only after co
   );
   expect(props.onSettle).toHaveBeenCalledTimes(1);
 });
+
+it("opens a '+N done' leaf in place by click or keyboard, lists what it folds, and folds it back", async () => {
+  const workers = [1, 2, 3].map((index) =>
+    thread(`worker-${index}`, {
+      title: `Finished worker ${index}`,
+      parentThreadId: "design",
+      settled: true,
+      settledAt: NOW - index * 60_000,
+      activityAt: NOW - index * 60_000,
+    }),
+  );
+  // Room for the whole branch around Pip.
+  await page.viewport(1400, 1400);
+  await using screen = await render(
+    <div style={{ position: "fixed", inset: 0, display: "flex" }}>
+      <DotCanvas
+        {...canvasProps({
+          overview: buildOverview({
+            threads: [
+              thread("design", {
+                title: "Design the role",
+                running: true,
+                runningSince: NOW - 300_000,
+              }),
+              ...workers,
+            ],
+            asks: [],
+            pipName: "Pip",
+            pipThreadId: "pip",
+            dayStart: 0,
+          }),
+          initialZoom: 0.75,
+        })}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const fold = screen.getByRole("button", { name: "Show 1 done" });
+  await expect.element(fold).toHaveAttribute("aria-expanded", "false");
+  await userEvent.hover(fold);
+  // Only the tooltip names it while it is folded.
+  await expect.element(page.getByText("Finished worker 3")).toBeVisible();
+  await userEvent.click(fold);
+  await expect
+    .element(screen.getByRole("button", { name: "Finished worker 3", exact: true }))
+    .toBeInTheDocument();
+
+  const back = screen.getByRole("button", { name: "Fold 1 done" });
+  await expect.element(back).toHaveAttribute("aria-expanded", "true");
+  (back.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByRole("button", { name: "Finished worker 3", exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Show 1 done" })).toBeInTheDocument();
+});
