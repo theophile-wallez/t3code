@@ -39,21 +39,52 @@ export interface DotReply {
 }
 
 const TAG_LINE = /^[\s>#*_`-]*\[(ping|fyi|quiet)\](?!\(|\[)[*_]*:?\s*(.*?)\s*$/i;
+const TAG = String.raw`[*_]*\[(ping|fyi|quiet)\](?!\(|\[)[*_]*:?`;
+const REPLY_HEADER = String.raw`\[[^\]\n]+\]\(t3-reply:[^\s)]*\)`;
+// A tag right after a reply link (same line, next line or next paragraph), or right before one.
+const TAG_AFTER_REPLY = new RegExp(
+  String.raw`^([ \t]*${REPLY_HEADER})[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*)?[ \t]*${TAG}[ \t]*(\r?\n)?`,
+  "gim",
+);
+const TAG_BEFORE_REPLY = new RegExp(
+  String.raw`^[ \t]*${TAG}[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*)?(?=[ \t]*${REPLY_HEADER})`,
+  "gim",
+);
+const LEVEL_RANK: Record<DotLevel, number> = { chat: 0, quiet: 1, fyi: 2, ping: 3 };
+const LEADING_REPLY_HEADER = new RegExp(String.raw`^${REPLY_HEADER}\s*`, "i");
 
-/** Reads the `[ping] headline` first line a dot starts its replies with. */
+/**
+ * Reads the `[ping] headline` first line a dot starts its replies with. A reply to several of my
+ * messages may tag each answer next to its `[first words](t3-reply:)` link instead; the loudest
+ * tag wins.
+ */
 export function parseDotReply(text: string): DotReply {
-  const trimmed = text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
+  let level: DotLevel = "chat";
+  const raise = (tag: string) => {
+    const next = tag.toLowerCase() as DotLevel;
+    if (LEVEL_RANK[next] > LEVEL_RANK[level]) level = next;
+  };
+  const trimmed = text
+    .replace(/^(?:[ \t]*\r?\n)+/, "")
+    .trimEnd()
+    .replace(TAG_BEFORE_REPLY, (_, tag: string) => (raise(tag), ""))
+    .replace(TAG_AFTER_REPLY, (_, link: string, tag: string, newline?: string) => {
+      raise(tag);
+      return newline ? `${link}\n` : `${link} `;
+    })
+    .replace(/^(?:[ \t]*\r?\n)+/, "");
   const newline = trimmed.indexOf("\n");
   const first = newline === -1 ? trimmed : trimmed.slice(0, newline);
   const match = TAG_LINE.exec(first);
   if (!match) {
-    return { level: "chat", headline: firstSentence(trimmed), lead: "", body: trimmed };
+    return { level, headline: firstSentence(trimmed), lead: "", body: trimmed };
   }
+  raise(match[1]!);
   const rest = newline === -1 ? "" : trimmed.slice(newline + 1).trim();
   const lead = match[2]!.trim();
   const suffix = newline === -1 ? "" : trimmed.slice(newline);
   return {
-    level: match[1]!.toLowerCase() as DotLevel,
+    level,
     headline: lead.replace(/^[*_]+|[*_]+$/g, "") || firstSentence(rest),
     lead,
     body: (lead + suffix).replace(/^\r?\n+/, ""),
@@ -1240,8 +1271,12 @@ function visibleStreamingReply(reply: DotReply, asked: boolean) {
   if (!reply.body) return false;
   if (reply.level === "ping" || reply.level === "fyi") return true;
   if (!asked) return false;
-  // A tag can arrive across several deltas. Keep the typing indicator until we know the route.
-  const prefix = reply.body.slice(0, 8).toLowerCase();
+  // A tag can arrive across several deltas, also after a reply header. Keep the typing indicator
+  // until we know the route.
+  const header = LEADING_REPLY_HEADER.exec(reply.body);
+  const rest = header ? reply.body.slice(header[0].length) : reply.body;
+  if (!rest) return false;
+  const prefix = rest.slice(0, 8).toLowerCase();
   return !["[ping]", "[fyi]", "[quiet]"].some((tag) => tag.startsWith(prefix));
 }
 

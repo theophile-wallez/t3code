@@ -80,6 +80,41 @@ describe("parseDotReply", () => {
     });
   });
 
+  it("reads a tag next to a reply header, on its line, the next one or before it", () => {
+    for (const text of [
+      "[keep it, au pire](t3-reply:)\n[fyi] Noted, the rename stays.",
+      "[keep it, au pire](t3-reply:)\n\n[fyi] Noted, the rename stays.",
+      "[keep it, au pire](t3-reply:) [fyi] Noted, the rename stays.",
+      "[fyi] [keep it, au pire](t3-reply:) Noted, the rename stays.",
+      "[fyi]\n[keep it, au pire](t3-reply:) Noted, the rename stays.",
+    ]) {
+      expect(parseDotReply(text)).toMatchObject({
+        level: "fyi",
+        headline: "Noted, the rename stays.",
+        body: expect.stringMatching(
+          /^\[keep it, au pire\]\(t3-reply:\)\s+Noted, the rename stays\.$/,
+        ),
+      });
+    }
+    expect(parseDotReply("[keep it](t3-reply:)\n[fyi]\nNoted.").body).toBe(
+      "[keep it](t3-reply:)\nNoted.",
+    );
+  });
+
+  it("strips each reply block's tag and routes on the loudest", () => {
+    const reply = parseDotReply(
+      "[why is admin slow](t3-reply:)\n[fyi] Cold compile.\n\n[ping] [rebase the stack](t3-reply:pip-ask:aaa) Conflict, I need you.",
+    );
+    expect(reply.level).toBe("ping");
+    expect(reply.body).toBe(
+      "[why is admin slow](t3-reply:) Cold compile.\n\n[rebase the stack](t3-reply:pip-ask:aaa) Conflict, I need you.",
+    );
+    // A tag elsewhere in the text, and a quote link, stay as written.
+    expect(parseDotReply("[quiet] ok\n\n[slow](t3-quote:) [ping] is literal").body).toBe(
+      "ok\n\n[slow](t3-quote:) [ping] is literal",
+    );
+  });
+
   it("treats an untagged reply as chat, headlined by its first line", () => {
     expect(parseDotReply("## Sure!\nI'll watch it.")).toEqual({
       level: "chat",
@@ -330,6 +365,30 @@ describe("buildDotFeed", () => {
       kind: "you",
       messageId: "u-b",
       ack: "picked_up",
+    });
+  });
+
+  it("routes and shows a reply whose tag follows its reply header", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map(),
+      runs: [run("a", 1), run("b", 2)],
+      messages: [
+        { id: "u-a", role: "user", text: "You are Pip…", runId: "a", streaming: false },
+        { id: "m", role: "assistant", text: "[fyi] Hi!", runId: "a", streaming: false },
+        { id: "u-b", role: "user", text: "keep it, au pire", runId: "b", streaming: false },
+        {
+          id: "r",
+          role: "assistant",
+          text: "[keep it, au pire](t3-reply:)\n[fyi] Noted, the rename stays.",
+          runId: "b",
+          streaming: false,
+        },
+      ],
+    });
+    expect(buildDotChat(feed, "Pip").at(-1)).toMatchObject({
+      kind: "dot",
+      level: "fyi",
+      bubbles: ["[keep it, au pire](t3-reply:) Noted, the rename stays."],
     });
   });
 
