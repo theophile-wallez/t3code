@@ -1,3 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a dev-server plugin outside the Effect runtime.
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import type { Plugin } from "vite-plus";
 
 import { readForkConfig } from "./forkConfig";
@@ -6,6 +11,7 @@ import {
   openConnectorSession,
   reportIntegration,
 } from "./forkConnectorsGateway";
+import { createLinearIssueCache, parseSavedIssues } from "./linearIssueCache";
 
 // Fork-only: serves the Linear issues the sidebar's PRs link to, read through the connectors
 // gateway. Dev server only.
@@ -16,10 +22,14 @@ const MINE_ROUTE = "/__fork/linear-mine.json";
 const MINE_FRESH_MS = 2 * 60_000;
 /** The board keeps finished issues this long, then lets them go. */
 const BOARD_DONE_DAYS = 7;
-const FRESH_MS = 5 * 60_000;
-const UNREACHABLE_RETRY_MS = 30_000;
-const PARALLEL = 6;
 const ISSUE_KEY = /^[A-Z][A-Z0-9]{1,9}-\d{1,6}$/;
+/** The chips' last answers, so a restarted dev server shows them at once. */
+const CACHE_FILE = NodePath.join(
+  process.env.T3CODE_FORK_DOTS_DIR?.trim() || NodePath.join(NodeOS.homedir(), ".t3-dots"),
+  "cache",
+  "linear-issues.json",
+);
+const SAVE_DELAY_MS = 2_000;
 
 interface LinearIssue {
   readonly id: string;
@@ -38,12 +48,15 @@ interface LinearIssue {
   readonly pullRequests: ReadonlyArray<string>;
 }
 
-/** What one key resolved to: the issue, no such issue, or why Linear couldn't be asked. */
-type Outcome =
-  | { readonly issue: LinearIssue }
-  | { readonly missing: true }
-  | { readonly unreachable: string };
-type Held = { readonly at: number; readonly outcome: Promise<Outcome> };
+function isSavedIssue(value: unknown): value is LinearIssue {
+  return (
+    isEntity(value) &&
+    typeof value.title === "string" &&
+    typeof value.statusType === "string" &&
+    Array.isArray(value.labels) &&
+    Array.isArray(value.pullRequests)
+  );
+}
 
 // Linear's MCP takes UUIDs and answers in YAML text; its `structuredContent` holds the same
 // answer as JSON. The fields we select, per DescribeEntityTypes:
@@ -115,6 +128,22 @@ export function retrievedIssue(answer: Record<string, unknown>) {
   return issue && issue.trashed !== true ? issue : null;
 }
 
+/**
+ * The issues a batched `RetrieveEntities` answer holds, by the key each was asked for. Linear
+ * answers a moved issue under its new key; `unmatched` lists those, to ask for one at a time.
+ */
+export function retrievedIssues(answer: Record<string, unknown>, ids: ReadonlyArray<string>) {
+  const byKey = new Map<string, Entity>();
+  let unmatched = false;
+  for (const issue of entities(answer.entities)) {
+    const key = issue.identifier;
+    if (typeof key === "string" && ids.includes(key)) {
+      if (issue.trashed !== true) byKey.set(key, issue);
+    } else unmatched = true;
+  }
+  return { byKey, unmatched: unmatched ? ids.filter((id) => !byKey.has(id)) : [] };
+}
+
 /** A team's statuses in Linear's workflow order, as the issue card's status menu lists them. */
 export function teamStatuses(answer: Record<string, unknown>) {
   const [team] = entities(answer.entities);
@@ -130,12 +159,6 @@ export function teamStatuses(answer: Record<string, unknown>) {
         a.position - b.position,
     )
     .map(({ name, type }) => ({ name, type }));
-}
-
-/** Linear's MCP answers an unknown key with "Could not find referenced Issue." */
-function isMissingIssue(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
-  return /could not find|not found|entity_not_found|"status":\s*404/i.test(message);
 }
 
 /** A few words on why Linear couldn't be read, for the hover card. */
@@ -215,84 +238,61 @@ export function toMineIssue(issue: Entity, board: boolean): MineIssue {
   };
 }
 
+/** Up to 10 issues in one Linear call, by key; keys missing from the answer are no issue. */
+async function retrieveIssues(ids: ReadonlyArray<string>) {
+  const workspaceSlug = readForkConfig().linear.workspaceSlug;
+  const call = await openConnectorSession("linear");
+  const retrieve = (keys: ReadonlyArray<string>) =>
+    call.structured("RetrieveEntities", {
+      entities: keys.map((id) => ({ type: "Issue", id })),
+      selectByType: { Issue: ISSUE_SELECTION },
+    });
+  const { byKey, unmatched } = retrievedIssues(await retrieve(ids), ids);
+  for (const id of unmatched) {
+    const issue = retrievedIssue(await retrieve([id]));
+    if (issue) byKey.set(id, issue);
+  }
+  return new Map([...byKey].map(([id, issue]) => [id, toLinearIssue(issue, id, workspaceSlug)]));
+}
+
+function readSavedIssues() {
+  try {
+    return parseSavedIssues(JSON.parse(NodeFS.readFileSync(CACHE_FILE, "utf8")), isSavedIssue);
+  } catch {
+    return [];
+  }
+}
+
 export function forkLinearIssuesPlugin(): Plugin {
-  const held = new Map<string, Held>();
+  let saving = false;
+  const save = () => {
+    saving = false;
+    const temp = `${CACHE_FILE}.${process.pid}.tmp`;
+    void NodeFSP.mkdir(NodePath.dirname(CACHE_FILE), { recursive: true, mode: 0o700 })
+      .then(() =>
+        NodeFSP.writeFile(temp, JSON.stringify({ issues: cache.saved() }), { mode: 0o600 }),
+      )
+      .then(() => NodeFSP.rename(temp, CACHE_FILE))
+      .catch(() => undefined);
+  };
+  const cache = createLinearIssueCache<LinearIssue>({
+    retrieve: retrieveIssues,
+    unreachableReason: linearUnreachableReason,
+    known: readSavedIssues(),
+    onRead: (error) => reportIntegration("Linear", error),
+    onChange: () => {
+      if (saving) return;
+      saving = true;
+      setTimeout(save, SAVE_DELAY_MS);
+    },
+  });
   const readIssues = async (ids: ReadonlyArray<string>) => {
     if (ids.length === 0) return { issues: {} };
     if (!connectorsConfigured()) {
       const reason = linearUnreachableReason("Linear is not configured");
       return { issues: {}, unreachable: Object.fromEntries(ids.map((id) => [id, reason])) };
     }
-    const stale = ids.filter((id) => {
-      const entry = held.get(id);
-      return !entry || Date.now() - entry.at > FRESH_MS;
-    });
-    if (stale.length > 0) {
-      const workspaceSlug = readForkConfig().linear.workspaceSlug;
-      const session = openConnectorSession("linear");
-      const queue = [...stale];
-      const settled = new Map<string, (outcome: Outcome) => void>();
-      for (const id of stale) {
-        const previous = held.get(id)?.outcome;
-        const outcome = new Promise<Outcome>((resolve) => settled.set(id, resolve));
-        const entry: Held = {
-          at: Date.now(),
-          // A failed refresh keeps showing the issue read before.
-          outcome: previous
-            ? outcome.then(async (next) => {
-                if ("issue" in next) return next;
-                const before = await previous;
-                return "issue" in before ? before : next;
-              })
-            : outcome,
-        };
-        held.set(id, entry);
-        // Settled, the entry drops its link to the previous read. After an unreachable Linear it
-        // retries soon instead of waiting out the usual freshness.
-        void entry.outcome.then((next) => {
-          if (held.get(id) !== entry) return;
-          held.set(id, {
-            at: "unreachable" in next ? Date.now() - FRESH_MS + UNREACHABLE_RETRY_MS : entry.at,
-            outcome: Promise.resolve(next),
-          });
-        });
-      }
-      const worker = async () => {
-        for (let id = queue.shift(); id; id = queue.shift()) {
-          const resolve = settled.get(id)!;
-          try {
-            const call = await session;
-            const issue = retrievedIssue(
-              await call.structured("RetrieveEntities", {
-                entities: [{ type: "Issue", id }],
-                selectByType: { Issue: ISSUE_SELECTION },
-              }),
-            );
-            resolve(issue ? { issue: toLinearIssue(issue, id, workspaceSlug) } : { missing: true });
-            reportIntegration("Linear", null);
-          } catch (error) {
-            // A key that isn't a Linear issue (e.g. a team key in another workspace) fails alone.
-            if (isMissingIssue(error)) {
-              resolve({ missing: true });
-            } else {
-              reportIntegration("Linear", error);
-              resolve({ unreachable: linearUnreachableReason(error) });
-            }
-          }
-        }
-      };
-      void Promise.all(Array.from({ length: Math.min(PARALLEL, stale.length) }, worker));
-    }
-    const outcomes = await Promise.all(
-      ids.map(async (id) => [id, await held.get(id)!.outcome] as const),
-    );
-    const issues: Record<string, LinearIssue> = {};
-    const unreachable: Record<string, string> = {};
-    for (const [id, outcome] of outcomes) {
-      if ("issue" in outcome) issues[id] = outcome.issue;
-      else if ("unreachable" in outcome) unreachable[id] = outcome.unreachable;
-    }
-    return Object.keys(unreachable).length > 0 ? { issues, unreachable } : { issues };
+    return cache.read(ids);
   };
   const statuses = new Map<string, Promise<unknown>>();
   // My open issues, for the composer's issue-key autocomplete; with `?board`, also the ones done
@@ -371,7 +371,7 @@ export function forkLinearIssuesPlugin(): Plugin {
       if (!state) throw new Error(`No status "${body.status}" in ${id}'s team`);
       await call.structured("UpdateIssue", { issue: { id: issue.id }, state: { id: state.id } });
     }
-    held.delete(id);
+    cache.forget(id);
   };
   const send = (response: import("node:http").ServerResponse, body: unknown, code = 200) => {
     response.statusCode = code;

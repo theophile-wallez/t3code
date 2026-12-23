@@ -2,9 +2,9 @@ import { useSyncExternalStore } from "react";
 
 import { forkPost } from "../../forkFeatures/forkPost";
 
-// Fork-only: one poll per dev-server URL however many chips and cards show it, so a PR linked
-// ten times in a thread reads once. Each URL picks its next delay from its last answer, so a
-// PR's ring follows CI closely while checks run and settles down once they're done.
+// Fork-only: one poll per dev-server URL however many chips show it; each URL picks its next
+// delay from its last answer. Answers a URL's options `keep` are saved in localStorage, so a
+// reload shows them at once and refreshes behind them.
 
 interface Snapshot {
   readonly value: unknown;
@@ -22,9 +22,69 @@ interface Entry {
   readAt: number;
   delay: (value: unknown) => number;
   onAnswer: ((previous: unknown, next: unknown) => void) | undefined;
+  keep: ((value: unknown) => boolean) | undefined;
+  /** Shown from a previous page load: its next answer isn't news that happened on screen. */
+  restored: boolean;
 }
 
 const entries = new Map<string, Entry>();
+
+const SAVED_KEY = "t3code:fork-reference-cache:v1";
+const SAVED_LIMIT = 500;
+const SAVED_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
+type Saved = Record<string, { readonly at: number; readonly value: unknown }>;
+let saved: Saved | null = null;
+const unsaved = new Map<string, { readonly at: number; readonly value: unknown }>();
+let saving = false;
+/** One snapshot object per restored URL, as useSyncExternalStore needs a stable value. */
+const restoredSnapshots = new Map<string, Snapshot>();
+
+function restoredSnapshot(url: string): Snapshot | undefined {
+  const known = restoredSnapshots.get(url);
+  if (known) return known;
+  // Only URLs whose options keep answers are ever saved.
+  const restored = readSaved()[url];
+  if (!restored) return undefined;
+  const snapshot = { value: restored.value, loaded: true };
+  restoredSnapshots.set(url, snapshot);
+  return snapshot;
+}
+
+function readSaved(): Saved {
+  if (saved) return saved;
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(SAVED_KEY) ?? "{}") as unknown;
+    saved = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Saved) : {};
+  } catch {
+    saved = {};
+  }
+  return saved;
+}
+
+/** Merges this tab's new answers into what other tabs saved, keeping the newest. */
+function writeSaved() {
+  saving = false;
+  saved = null;
+  const now = Date.now();
+  const merged = Object.entries({ ...readSaved(), ...Object.fromEntries(unsaved) })
+    .filter(([, entry]) => now - entry.at < SAVED_MAX_AGE_MS)
+    .toSorted(([, a], [, b]) => b.at - a.at)
+    .slice(0, SAVED_LIMIT);
+  unsaved.clear();
+  saved = Object.fromEntries(merged);
+  try {
+    window.localStorage.setItem(SAVED_KEY, JSON.stringify(saved));
+  } catch {
+    // Storage full or disabled: chips still work, they just load after a reload.
+  }
+}
+
+function save(url: string, value: unknown) {
+  unsaved.set(url, { at: Date.now(), value });
+  if (saving) return;
+  saving = true;
+  window.setTimeout(writeSaved, 1_000);
+}
 
 function schedule(url: string, entry: Entry) {
   if (entry.listeners.size === 0) return;
@@ -48,10 +108,17 @@ function read(url: string, entry: Entry) {
     .then((value) => {
       entry.inFlight = false;
       const previous = entry.snapshot;
-      // A failed refresh keeps what was shown; the first failure still counts as loaded.
-      entry.snapshot = { value: value ?? previous.value, loaded: true };
+      const good = value !== null && (entry.keep?.(value) ?? true);
+      // A failed refresh keeps what was shown, as does an outage answer over a kept one; the
+      // first failure still counts as loaded.
+      const next = good || previous.value === null ? (value ?? previous.value) : previous.value;
+      entry.snapshot = { value: next, loaded: true };
       entry.version += 1;
-      if (previous.loaded && value !== null) entry.onAnswer?.(previous.value, value);
+      if (previous.loaded && good && !entry.restored) entry.onAnswer?.(previous.value, value);
+      if (good) {
+        entry.restored = false;
+        if (entry.keep) save(url, value);
+      }
       for (const listener of entry.listeners) listener();
       if (entry.timer === null) schedule(url, entry);
     });
@@ -60,15 +127,18 @@ function read(url: string, entry: Entry) {
 function entryFor(url: string, options: StoreOptions) {
   let entry = entries.get(url);
   if (!entry) {
+    const restored = options.keep ? readSaved()[url] : undefined;
     entry = {
-      snapshot: { value: null, loaded: false },
-      version: 0,
+      snapshot: (restored && restoredSnapshot(url)) || { value: null, loaded: false },
+      version: restored ? 1 : 0,
       inFlight: false,
       listeners: new Set(),
       timer: null,
-      readAt: 0,
+      readAt: restored?.at ?? 0,
       delay: options.delay,
       onAnswer: options.onAnswer,
+      keep: options.keep,
+      restored: restored !== undefined,
     };
     entries.set(url, entry);
   }
@@ -79,6 +149,11 @@ export interface StoreOptions {
   readonly delay: (value: unknown) => number;
   /** Called with each fresh answer after the first, to notice what changed. */
   readonly onAnswer?: (previous: unknown, next: unknown) => void;
+  /**
+   * Which answers are good: saved across reloads and never replaced by one that isn't (an
+   * outage). Without it, nothing is saved and every answer replaces the last.
+   */
+  readonly keep?: (value: unknown) => boolean;
 }
 
 export function subscribeReference(url: string, options: StoreOptions, listener: () => void) {
@@ -100,11 +175,11 @@ export function subscribeReference(url: string, options: StoreOptions, listener:
 }
 
 export function referenceSnapshot(url: string): Snapshot | undefined {
-  return entries.get(url)?.snapshot;
+  return entries.get(url)?.snapshot ?? restoredSnapshot(url);
 }
 
 export function referenceSnapshotVersion(url: string): number {
-  return entries.get(url)?.version ?? 0;
+  return entries.get(url)?.version ?? (restoredSnapshot(url) ? 1 : 0);
 }
 
 /** Seeds a cached snapshot for tests or isolated previews without making a network request. */
@@ -120,6 +195,8 @@ export function seedReferenceSnapshot(url: string, value: unknown) {
       readAt: Date.now(),
       delay: () => 60 * 60_000,
       onAnswer: undefined,
+      keep: undefined,
+      restored: false,
     };
     entries.set(url, entry);
   } else {

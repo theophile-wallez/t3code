@@ -16,7 +16,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { openOutside } from "./ReferenceCards";
 import { referenceSnapshot, subscribeReference, type StoreOptions } from "./referenceStore";
 
-const OPTIONS: StoreOptions = { delay: buildkitePollDelay };
+const OPTIONS: StoreOptions = { delay: buildkitePollDelay, keep: isBuildkiteBuildData };
 
 const TONE_DOT: Record<BuildkiteTone, string> = {
   running: "bg-warning",

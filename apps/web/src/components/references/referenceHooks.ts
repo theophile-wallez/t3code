@@ -178,6 +178,7 @@ function optionsFor(repo: string, number: number) {
             : SETTLED_POLL_MS;
       },
       onAnswer: (previous, next) => announce(previous, next, normalizedRepo, number),
+      keep: () => true,
     };
     pullRequestOptions.set(key, options);
   }
@@ -317,6 +318,7 @@ const LINEAR_OPTIONS: StoreOptions = {
     const answer = value as LinearIssuesAnswer | null;
     return answer && !answer.unreachable ? 5 * 60_000 : 30_000;
   },
+  keep: (value) => !(value as LinearIssuesAnswer).unreachable,
 };
 export const linearIssueUrl = (id: string) =>
   `/__fork/linear-issues.json?${new URLSearchParams({ ids: id })}`;
