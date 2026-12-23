@@ -239,3 +239,40 @@ it("opens a quick note on the node under the pointer with N and sends it to that
   );
   await expect.element(note).not.toBeInTheDocument();
 });
+
+it("jumps from ⌘K to a thread, and settles today's finished work only after confirming", async () => {
+  const props = canvasProps({
+    overview: buildOverview({
+      threads: [
+        thread("design", { title: "Design the role", running: true, runningSince: NOW - 300_000 }),
+        thread("shipped", { title: "Ship the guard", completedAt: NOW - 120_000 }),
+        thread("yesterday", { title: "Old notes", completedAt: -5 }),
+      ],
+      asks: [],
+      pipName: "Pip",
+      pipThreadId: "pip",
+      dayStart: 0,
+    }),
+  });
+  await using screen = await mount(props);
+  const canvas = screen.getByRole("application");
+
+  (canvas.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Meta>}k{/Meta}");
+  await userEvent.keyboard("Design the role");
+  await expect.element(screen.getByRole("option", { name: /Design the role/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByPlaceholder("Message this thread…")).toBeVisible();
+  await expect.element(screen.getByRole("group", { name: "Design the role" })).toBeVisible();
+
+  (canvas.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Meta>}k{/Meta}");
+  await userEvent.click(screen.getByRole("option", { name: /Settle everything done today/ }));
+  await expect.element(screen.getByText("Settle 1 thread done today?")).toBeVisible();
+  expect(props.onSettle).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Settle 1" }));
+  await vi.waitFor(() =>
+    expect(props.onSettle).toHaveBeenCalledWith(expect.objectContaining({ id: "shipped" })),
+  );
+  expect(props.onSettle).toHaveBeenCalledTimes(1);
+});

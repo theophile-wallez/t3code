@@ -27,9 +27,19 @@ import { cn } from "../../lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
 import { usePullRequestChipState, usePullRequestChips } from "../references/referenceHooks";
 import type { TrackedTask } from "../../../vite/forkTaskTrackerModel";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { DotAvatar } from "./DotAvatar";
+import { CanvasPalette, type PaletteGroup, type PaletteItem } from "./DotCanvasPalette";
 import { ElapsedRing, LensBar, PinButton, startDictation } from "./DotCanvasTools";
 import type { DotMood } from "./dot.logic";
 import {
@@ -61,6 +71,7 @@ import {
   pullRequestProgress,
   type Overview,
   type OverviewAsk,
+  type OverviewNode,
   type OverviewPullRequest,
   type OverviewThread,
   type OverviewTopic,
@@ -456,6 +467,44 @@ function nodeTitle(node: CanvasNode, pipName: string) {
   }
 }
 
+const NO_GROUPS: ReadonlyArray<PaletteGroup> = [];
+
+const LENS_COMMANDS: ReadonlyArray<{ readonly lens: CanvasLens; readonly label: string }> = [
+  { lens: "waiting", label: "Show what's waiting on me" },
+  { lens: "red", label: "Show everything red" },
+  { lens: "running", label: "Show what's running" },
+  { lens: "today", label: "Show what moved today" },
+];
+
+const STATE_WORD: Record<CanvasNodeState, string> = {
+  ask: "asks you",
+  needsYou: "needs you",
+  failed: "failed",
+  fresh: "new result",
+  running: "running",
+  queued: "queued",
+  idle: "idle",
+  done: "done",
+};
+
+/** Threads that finished today and wait on nothing: what "settle everything" folds away. */
+function settleableToday(overview: Overview, dayStart: number) {
+  const found: Array<OverviewThread> = [];
+  const visit = (node: OverviewNode) => {
+    const { thread } = node;
+    if (
+      (node.state === "fresh" || node.state === "idle") &&
+      thread.completedAt !== null &&
+      thread.completedAt >= dayStart
+    ) {
+      found.push(thread);
+    }
+    node.children.forEach(visit);
+  };
+  for (const topic of [...overview.topics, ...overview.wrapped]) topic.roots.forEach(visit);
+  return found;
+}
+
 const LABEL_PRIORITY: Record<CanvasNodeState, number> = {
   ask: 70,
   needsYou: 70,
@@ -781,6 +830,9 @@ export function DotCanvas(props: DotCanvasProps) {
   const recent = recentEvents(layout, RECENT_LIMIT);
 
   const [lens, setLens] = useState<CanvasLens | null>(null);
+  // Built when the palette opens: a list that changed under it every render would loop Base UI.
+  const [palette, setPalette] = useState<ReadonlyArray<PaletteGroup> | null>(null);
+  const [confirmSettle, setConfirmSettle] = useState(false);
   // Live CI is only read while the red lens asks for it.
   const lensPullRequests =
     lens === "red"
@@ -1119,6 +1171,13 @@ export function DotCanvas(props: DotCanvasProps) {
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement).closest("textarea, input")) return;
+    // ⌘K on the canvas opens its own palette instead of the app's.
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      setPalette(paletteGroups());
+      return;
+    }
     // Cmd+B, Cmd+= and friends belong to the app and the browser.
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape") {
@@ -1196,6 +1255,80 @@ export function DotCanvas(props: DotCanvasProps) {
     return sent;
   };
   const noteNode = note ? (layout.byId.get(note.nodeId) ?? null) : null;
+
+  const doneToday = settleableToday(overview, props.dayStart);
+  const paletteGroups = (): ReadonlyArray<PaletteGroup> => {
+    const jump = (id: string) => () => focus(id);
+    const commands: Array<PaletteItem> = [
+      ...LENS_COMMANDS.filter((each) => each.lens !== lens).map((each) => ({
+        id: `lens:${each.lens}`,
+        label: each.label,
+        run: () => setLens(each.lens),
+      })),
+      ...(lens ? [{ id: "lens:none", label: "Clear the lens", run: () => setLens(null) }] : []),
+      ...(doneToday.length > 0
+        ? [
+            {
+              id: "settle-today",
+              label: "Settle everything done today…",
+              detail: `${doneToday.length} thread${doneToday.length === 1 ? "" : "s"}`,
+              run: () => setConfirmSettle(true),
+            },
+          ]
+        : []),
+      { id: "fit", label: "Fit everything", run: () => fit(true) },
+    ];
+    if (focused?.kind === "thread") {
+      const { thread } = focused;
+      commands.unshift(
+        {
+          id: "open-focused",
+          label: `Open ${shortTitle(thread.title, 40)}`,
+          run: () => props.onOpenThread(thread),
+        },
+        {
+          id: "pin-focused",
+          label: props.pins.includes(thread.id)
+            ? `Unpin ${shortTitle(thread.title, 40)}`
+            : `Pin ${shortTitle(thread.title, 40)} to today`,
+          run: () => props.onTogglePin(thread),
+        },
+      );
+    }
+    const topics: Array<PaletteItem> = [];
+    const threads: Array<PaletteItem> = [];
+    const pullRequests: Array<PaletteItem> = [];
+    for (const node of layout.nodes) {
+      if (node.kind === "topic") {
+        topics.push({ id: node.id, label: node.topic.name, run: jump(node.id) });
+      } else if (node.kind === "thread") {
+        const { thread } = node;
+        const open = () => props.onOpenThread(thread);
+        threads.push({
+          id: node.id,
+          label: thread.title,
+          detail: STATE_WORD[node.state],
+          run: jump(node.id),
+          open,
+        });
+        for (const pr of thread.pullRequests) {
+          pullRequests.push({
+            id: `${node.id}:${pullRequestKey(pr)}`,
+            label: `#${pr.number}`,
+            detail: `${pr.repo} · ${shortTitle(thread.title, 36)}`,
+            run: jump(node.id),
+            open,
+          });
+        }
+      }
+    }
+    return [
+      { value: "Commands", items: commands },
+      { value: "Topics", items: topics },
+      { value: "Threads", items: threads },
+      { value: "Pull requests", items: pullRequests },
+    ].filter((group) => group.items.length > 0);
+  };
 
   const draftOf = (id: string) => drafts.get(id) ?? "";
   const setDraft = (id: string, value: string) =>
@@ -1676,6 +1809,41 @@ export function DotCanvas(props: DotCanvasProps) {
       </div>
       <TierHint tier={tier} />
       <LensBar lens={lens} count={lensed?.count ?? null} onChange={setLens} />
+      <CanvasPalette
+        open={palette !== null}
+        onOpenChange={(open) => {
+          if (!open) setPalette(null);
+        }}
+        groups={palette ?? NO_GROUPS}
+      />
+      <AlertDialog open={confirmSettle} onOpenChange={setConfirmSettle}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Settle {doneToday.length} thread{doneToday.length === 1 ? "" : "s"} done today?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {doneToday
+                .slice(0, 6)
+                .map((thread) => shortTitle(thread.title, 60))
+                .join(" · ")}
+              {doneToday.length > 6 ? ` · and ${doneToday.length - 6} more` : ""}. They fold away
+              from the canvas and the sidebar; reopening one brings it back.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
+            <Button
+              onClick={() => {
+                for (const thread of doneToday) props.onSettle(thread);
+                setConfirmSettle(false);
+              }}
+            >
+              Settle {doneToday.length}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </div>
   );
 }
