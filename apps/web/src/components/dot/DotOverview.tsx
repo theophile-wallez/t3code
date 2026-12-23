@@ -38,8 +38,10 @@ import {
   askReferences,
   buildOverview,
   MAX_PINS,
+  overviewAt,
   overviewPullRequests,
   pipAsks,
+  replayMarks,
   topicMessage,
   topicMessageText,
   type Overview,
@@ -140,6 +142,8 @@ function overviewThread(shell: EnvironmentThreadShell, now: number): OverviewThr
       ? Date.parse(shell.runtime?.activityStartedAt ?? shell.latestRun?.startedAt ?? "") || null
       : null,
     completedAt: active ? null : Date.parse(shell.latestRun?.completedAt ?? "") || null,
+    createdAt: Date.parse(shell.createdAt) || 0,
+    startedAt: Date.parse(shell.latestRun?.startedAt ?? "") || null,
     lastVisitedAt: Date.parse(shell.lastVisitedAt ?? "") || null,
     settled: shell.settledOverride === "settled",
     settledAt: Date.parse(shell.settledAt ?? "") || null,
@@ -246,7 +250,7 @@ function useOverview(dot: DotIdentity, feed: ReadonlyArray<DotFeedEntry> | null)
   const [pins, setPins] = useLocalStorage(PINS_KEY, NO_PINS, Pins);
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const dayStart = new Date(now).setHours(0, 0, 0, 0);
-  const overview = buildOverview({
+  const input = {
     // Most of the list settled before today; skip mapping those.
     threads: shells.flatMap((shell) =>
       shell.settledOverride === "settled" && (Date.parse(shell.settledAt ?? "") || 0) < dayStart
@@ -258,7 +262,12 @@ function useOverview(dot: DotIdentity, feed: ReadonlyArray<DotFeedEntry> | null)
     pipThreadId: dot.threadId,
     dayStart,
     pins,
-  });
+  };
+  const overview = buildOverview(input);
+  const replay = {
+    at: (time: number) => overviewAt(input, time),
+    marks: replayMarks(overview, dayStart),
+  };
   const dismiss = (ask: OverviewAsk) => setDismissed((list) => [...list, ask.id].slice(-200));
   const togglePin = (threadId: string) =>
     setPins((list) => {
@@ -266,7 +275,7 @@ function useOverview(dot: DotIdentity, feed: ReadonlyArray<DotFeedEntry> | null)
       const kept = list.filter((id) => id !== threadId && shells.some((shell) => shell.id === id));
       return list.includes(threadId) ? kept : [...kept, threadId].slice(-MAX_PINS);
     });
-  return { overview, shells, now, dayStart, dismiss, pins, togglePin };
+  return { overview, replay, shells, now, dayStart, dismiss, pins, togglePin };
 }
 
 /** The last messages of a thread, for its focused card. */
@@ -327,7 +336,10 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
   });
   const feed = useDotFeed(dot, state.jobs);
   const { mood } = useDotMood(state);
-  const { overview, shells, now, dayStart, dismiss, pins, togglePin } = useOverview(dot, feed);
+  const { overview, replay, shells, now, dayStart, dismiss, pins, togglePin } = useOverview(
+    dot,
+    feed,
+  );
   const { tasks } = useLiveTaskTracker(true);
   const [branchList, setBranchList] = useLocalStorage(BRANCHES_KEY, NO_BRANCHES, BranchParents);
   const projects = useProjects();
@@ -496,6 +508,7 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
         pipMood={mood}
         now={now}
         dayStart={dayStart}
+        replay={replay}
         tasks={tasks}
         branchParents={new Map(Object.entries(branchList))}
         pins={pins}

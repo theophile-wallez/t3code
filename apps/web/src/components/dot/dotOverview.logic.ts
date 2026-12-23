@@ -89,6 +89,9 @@ export interface OverviewThread {
   readonly failed: boolean;
   /** When the run under way started. */
   readonly runningSince: number | null;
+  readonly createdAt: number;
+  /** When its latest run started, running or not: replaying the day needs it. */
+  readonly startedAt: number | null;
   /** When its latest run ended; `null` while one runs or when it never ran. */
   readonly completedAt: number | null;
   readonly lastVisitedAt: number | null;
@@ -157,7 +160,7 @@ export interface Overview {
 }
 
 export const PIP_TOPIC_KEY = "pip";
-export const TODAY_TOPIC_KEY = "__today";
+const TODAY_TOPIC_KEY = "__today";
 /** How many threads I can pin near Pip at once. */
 export const MAX_PINS = 5;
 const LOOSE_TOPIC_KEY = "loose";
@@ -289,7 +292,7 @@ export function buildOverview(input: {
     const bucket = buckets.get(key) ?? {
       name:
         key === TODAY_TOPIC_KEY
-          ? "Today"
+          ? "Pinned today"
           : key === LOOSE_TOPIC_KEY
             ? "Loose threads"
             : thread.group!.name,
@@ -416,6 +419,80 @@ export function buildOverview(input: {
     wrapped: sorted.filter((topic) => topic.wrapped),
     totals,
   };
+}
+
+/**
+ * A thread as it stood at `at`, from the times it carries: created, its latest run started and
+ * ended, settled, last opened. `null` before it existed. Only the latest run is known, so an
+ * earlier run of the same thread replays as idle.
+ */
+export function threadAt(thread: OverviewThread, at: number): OverviewThread | null {
+  if (thread.createdAt > at) return null;
+  const started = thread.startedAt !== null && thread.startedAt <= at;
+  const ended = thread.completedAt !== null && thread.completedAt <= at;
+  // A thread stopped on me now stopped around its last activity, and worked until then.
+  const waiting = thread.needsInput !== null && at >= thread.activityAt;
+  const running =
+    started &&
+    (thread.completedAt !== null
+      ? !ended
+      : thread.running || (thread.needsInput !== null && !waiting));
+  const settled = thread.settled && thread.settledAt !== null && thread.settledAt <= at;
+  const events = [
+    thread.createdAt,
+    thread.startedAt,
+    thread.completedAt,
+    thread.settledAt,
+    thread.lastVisitedAt,
+    thread.activityAt,
+  ];
+  return {
+    ...thread,
+    running,
+    queued: false,
+    needsInput: waiting ? thread.needsInput : null,
+    failed: thread.failed && ended,
+    runningSince: running ? thread.startedAt : null,
+    completedAt: ended ? thread.completedAt : null,
+    lastVisitedAt:
+      thread.lastVisitedAt !== null && thread.lastVisitedAt <= at ? thread.lastVisitedAt : null,
+    settled,
+    settledAt: settled ? thread.settledAt : null,
+    // The last thing that happened by then, so activity only moves when something happens.
+    activityAt: Math.max(...events.map((time) => (time !== null && time <= at ? time : 0))),
+  };
+}
+
+/** The overview as it stood at `at`, for replaying the day. */
+export function overviewAt(input: Parameters<typeof buildOverview>[0], at: number): Overview {
+  return buildOverview({
+    ...input,
+    threads: input.threads.flatMap((thread) => threadAt(thread, at) ?? []),
+    asks: input.asks.filter((ask) => ask.at <= at),
+  });
+}
+
+/** When the work the overview shows happened today, for the marks along the replay slider. */
+export function replayMarks(
+  overview: Overview,
+  dayStart: number,
+): Array<{ readonly at: number; readonly kind: "started" | "finished" | "asked" }> {
+  const marks: Array<{ at: number; kind: "started" | "finished" | "asked" }> = [];
+  const visit = (node: OverviewNode) => {
+    const { startedAt, completedAt } = node.thread;
+    if (startedAt !== null && startedAt >= dayStart) marks.push({ at: startedAt, kind: "started" });
+    if (completedAt !== null && completedAt >= dayStart) {
+      marks.push({ at: completedAt, kind: "finished" });
+    }
+    node.children.forEach(visit);
+  };
+  for (const topic of [...overview.topics, ...overview.wrapped]) {
+    topic.roots.forEach(visit);
+    for (const ask of topic.asks) {
+      if (ask.at >= dayStart) marks.push({ at: ask.at, kind: "asked" });
+    }
+  }
+  return marks;
 }
 
 const THREAD_LINK = /t3-thread:\/\/v2\/[^/\s)]+\/([^\s)]+)/g;

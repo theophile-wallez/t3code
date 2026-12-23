@@ -28,6 +28,8 @@ function thread(id: string, patch: Partial<OverviewThread> = {}): OverviewThread
     needsInput: null,
     failed: false,
     runningSince: null,
+    createdAt: 0,
+    startedAt: null,
     completedAt: null,
     lastVisitedAt: null,
     settledAt: null,

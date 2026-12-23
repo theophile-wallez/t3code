@@ -9,8 +9,10 @@ import {
   asksForShip,
   buildOverview,
   openAsks,
+  overviewAt,
   overviewNodeState,
   pipAsks,
+  threadAt,
   overviewPullRequests,
   pullRequestProgress,
   topicMessage,
@@ -34,6 +36,8 @@ function thread(id: string, patch: Partial<OverviewThread> = {}): OverviewThread
     needsInput: null,
     failed: false,
     runningSince: null,
+    createdAt: 0,
+    startedAt: null,
     completedAt: null,
     lastVisitedAt: null,
     settledAt: null,
@@ -320,5 +324,48 @@ describe("pull requests", () => {
       now,
     );
     expect(kept.map((pr) => `${pr.repo}#${pr.number}`)).toEqual(["org/repo#1", "org/repo#3"]);
+  });
+});
+
+describe("replaying the day", () => {
+  it("shows each thread as it stood at a time, from the times it carries", () => {
+    const shipped = thread("shipped", {
+      createdAt: DAY + 10,
+      startedAt: DAY + 20,
+      completedAt: DAY + 40,
+      settled: true,
+      settledAt: DAY + 50,
+      activityAt: DAY + 50,
+    });
+    const stateAt = (at: number) => {
+      const then = threadAt(shipped, at);
+      return then === null ? null : overviewNodeState(then);
+    };
+    expect([5, 30, 45, 55].map((offset) => stateAt(DAY + offset))).toEqual([
+      null,
+      "running",
+      "fresh",
+      "done",
+    ]);
+    // Activity only moves when something happens, so a replay pulses on events, not on every tick.
+    expect(threadAt(shipped, DAY + 30)!.activityAt).toBe(DAY + 20);
+
+    const blocked = thread("blocked", {
+      startedAt: DAY + 20,
+      needsInput: "input",
+      activityAt: DAY + 30,
+    });
+    expect(overviewNodeState(threadAt(blocked, DAY + 25)!)).toBe("running");
+    expect(overviewNodeState(threadAt(blocked, DAY + 35)!)).toBe("needsYou");
+
+    const input = {
+      threads: [shipped, blocked],
+      asks: [ask("later", { at: DAY + 60 })],
+      pipName: "Pip",
+      pipThreadId: "pip",
+      dayStart: DAY,
+    };
+    expect(overviewAt(input, DAY + 35).waiting).toBe(1);
+    expect(overviewAt(input, DAY + 65).waiting).toBe(2);
   });
 });

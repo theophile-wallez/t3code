@@ -1,6 +1,7 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
 import type { DotLoad, HeavyJobKind } from "../../../vite/forkDotLoad";
-import { PinIcon, PinOffIcon } from "lucide-react";
+import { PauseIcon, PinIcon, PinOffIcon, PlayIcon, RadioIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -8,7 +9,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useDevServerJson } from "../sidebar/useSlackPullRequestPosts";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import type { CanvasLens } from "./dotCanvas.logic";
-import { MAX_PINS } from "./dotOverview.logic";
+import { MAX_PINS, type replayMarks } from "./dotOverview.logic";
 
 // Fork-only: the tools around Pip's canvas, kept apart from the canvas itself.
 
@@ -238,4 +239,167 @@ export function startDictation(handlers: {
     return null;
   }
   return () => recognizer.stop();
+}
+
+/** A report travelling to Pip: one edge after another, child to parent. */
+export interface EdgePulse {
+  readonly key: string;
+  readonly edges: ReadonlyArray<string>;
+}
+
+const PULSE_EDGE_MS = 650;
+
+/**
+ * A dot that runs along a pulse's edges, child to parent, then reports itself done. Inside the
+ * edges' group, so it pans and zooms with them; its radius undoes the zoom.
+ */
+export function PulseDot(props: {
+  readonly pulse: EdgePulse;
+  readonly group: RefObject<SVGGElement | null>;
+  readonly onDone: (key: string) => void;
+}) {
+  const dot = useRef<SVGGElement>(null);
+  const { pulse, group } = props;
+  const finish = useEffectEvent(() => props.onDone(pulse.key));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the dot along SVG paths frame by frame, outside React.
+  useEffect(() => {
+    let frame = 0;
+    let start: number | null = null;
+    const step = (time: number) => {
+      if (start === null) start = time;
+      const elapsed = time - start;
+      const index = Math.floor(elapsed / PULSE_EDGE_MS);
+      const path = group.current?.querySelector<SVGPathElement>(
+        `[data-edge="${CSS.escape(pulse.edges[index] ?? "")}"]`,
+      );
+      if (!path || !dot.current) {
+        finish();
+        return;
+      }
+      const length = path.getTotalLength();
+      const share = (elapsed % PULSE_EDGE_MS) / PULSE_EDGE_MS;
+      const point = path.getPointAtLength(length * (1 - share));
+      dot.current.setAttribute("transform", `translate(${point.x} ${point.y})`);
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [pulse, group]);
+  return (
+    <g ref={dot} transform="translate(-1000000 -1000000)">
+      <circle style={{ r: "calc(9px / var(--k, 1))" }} className="fill-primary/20" />
+      <circle
+        style={{ r: "calc(4px / var(--k, 1))" }}
+        strokeWidth={1.5}
+        vectorEffect="non-scaling-stroke"
+        className="fill-primary stroke-background"
+      />
+    </g>
+  );
+}
+
+export type ReplayMark = ReturnType<typeof replayMarks>[number];
+
+const MARK_COLOR: Record<ReplayMark["kind"], string> = {
+  started: "bg-info/60",
+  finished: "bg-success/70",
+  asked: "bg-warning",
+};
+
+/** Playing runs the whole day back in about this long. */
+const PLAY_MS = 12_000;
+const PLAY_TICK_MS = 150;
+
+const clock = (time: number) =>
+  new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/**
+ * Replays today: drag back to see the canvas as it stood then, play to watch it unfold, Live to
+ * come back to now. `time` is `null` while live.
+ */
+export function ReplayBar(props: {
+  readonly dayStart: number;
+  readonly now: number;
+  readonly time: number | null;
+  readonly marks: ReadonlyArray<ReplayMark>;
+  readonly onTime: (time: number | null) => void;
+}) {
+  const [playing, setPlaying] = useState(false);
+  const span = Math.max(1, props.now - props.dayStart);
+  const shown = props.time ?? props.now;
+  const advance = useEffectEvent(() => {
+    const next = (props.time ?? props.dayStart) + (span * PLAY_TICK_MS) / PLAY_MS;
+    if (next >= props.now) {
+      setPlaying(false);
+      props.onTime(null);
+    } else props.onTime(next);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer that moves the replay while it plays.
+  useEffect(() => {
+    if (!playing) return;
+    const timer = window.setInterval(advance, PLAY_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [playing]);
+  return (
+    <div
+      data-canvas-chrome
+      className="absolute start-1/2 bottom-3 flex w-[min(34rem,calc(100%-40rem))] min-w-72 -translate-x-1/2 items-center gap-2 rounded-xl border bg-background/85 px-2 py-1.5 shadow-xs backdrop-blur-sm"
+    >
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label={playing ? "Pause the replay" : "Replay today"}
+        onClick={() => {
+          if (playing) setPlaying(false);
+          else {
+            if (props.time === null) props.onTime(props.dayStart);
+            setPlaying(true);
+          }
+        }}
+      >
+        {playing ? <PauseIcon /> : <PlayIcon />}
+      </Button>
+      <div className="relative flex h-6 min-w-0 flex-1 items-center">
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-1.5">
+          {props.marks.map((mark) => (
+            <span
+              key={`${mark.kind}:${mark.at}`}
+              className={cn("absolute top-0 h-1.5 w-px", MARK_COLOR[mark.kind])}
+              style={{ left: `${((mark.at - props.dayStart) / span) * 100}%` }}
+            />
+          ))}
+        </div>
+        <input
+          type="range"
+          aria-label="Time of day"
+          aria-valuetext={props.time === null ? "Live" : clock(props.time)}
+          min={props.dayStart}
+          max={props.now}
+          step={60_000}
+          value={shown}
+          onChange={(event) => {
+            setPlaying(false);
+            const value = Number(event.target.value);
+            props.onTime(value >= props.now ? null : value);
+          }}
+          className="mt-1.5 h-1 w-full cursor-pointer accent-primary"
+        />
+      </div>
+      <span className="shrink-0 px-0.5 text-center text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
+        {props.time === null ? "Now" : clock(props.time)}
+      </span>
+      <Button
+        size="xs"
+        variant={props.time === null ? "ghost" : "default"}
+        disabled={props.time === null}
+        onClick={() => {
+          setPlaying(false);
+          props.onTime(null);
+        }}
+      >
+        <RadioIcon />
+        Live
+      </Button>
+    </div>
+  );
 }

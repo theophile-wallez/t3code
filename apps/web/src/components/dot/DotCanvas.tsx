@@ -40,7 +40,16 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { DotAvatar } from "./DotAvatar";
 import { CanvasPalette, type PaletteGroup, type PaletteItem } from "./DotCanvasPalette";
-import { ElapsedRing, LensBar, PinButton, startDictation } from "./DotCanvasTools";
+import {
+  ElapsedRing,
+  LensBar,
+  PinButton,
+  PulseDot,
+  ReplayBar,
+  startDictation,
+  type EdgePulse,
+  type ReplayMark,
+} from "./DotCanvasTools";
 import type { DotMood } from "./dot.logic";
 import {
   TIER_1_ZOOM,
@@ -114,6 +123,13 @@ export interface DotCanvasProps {
   readonly initialZoom?: number | undefined;
   /** Local midnight, where "today" starts. */
   readonly dayStart: number;
+  /** Today as it stood at any time, for the replay bar; without it there is no replay. */
+  readonly replay?:
+    | {
+        readonly at: (time: number) => Overview;
+        readonly marks: ReadonlyArray<ReplayMark>;
+      }
+    | undefined;
   /** Threads pinned near Pip, in pin order. */
   readonly pins: ReadonlyArray<string>;
   readonly onTogglePin: (thread: OverviewThread) => void;
@@ -468,6 +484,8 @@ function nodeTitle(node: CanvasNode, pipName: string) {
 }
 
 const NO_GROUPS: ReadonlyArray<PaletteGroup> = [];
+/** Reports land in bursts (a replay step, a batch of runs ending): show a handful. */
+const MAX_PULSES = 6;
 
 const LENS_COMMANDS: ReadonlyArray<{ readonly lens: CanvasLens; readonly label: string }> = [
   { lens: "waiting", label: "Show what's waiting on me" },
@@ -792,7 +810,11 @@ interface BranchDraft {
 export function DotCanvas(props: DotCanvasProps) {
   const { overview, now } = props;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
-  const layout = layoutCanvas({ overview, expanded, branchParents: props.branchParents });
+  const [replayTime, setReplayTime] = useState<number | null>(null);
+  const shown = replayTime !== null && props.replay ? props.replay.at(replayTime) : overview;
+  /** The time the canvas shows: now, or the replay's moment. */
+  const shownAt = replayTime ?? now;
+  const layout = layoutCanvas({ overview: shown, expanded, branchParents: props.branchParents });
   const viewport = useRef<HTMLDivElement>(null);
   const worldLayer = useRef<HTMLDivElement>(null);
   const edgesGroup = useRef<SVGGElement>(null);
@@ -812,6 +834,9 @@ export function DotCanvas(props: DotCanvasProps) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [branchDraft, setBranch] = useState<BranchDraft | null>(null);
   const placed = useRef(false);
+  const [pulses, setPulses] = useState<ReadonlyArray<EdgePulse>>([]);
+  /** Each node's last activity, to tell when one reports. `null` until the first layout. */
+  const lastActivity = useRef<Map<string, number> | null>(null);
   /** The node under the pointer right now, before the hover delay shows its card. */
   const pointerOver = useRef<string | null>(null);
   const [note, setNote] = useState<NoteState | null>(null);
@@ -1042,6 +1067,55 @@ export function DotCanvas(props: DotCanvasProps) {
     placeAllLabels();
   });
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- live data arrives as new props: a node whose activity moved sends a pulse up its branch to Pip.
+  useEffect(() => {
+    const previous = lastActivity.current;
+    const next = new Map<string, number>();
+    const reported: Array<CanvasNode> = [];
+    for (const node of layout.nodes) {
+      const at =
+        node.kind === "thread" ? node.thread.activityAt : node.kind === "ask" ? node.ask.at : null;
+      if (at === null) continue;
+      next.set(node.id, at);
+      if (previous && at > (previous.get(node.id) ?? 0)) reported.push(node);
+    }
+    lastActivity.current = next;
+    if (reported.length === 0) return;
+    const edgesUp = (node: CanvasNode) => {
+      const edges: Array<string> = [];
+      let current: CanvasNode | undefined = node;
+      while (current && current.kind !== "pip") {
+        const edge = layout.edges.find((each) => each.to === current!.id);
+        // From the first edge this zoom shows: a pulse on a hidden branch would be invisible.
+        if (edge && (edge.tier <= tier || edges.length > 0)) edges.push(edge.id);
+        current = "parentId" in current ? layout.byId.get(current.parentId) : undefined;
+      }
+      return edges;
+    };
+    const fresh = reported.slice(0, MAX_PULSES).map((node) => ({
+      key: `${node.id}:${Date.now()}`,
+      edges: edgesUp(node),
+    }));
+    if (reducedMotion()) {
+      // No travelling dot: the branch lights up for a moment instead.
+      const paths = fresh.flatMap((pulse) =>
+        pulse.edges.flatMap((id) => {
+          const path = edgesGroup.current?.querySelector<SVGPathElement>(
+            `[data-edge="${CSS.escape(id)}"]`,
+          );
+          return path ? [path] : [];
+        }),
+      );
+      for (const path of paths) path.dataset.flash = "true";
+      const timer = window.setTimeout(() => {
+        for (const path of paths) delete path.dataset.flash;
+      }, 1_200);
+      return () => window.clearTimeout(timer);
+    }
+    // Next frame: the dots start where the edges just landed, and no render cascades from here.
+    requestAnimationFrame(() => setPulses((list) => [...list, ...fresh].slice(-MAX_PULSES)));
+  }, [layout, tier]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a non-passive DOM wheel listener, so the page neither scrolls nor zooms.
   useEffect(() => {
     const element = viewport.current;
@@ -1208,6 +1282,10 @@ export function DotCanvas(props: DotCanvasProps) {
   };
   const openNote = (node: CanvasNode) => {
     stopListening();
+    // The note takes the hover card's place.
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+    setHoveredId(null);
     setNote({ nodeId: node.id, listening: false, voiceFailed: false });
     const key = noteKey.current;
     key.held = true;
@@ -1587,6 +1665,7 @@ export function DotCanvas(props: DotCanvasProps) {
             return (
               <path
                 key={edge.id}
+                data-edge={edge.id}
                 d={edge.d}
                 style={{ d: `path("${edge.d}")` } as CSSProperties}
                 fill="none"
@@ -1600,6 +1679,7 @@ export function DotCanvas(props: DotCanvasProps) {
                 className={cn(
                   "transition-[d,opacity,stroke] duration-420 ease-drawer motion-reduce:transition-opacity",
                   EDGE_STROKE[edge.state],
+                  "data-[flash=true]:stroke-primary data-[flash=true]:opacity-100!",
                   visible ? "opacity-100" : "opacity-0",
                   activeFocusId !== null &&
                     edge.to !== activeFocusId &&
@@ -1610,6 +1690,14 @@ export function DotCanvas(props: DotCanvasProps) {
               />
             );
           })}
+          {pulses.map((pulse) => (
+            <PulseDot
+              key={pulse.key}
+              pulse={pulse}
+              group={edgesGroup}
+              onDone={(key) => setPulses((list) => list.filter((each) => each.key !== key))}
+            />
+          ))}
           {branch && branchSource ? (
             <path
               d={`M${branchSource.x},${branchSource.y} Q${(branchSource.x + branch.x) / 2},${Math.min(branchSource.y, branch.y) - 40} ${branch.x},${branch.y}`}
@@ -1641,7 +1729,7 @@ export function DotCanvas(props: DotCanvasProps) {
             pipName={props.pipName}
             pipHue={props.pipHue}
             pipMood={props.pipMood}
-            now={now}
+            now={shownAt}
             task={
               node.kind === "thread"
                 ? taskOf(props.tasks, [node.thread.id])
@@ -1776,7 +1864,7 @@ export function DotCanvas(props: DotCanvasProps) {
 
       <RecentFeed
         events={recent}
-        now={now}
+        now={shownAt}
         onHover={setHighlightId}
         onPick={(event) => {
           setHighlightId(null);
@@ -1808,6 +1896,15 @@ export function DotCanvas(props: DotCanvasProps) {
         </Button>
       </div>
       <TierHint tier={tier} />
+      {props.replay ? (
+        <ReplayBar
+          dayStart={props.dayStart}
+          now={now}
+          time={replayTime}
+          marks={props.replay.marks}
+          onTime={setReplayTime}
+        />
+      ) : null}
       <LensBar lens={lens} count={lensed?.count ?? null} onChange={setLens} />
       <CanvasPalette
         open={palette !== null}
