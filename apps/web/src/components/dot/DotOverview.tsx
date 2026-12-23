@@ -29,6 +29,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { DotAvatar } from "./DotAvatar";
+import { HeavyJobsBadge } from "./DotCanvasTools";
 import { CanvasMessages, DotCanvas, type CanvasMessage } from "./DotCanvas";
 import { DOT_SETTINGS_PATH } from "./DotCoordinator";
 import { dotHue, parseDotReply, withReply, type DotFeedEntry } from "./dot.logic";
@@ -451,7 +452,10 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
           <DotAvatar hue={dot.hue} mood={mood} size={28} title={dot.name} interactive />
           <div className="min-w-0 flex-1 leading-tight">
             <div className="truncate text-sm font-semibold">{dot.name}</div>
-            <div className="truncate text-xs text-muted-foreground">{summaryLine(overview)}</div>
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="truncate text-xs text-muted-foreground">{summaryLine(overview)}</div>
+              <HeavyJobsBadge />
+            </div>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">

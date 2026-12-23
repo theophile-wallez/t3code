@@ -1,5 +1,8 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
+import type { DotLoad, HeavyJobKind } from "../../../vite/forkDotLoad";
 import { cn } from "../../lib/utils";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useDevServerJson } from "../sidebar/useSlackPullRequestPosts";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import type { CanvasLens } from "./dotCanvas.logic";
 
@@ -85,5 +88,65 @@ export function LensBar(props: {
         </span>
       ) : null}
     </div>
+  );
+}
+
+const JOB_LABEL: Record<HeavyJobKind, string> = {
+  next: "Next dev server",
+  devStack: "T3 dev stack",
+  browserTests: "Browser tests",
+};
+
+/** Heavy jobs running against Pip's limit, and free memory, polled while the canvas shows. */
+export function HeavyJobsBadge() {
+  const load = useDevServerJson<DotLoad>("/__fork/dot-load.json", 15_000);
+  if (!load) return null;
+  const full = load.jobs.length >= load.limit;
+  const strained = full || load.memory?.low === true;
+  const detail = [
+    ...load.jobs.map((job) => `${JOB_LABEL[job.kind]}${job.where ? ` · ${job.where}` : ""}`),
+    load.memory
+      ? `${load.memory.freePct}% memory free${load.memory.low ? " · low memory" : ""}`
+      : "Memory unknown (mem-watchdog isn't reporting)",
+  ];
+  return (
+    <SharedTooltipTrigger
+      side="bottom"
+      label={
+        <span className="flex flex-col gap-0.5">
+          {detail.map((line) => (
+            <span key={line}>{line}</span>
+          ))}
+        </span>
+      }
+      render={
+        <span
+          className={cn(
+            "flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-2xs tabular-nums",
+            strained ? "bg-warning/12 text-warning-foreground" : "text-muted-foreground",
+          )}
+        />
+      }
+    >
+      <span className="flex gap-0.5" aria-hidden>
+        {Array.from({ length: load.limit }, (_, index) => (
+          <span
+            key={index}
+            className={cn(
+              "size-1.5 rounded-full",
+              index < load.jobs.length
+                ? full
+                  ? "bg-warning"
+                  : "bg-info"
+                : "bg-muted-foreground/25",
+            )}
+          />
+        ))}
+      </span>
+      <span>
+        Heavy {load.jobs.length}/{load.limit}
+        {load.memory ? ` · ${load.memory.freePct}% free` : ""}
+      </span>
+    </SharedTooltipTrigger>
   );
 }
