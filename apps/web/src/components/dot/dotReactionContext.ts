@@ -11,6 +11,7 @@ import {
 import type { DotReactionsMap } from "../../../vite/dotReactionsModel";
 import type { ComposerContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { DotChatItem } from "./dot.logic";
+import { PIP_CITATIONS_CONTEXT_KIND } from "./dotCitationContext";
 
 const PIP_REACTIONS_CONTEXT_KIND = "pip-reactions";
 const EXCERPT_CHARS = 160;
@@ -99,13 +100,23 @@ export function pipReactionsContext(input: {
   return { reference: { kind: PIP_REACTIONS_CONTEXT_KIND, contextId, label }, record };
 }
 
-/** My message as Pip's chat shows it: without the reactions chip it carried to Pip. */
-export function withoutPipReactionsReference(text: string): string {
+const HIDDEN_KINDS: ReadonlySet<string> = new Set([
+  PIP_REACTIONS_CONTEXT_KIND,
+  PIP_CITATIONS_CONTEXT_KIND,
+]);
+
+/** My message as Pip's chat shows it: without the reactions and citations chips it carried to Pip. */
+export function withoutPipContextReferences(text: string): string {
   // Cheap guard: this runs for every user message on every render.
-  if (!text.includes(`/${PIP_REACTIONS_CONTEXT_KIND}/`)) return text;
+  if (
+    !text.includes(`/${PIP_REACTIONS_CONTEXT_KIND}/`) &&
+    !text.includes(`/${PIP_CITATIONS_CONTEXT_KIND}/`)
+  ) {
+    return text;
+  }
   const references = collectComposerContextReferences(text);
-  if (!references.some(({ kind }) => kind === PIP_REACTIONS_CONTEXT_KIND)) return text;
+  if (!references.some(({ kind }) => HIDDEN_KINDS.has(kind))) return text;
   return replaceComposerContextReferences(text, (occurrence) =>
-    occurrence.kind === PIP_REACTIONS_CONTEXT_KIND ? "" : occurrence.source,
+    HIDDEN_KINDS.has(occurrence.kind) ? "" : occurrence.source,
   ).trimEnd();
 }

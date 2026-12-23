@@ -7,21 +7,18 @@ import {
   questionTextForDisplay,
   userInputQuestionForDisplay,
 } from "@t3tools/shared/questionAnswers";
-import { withoutPipReactionsReference } from "./dotReactionContext";
+import { withoutPipContextReferences } from "./dotReactionContext";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
-import { responseContextRecord } from "../../lib/composerContextRecords";
 import {
   ThreadId,
-  type AssistantCitation,
   type ChatAttachment,
   type OrchestrationV2UserInputQuestion,
   type UserInputAttachmentAnswerPayload,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type ScheduledTask,
-  type ResponseContextRecord,
   type ScheduledTaskUpsertSchedule,
   type TurnItemId,
 } from "@t3tools/contracts";
@@ -1459,24 +1456,6 @@ export function withReply(
   return text.length > 0 ? `${prefix}${line}\n\n${text}` : `${prefix}${line}`;
 }
 
-/**
- * The reply a text selection in one of the dot's messages makes: exactly the selected excerpt,
- * plus the turn item it came from so the dot can reread the whole message. `null` when the
- * message is not in the chat.
- */
-export function dotSelectionReply(
-  items: ReadonlyArray<DotChatItem>,
-  citation: AssistantCitation,
-): ResponseContextRecord | null {
-  const item = items.find(
-    (candidate) => candidate.kind === "dot" && candidate.response?.messageId === citation.messageId,
-  );
-  const response = item?.kind === "dot" ? item.response : null;
-  return response
-    ? responseContextRecord({ citation, itemId: response.itemId, subagents: [] })
-    : null;
-}
-
 const QUESTION_QUOTE_MAX = 80;
 
 /**
@@ -1512,7 +1491,7 @@ export function dotQuestionAnswerText(
 }
 
 export function splitReply(rawText: string, replyContext?: DotReplyContext | null): DotSplitReply {
-  const text = withoutPipReactionsReference(rawText);
+  const text = withoutPipContextReferences(rawText);
   const firstRef = collectComposerContextReferences(text)[0];
   if (firstRef?.kind === "response" && firstRef.start === 0) {
     const matchedRecord =

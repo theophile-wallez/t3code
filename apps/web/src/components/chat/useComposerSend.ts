@@ -932,14 +932,18 @@ export function useComposerSend(input: ComposerSendInput) {
     const promptWithForkReply = applyForkReply
       ? forkComposerReply.formatPrompt(draftPrompt)
       : draftPrompt;
+    const promptWithReply = withReplyReference(promptWithForkReply, replyTo);
     const forkAttached =
       !queuedRunEdit.isEditing && hasForkReplyContent
-        ? (readForkAttachedContext?.() ?? null)
-        : null;
-    const promptWithReply = withReplyReference(promptWithForkReply, replyTo);
-    const promptForSend = forkAttached
-      ? ensureInlineContextReferences(promptWithReply, [forkAttached.reference])
-      : promptWithReply;
+        ? (readForkAttachedContext?.(promptWithReply) ?? [])
+        : [];
+    const promptForSend =
+      forkAttached.length > 0
+        ? ensureInlineContextReferences(
+            promptWithReply,
+            forkAttached.map(({ reference }) => reference),
+          )
+        : promptWithReply;
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
@@ -1246,7 +1250,7 @@ export function useComposerSend(input: ComposerSendInput) {
         environmentContexts: composerEnvironmentContextsSnapshot,
         replyTo,
         extraRecords: [
-          ...(forkAttached ? [forkAttached.record] : []),
+          ...forkAttached.map(({ record }) => record),
           ...linearMentionContextRecords(promptForSend),
         ],
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({

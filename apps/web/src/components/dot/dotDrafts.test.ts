@@ -25,6 +25,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
@@ -57,7 +58,8 @@ import {
   resetForkOriginCacheForTest,
   resolveForkPostUrl,
 } from "../../forkFeatures/forkPost";
-import { dotSelectionReply, splitReply, type DotChatItem } from "./dot.logic";
+import { splitReply, type DotChatItem } from "./dot.logic";
+import { pipCitationsContext } from "./dotCitationContext";
 import { pipReactionsContext } from "./dotReactionContext";
 import {
   draftBodyPreview,
@@ -744,26 +746,26 @@ describe("what Pip learns from my reactions and quotes", () => {
     ).toBeNull();
   });
 
-  it("quotes exactly the selected excerpt with the item it came from", () => {
-    const citation = {
-      version: 1 as const,
-      environmentId,
-      threadId,
-      messageId: MessageId.make("a1"),
-      text: "checks are green",
-      start: 18,
-      end: 34,
-      prefix: "Shipped #42.\nAll ",
-      suffix: ".",
-    };
-    const record = dotSelectionReply(items, citation);
-    expect(record).toMatchObject({
-      kind: "response",
-      itemId: "item-a1",
-      citation: { messageId: "a1", text: "checks are green" },
-      label: "checks are green",
+  it("names the item of each of Pip's messages my inline citations quote, and nothing else", () => {
+    const cite = (messageId: string, citedThreadId = threadId) =>
+      serializeAssistantCitation({
+        version: 1,
+        environmentId,
+        threadId: citedThreadId,
+        messageId: MessageId.make(messageId),
+        text: "checks are green",
+        start: 18,
+        end: 34,
+        prefix: "Shipped #42.\nAll ",
+        suffix: ".",
+      });
+    const prompt = `${cite("a1")} ${cite("a1", ThreadId.make("elsewhere"))} ${cite("gone")} Yes`;
+    expect(pipCitationsContext({ items, threadId, prompt })?.record).toMatchObject({
+      kind: "pip-citations",
+      payload: { messages: [{ messageId: "a1", itemId: "item-a1" }] },
     });
-    expect(dotSelectionReply(items, { ...citation, messageId: MessageId.make("gone") })).toBeNull();
+    expect(pipCitationsContext({ items, threadId, prompt: "Yes" })).toBeNull();
+    expect(pipCitationsContext({ items, threadId, prompt: `${cite("gone")} Yes` })).toBeNull();
   });
 });
 

@@ -36,7 +36,9 @@ import { useClientSettings } from "../../hooks/useSettings";
 import {
   captureAssistantMessageOpening,
   createAssistantTextSelector,
+  type AssistantCitationSourceAnchor,
 } from "../../lib/assistantTextSelection";
+import { formatAssistantCitationForComposer } from "../../composer-logic";
 import { responseContextRecord } from "../../lib/composerContextRecords";
 import { cn } from "../../lib/utils";
 import { selectMessageImageResources } from "../../session-logic";
@@ -107,7 +109,6 @@ import {
   dotBubbleCornerClassName,
   dotBubblePosition,
   dotHue,
-  dotSelectionReply,
   findReplyTargetItemId,
   replyBannerPreview,
   routineEmoji,
@@ -141,6 +142,7 @@ import { useDotActions } from "./useDotActions";
 import { useDotFind } from "./useDotFind";
 import { useDotReactions } from "./useDotReactions";
 import { pipReactionsContext } from "./dotReactionContext";
+import { isDotMessage, pipCitationsContext } from "./dotCitationContext";
 import type { DotDraft } from "../../../vite/dotDraftsModel";
 import {
   resolveDotReactions,
@@ -295,24 +297,27 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
     if (accepted) composer.current?.focusAtEnd();
   };
 
-  /** Cites exactly the text I selected in one of the dot's messages, with the item it came from. */
-  const citeSelection = (citation: AssistantCitation) => {
-    const record = dotSelectionReply(items ?? [], citation);
-    if (!record) return false;
-    setUserReply(null);
-    const accepted = composer.current?.replyToResponse(record) ?? false;
-    if (accepted) composer.current?.focusAtEnd();
-    return accepted;
-  };
+  /** Cites the text I selected in one of the dot's messages inline, as Cite does in a thread. */
+  const citeSelection = (
+    citation: AssistantCitation,
+    sourceAnchor: AssistantCitationSourceAnchor,
+  ) =>
+    items !== null &&
+    isDotMessage(items, citation.messageId) &&
+    (composer.current?.citeAssistantText(citation, sourceAnchor) ?? false);
 
-  /** Cites the selection like Cite and starts my answer with it, leaving the send to me. */
+  /** Cites the selection inline and starts my answer after it, leaving the send to me. */
   const answerSelection = (citation: AssistantCitation, answer: string) => {
-    if (!citeSelection(citation)) return false;
+    const handle = composer.current;
+    if (!handle || items === null || !isDotMessage(items, citation.messageId)) return false;
+    const cite = formatAssistantCitationForComposer(citation);
     // Never overwrite a draft I already started; the citation still lands on it.
-    if (composer.current?.readSnapshot().value.trim() === "") {
-      composer.current.insertTextAtEnd(answer);
-    }
-    return true;
+    const empty = handle.readSnapshot().value.trim() === "";
+    const inserted = handle.insertTextAtEnd(empty ? `${cite}${answer}` : cite, {
+      ensureLeadingBoundary: true,
+    });
+    if (inserted) handle.focusAtEnd();
+    return inserted;
   };
 
   const reactToDot = (messageId: string, emoji: string, bubble: number | undefined) => {
@@ -321,11 +326,15 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
     });
   };
 
-  /** Read when I send: my reactions since my last message ride along to the dot. */
-  const readReactionsContext = () =>
-    reactEnabled && items
-      ? pipReactionsContext({ items, reactions, threadId: dot.threadId })
-      : null;
+  /** Read when I send: my reactions since my last message, and the items my citations quote. */
+  const readAttachedContext = (prompt: string) => {
+    if (!items) return [];
+    const attached = [
+      reactEnabled ? pipReactionsContext({ items, reactions, threadId: dot.threadId }) : null,
+      pipCitationsContext({ items, prompt, threadId: dot.threadId }),
+    ];
+    return attached.filter((context) => context !== null);
+  };
 
   /** Quotes one of my own earlier messages in the composer so I can repeat or reference it. */
   const replyToYou = (quote: string, itemId: string) => {
@@ -560,7 +569,7 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
                 <FollowUpBehaviorOverride value="steer">
                   <ComposerDictationOff value={!dictation}>
                     <ForkComposerReplyContext value={forkComposerReply}>
-                      <ForkComposerAttachedContextContext value={readReactionsContext}>
+                      <ForkComposerAttachedContextContext value={readAttachedContext}>
                         <ChatView
                           environmentId={dot.environmentId}
                           threadId={dot.threadId}
@@ -796,7 +805,9 @@ function DotConversationArea(props: {
   readonly onReact:
     | ((messageId: string, emoji: string, bubble: number | undefined) => void)
     | undefined;
-  readonly onCite: ((citation: AssistantCitation) => boolean) | undefined;
+  readonly onCite:
+    | ((citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean)
+    | undefined;
   readonly onAnswerSelection:
     | ((citation: AssistantCitation, answer: string) => boolean)
     | undefined;

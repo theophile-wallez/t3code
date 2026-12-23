@@ -24,7 +24,7 @@ export interface ForkComposerAttachedContext {
   readonly record: ComposerContextRecord;
 }
 
-/** Read once per send; `null` attaches nothing. */
+/** Read once per send with the prompt being sent; each entry rides on it. */
 export const ForkComposerAttachedContextContext = createContext<
-  (() => ForkComposerAttachedContext | null) | null
+  ((prompt: string) => ReadonlyArray<ForkComposerAttachedContext>) | null
 >(null);

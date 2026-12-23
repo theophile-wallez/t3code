@@ -46,13 +46,7 @@ import { DotConversationScroll, DotHistoryControl, useDotHistoryAutoLoad } from 
 import { DotDraftCard } from "./DotDraftCard";
 import { DotMessageAvatarSetting } from "./DotSettings";
 import { DotSkillsContext } from "./DotText";
-import {
-  buildDotChat,
-  buildDotFeed,
-  dotSelectionReply,
-  withReply,
-  type DotChatItem,
-} from "./dot.logic";
+import { buildDotChat, buildDotFeed, withReply, type DotChatItem } from "./dot.logic";
 import type { DotIdentity } from "./dotStore";
 import type { DotTimelineItem } from "./dotDrafts.logic";
 import { useDotFind } from "./useDotFind";
@@ -1462,11 +1456,6 @@ describe("Reacting to and quoting Pip's messages", () => {
         threadId: DOT.threadId,
         environmentId: DOT.environmentId,
         text: "#42 to production",
-      });
-      expect(dotSelectionReply([PIP_ITEM], cited[0]!)).toMatchObject({
-        kind: "response",
-        itemId: "item-a1",
-        citation: { text: "#42 to production" },
       });
     } finally {
       document.getSelection()?.removeAllRanges();

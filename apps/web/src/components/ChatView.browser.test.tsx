@@ -204,39 +204,92 @@ it("opens Pip's Live events dispatcher from settings without listing it in the s
   expect(row(dispatcher.id)).toBeNull();
 });
 
-it("answers Yes to a selection in Pip's chat: cites it and prefills without sending", async () => {
-  const home = { ...threadWithHistory("pip-home", 1), withMessages: true as const };
-  using _environment = installFakeEnvironment([home], { acceptCommands: true });
-  using stack = new DisposableStack();
+function hatchPipOn(threadId: ThreadId, stack: DisposableStack) {
   const previous = useDotStore.getState();
   stack.defer(() => useDotStore.setState(previous, true));
   previous.hatch({
     environmentId: ENVIRONMENT_ID,
     projectId: PROJECT_ID,
-    threadId: home.id,
+    threadId,
     name: "Pip",
     hue: "blue",
     instructions: "",
     memory: "pip.md",
     hatchedAt: 1_700_000_000_000,
   });
+}
+
+function selectIn(messageId: string, needle: string, picked: string) {
+  const source = document.querySelector<HTMLElement>(
+    `[data-assistant-citation-source="${messageId}"]`,
+  )!;
+  const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+  let node: Text | null = null;
+  for (let next = walker.nextNode(); next && !node; next = walker.nextNode()) {
+    if (next.textContent?.includes(needle)) node = next as Text;
+  }
+  const start = node!.data.indexOf(picked);
+  const range = document.createRange();
+  range.setStart(node!, start);
+  range.setEnd(node!, start + picked.length);
+  document.getSelection()!.removeAllRanges();
+  document.getSelection()!.addRange(range);
+}
+
+/** Pip's own record, beside the inline citation, naming the turn item Pip rereads it by. */
+const pipCitationsRecord = expect.objectContaining({
+  kind: "pip-citations",
+  payload: expect.objectContaining({
+    messages: [{ messageId: "pip-home-assistant-0", itemId: "pip-home-assistant-0" }],
+  }),
+});
+
+it("cites a selection in Pip's chat inline in the composer, as Cite does in a thread", async () => {
+  const home = { ...threadWithHistory("pip-home", 1), withMessages: true as const };
+  using _environment = installFakeEnvironment([home], { acceptCommands: true });
+  using stack = new DisposableStack();
+  hatchPipOn(home.id, stack);
   await using _app = await openApp("/dot");
   await expect.element(page.getByText("Answer 0 for pip-home.")).toBeVisible();
 
-  const source = document.querySelector<HTMLElement>(
-    '[data-assistant-citation-source="pip-home-assistant-0"]',
-  )!;
-  const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
-  let answer: Text | null = null;
-  for (let node = walker.nextNode(); node && !answer; node = walker.nextNode()) {
-    if (node.textContent?.includes("Answer 0 for")) answer = node as Text;
-  }
-  const start = answer!.data.indexOf("0 for");
-  const range = document.createRange();
-  range.setStart(answer!, start);
-  range.setEnd(answer!, start + "0 for pip-home".length);
-  document.getSelection()!.removeAllRanges();
-  document.getSelection()!.addRange(range);
+  selectIn("pip-home-assistant-0", "Answer 0 for", "0 for pip-home");
+  await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, home.id);
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(threadRef)).toMatch(
+      /^\[Assistant quote\]\(t3-citation:[^)]+\) $/,
+    ),
+  );
+  expect(page.getByText(/^Replying to/).query()).toBeNull();
+  await expect
+    .element(page.getByTestId("composer-editor").getByText("0 for pip-home"))
+    .toBeVisible();
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{End}");
+  await insertText("final?");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: expect.stringMatching(/^\[Assistant quote\]\(t3-citation:[^)]+\) final\?/),
+        context: expect.objectContaining({ records: [pipCitationsRecord] }),
+      }),
+    ),
+  );
+});
+
+it("answers Yes to a selection in Pip's chat: cites it and prefills without sending", async () => {
+  const home = { ...threadWithHistory("pip-home", 1), withMessages: true as const };
+  using _environment = installFakeEnvironment([home], { acceptCommands: true });
+  using stack = new DisposableStack();
+  hatchPipOn(home.id, stack);
+  await using _app = await openApp("/dot");
+  await expect.element(page.getByText("Answer 0 for pip-home.")).toBeVisible();
+
+  selectIn("pip-home-assistant-0", "Answer 0 for", "0 for pip-home");
   const yes = page.getByRole("toolbar", { name: "Selection actions" }).getByRole("button", {
     name: "Yes",
     exact: true,
@@ -247,8 +300,12 @@ it("answers Yes to a selection in Pip's chat: cites it and prefills without send
   await userEvent.click(yes);
 
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, home.id);
-  // The emoji stays on the button; the reply itself is the plain word.
-  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("Yes"));
+  // The emoji stays on the button; the reply itself is the plain word after the citation.
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(threadRef)).toMatch(
+      /^\[Assistant quote\]\(t3-citation:[^)]+\) Yes$/,
+    ),
+  );
   const editor = page.getByTestId("composer-editor").element();
   await vi.waitFor(() => expect(editor.contains(document.activeElement)).toBe(true));
   expect(document.getSelection()?.toString()).toBe("");
@@ -259,19 +316,8 @@ it("answers Yes to a selection in Pip's chat: cites it and prefills without send
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({
         type: "message.dispatch",
-        text: expect.stringMatching(/\(t3-context:\/\/v1\/response\/[^)]+\) Yes$/),
-        context: expect.objectContaining({
-          records: expect.arrayContaining([
-            expect.objectContaining({
-              kind: "response",
-              itemId: "pip-home-assistant-0",
-              citation: expect.objectContaining({
-                messageId: "pip-home-assistant-0",
-                text: "0 for pip-home",
-              }),
-            }),
-          ]),
-        }),
+        text: expect.stringMatching(/^\[Assistant quote\]\(t3-citation:[^)]+\) Yes/),
+        context: expect.objectContaining({ records: [pipCitationsRecord] }),
       }),
     ),
   );
@@ -334,10 +380,12 @@ it("a fork chat's attached context rides on the next message as a chip and a rec
     label: "Reacted 🎉",
     payload: { reactions: [{ emoji: "🎉", itemId: "attached-assistant-0" }] },
   };
-  const attached = vi.fn(() => ({
-    reference: { kind: record.kind, contextId: record.contextId, label: record.label },
-    record,
-  }));
+  const attached = vi.fn(() => [
+    {
+      reference: { kind: record.kind, contextId: record.contextId, label: record.label },
+      record,
+    },
+  ]);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
