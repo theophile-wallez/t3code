@@ -106,7 +106,7 @@ export function StandaloneLinkCards(props: {
   );
 }
 
-export function StandaloneLinkCard(props: {
+function StandaloneLinkCard(props: {
   readonly item: StandaloneLinkItem;
   readonly thread?: ReferenceThread | null | undefined;
   readonly onOpen?: StandaloneLinkOpenHandler | undefined;

@@ -178,7 +178,7 @@ const rollupState = (state: string | undefined): BoardCheckState =>
   !state ? "none" : state === "SUCCESS" ? "success" : FAILED.has(state) ? "failure" : "pending";
 
 /** `waiting for review from @org/a, @org/b` names the teams still missing. */
-export function lgtmMissingTeams(title: string | null | undefined): ReadonlyArray<string> {
+function lgtmMissingTeams(title: string | null | undefined): ReadonlyArray<string> {
   return [...(title ?? "").matchAll(/@[\w.-]+\/([\w.-]+)/g)].map((match) => match[1]!);
 }
 

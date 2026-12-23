@@ -97,7 +97,7 @@ function LinearIssueChipFace(props: {
   );
 }
 
-export function SlackMessageChipFace(props: {
+function SlackMessageChipFace(props: {
   readonly channel: string;
   readonly ts: string;
   readonly threadTs: string | null;

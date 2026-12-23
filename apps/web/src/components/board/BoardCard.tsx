@@ -40,7 +40,7 @@ export function CiDot(props: { readonly state: BoardCheckState; readonly classNa
 }
 
 /** "👀 Alex · 6h", "💬 Sam", "✅ Pat", or how long the post has waited. */
-export function reviewSummary(row: BoardPullRequestRow, now: number): string | null {
+function reviewSummary(row: BoardPullRequestRow, now: number): string | null {
   const { review, post, pr } = row;
   if (pr.state === "MERGED" || pr.draft) return null;
   const waited = post ? ` · ${formatWaitDuration(now - Number(post.ts) * 1000)}` : "";

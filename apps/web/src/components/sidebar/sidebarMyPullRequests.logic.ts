@@ -113,9 +113,7 @@ export function groupMyPullRequests(
 
 export const REVIEW_WAIT_WARNING_MS = 15 * 60 * 60 * 1000;
 
-export function groupEntries(
-  group: MyPullRequestGroup,
-): ReadonlyArray<EnvironmentPullRequestEntry> {
+function groupEntries(group: MyPullRequestGroup): ReadonlyArray<EnvironmentPullRequestEntry> {
   return group.kind === "single" ? [group.entry] : group.layers;
 }
 

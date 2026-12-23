@@ -4,7 +4,7 @@
 
 export const BOARD_CACHE_KEY = "t3code:fork:board-cache:v1";
 /** Bump when a cached payload's shape changes; older caches are dropped, not misread. */
-export const BOARD_CACHE_VERSION = 1;
+const BOARD_CACHE_VERSION = 1;
 /** Reads closer together than this share one request (mount, focus and poll can coincide). */
 const DEDUPE_MS = 3_000;
 

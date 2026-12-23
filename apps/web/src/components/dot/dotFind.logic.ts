@@ -1,6 +1,6 @@
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 
-export const DOT_FIND_VIEW_MARGIN = 96;
+const DOT_FIND_VIEW_MARGIN = 96;
 
 export interface DotFindMatchRef {
   readonly rowId: string;

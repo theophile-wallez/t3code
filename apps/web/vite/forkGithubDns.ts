@@ -46,7 +46,7 @@ export interface GithubDnsDeps {
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
-export const defaultGithubDnsDeps: GithubDnsDeps = {
+const defaultGithubDnsDeps: GithubDnsDeps = {
   systemResolves: async (host) => {
     try {
       await NodeDns.promises.lookup(host);

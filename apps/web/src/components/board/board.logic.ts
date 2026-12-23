@@ -9,7 +9,7 @@ import type { SlackPullRequestPost } from "../sidebar/useSlackPullRequestPosts";
 
 export type { BoardPullRequest };
 
-export const BOARD_STAGES = [
+const BOARD_STAGES = [
   "backlog",
   "in_progress",
   "review_requested",
@@ -38,9 +38,9 @@ export const BOARD_STAGE_LABELS: Readonly<Record<BoardStage, string>> = {
 export type TaskStage = "backlog" | "in_progress" | "done";
 
 /** Merged work stays in Merged this long, then counts as shipped until deploys are tracked. */
-export const MERGED_SETTLE_MS = 7 * 86_400_000;
+const MERGED_SETTLE_MS = 7 * 86_400_000;
 /** Finished cards leave the Done rail after this long. */
-export const DONE_KEPT_MS = 7 * 86_400_000;
+const DONE_KEPT_MS = 7 * 86_400_000;
 
 export interface BoardIssue {
   readonly id: string;
@@ -126,7 +126,7 @@ export interface BoardCard {
 
 const stageRank = (stage: BoardStage) => BOARD_STAGES.indexOf(stage);
 
-export function leastAdvanced(stages: ReadonlyArray<BoardStage>): BoardStage | null {
+function leastAdvanced(stages: ReadonlyArray<BoardStage>): BoardStage | null {
   if (stages.length === 0) return null;
   return stages.reduce((least, stage) => (stageRank(stage) < stageRank(least) ? stage : least));
 }
@@ -214,7 +214,7 @@ function isMergeable(pr: BoardPullRequest, review: ReviewState): boolean {
   return hasGithubApproval && pr.ci.state !== "failure" && pr.ci.state !== "pending";
 }
 
-export function pullRequestStage(pr: BoardPullRequest, review: ReviewState): BoardStage {
+function pullRequestStage(pr: BoardPullRequest, review: ReviewState): BoardStage {
   if (pr.state === "MERGED") return "merged";
   if (pr.draft) return "in_progress";
   if (pr.queue !== null || isMergeable(pr, review)) return "mergeable";
@@ -222,14 +222,12 @@ export function pullRequestStage(pr: BoardPullRequest, review: ReviewState): Boa
 }
 
 /** Linear keys a branch and title name: the branch's first (Linear's own branch names). */
-export function issueKeysIn(branch: string | null, title = ""): ReadonlyArray<string> {
+function issueKeysIn(branch: string | null, title = ""): ReadonlyArray<string> {
   return linearIssueKeys({ headBranch: branch ?? "", title });
 }
 
 /** Each listed PR's place in its branch train, for the trains of two layers or more. */
-export function stackPositions(
-  prs: ReadonlyArray<BoardPullRequest>,
-): ReadonlyMap<string, StackPosition> {
+function stackPositions(prs: ReadonlyArray<BoardPullRequest>): ReadonlyMap<string, StackPosition> {
   const open = prs.filter((pr) => pr.state === "OPEN");
   const byHead = new Map(open.map((pr) => [`${pr.repository.toLowerCase()} ${pr.head}`, pr]));
   const belowOf = (pr: BoardPullRequest) => {
@@ -448,7 +446,7 @@ export function buildCards(input: BuildCardsInput): ReadonlyArray<BoardCard> {
  * done. Without PRs, an issue reads its Linear status and a task its own stage, and a thread
  * started on either moves it out of the backlog.
  */
-export function cardStage(
+function cardStage(
   card: {
     readonly issue: BoardIssue | null;
     readonly task: BoardTask | null;

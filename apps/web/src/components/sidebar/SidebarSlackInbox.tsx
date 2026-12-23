@@ -58,7 +58,7 @@ export function SidebarSlackInbox() {
   );
 }
 
-export function SlackInboxSection({
+function SlackInboxSection({
   items,
   now,
   open,

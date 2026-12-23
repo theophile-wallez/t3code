@@ -6,7 +6,7 @@ import "../../index.css";
 import ChatMarkdown from "../ChatMarkdown";
 import { pullRequestUrl, type PullRequestChipData } from "./referenceHooks";
 import { seedReferenceSnapshot } from "./referenceStore";
-import { PullRequestBatchCard } from "./ReferenceSummary";
+import { PullRequestRollup } from "./ReferenceSummary";
 
 function seedPr(number: number, data: Partial<PullRequestChipData>, repo = "acme/app") {
   const full: PullRequestChipData = {
@@ -24,7 +24,7 @@ function seedPr(number: number, data: Partial<PullRequestChipData>, repo = "acme
   seedReferenceSnapshot(pullRequestUrl(repo, number), full);
 }
 
-describe("PullRequestBatchCard & compact inline chips", () => {
+describe("PullRequestRollup & compact inline chips", () => {
   it("renders compact #number micro-pills in ChatMarkdown when compactPullRequestChips is enabled", async () => {
     seedPr(410, { title: "feat(auth): rotate signing keys" });
     seedPr(411, { title: "feat(auth): verify backup keys" });
@@ -66,7 +66,7 @@ describe("PullRequestBatchCard & compact inline chips", () => {
     const text =
       "Train rebased: https://github.com/acme/app/pull/503 https://github.com/acme/app/pull/501 https://github.com/acme/app/pull/502";
 
-    await using screen = await render(<PullRequestBatchCard text={text} />);
+    await using screen = await render(<PullRequestRollup text={text} />);
     const card = screen.container.querySelector("[data-pr-batch-card]");
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain("3 PRs");
@@ -158,7 +158,7 @@ describe("PullRequestBatchCard & compact inline chips", () => {
     const text =
       "Stack: https://github.com/acme/app/pull/511 https://github.com/acme/app/pull/512 https://github.com/acme/app/pull/513";
 
-    await using screen = await render(<PullRequestBatchCard text={text} />);
+    await using screen = await render(<PullRequestRollup text={text} />);
     expect(screen.container.querySelector("[data-pr-stack-base]")).toBeNull();
     expect(screen.container.querySelector("[data-pr-batch-header-base]")).toBeNull();
 
@@ -197,7 +197,7 @@ describe("PullRequestBatchCard & compact inline chips", () => {
     const text =
       "Updates: https://github.com/acme/app/pull/521 https://github.com/acme/app/pull/522 https://github.com/acme/app/pull/523";
 
-    await using screen = await render(<PullRequestBatchCard text={text} />);
+    await using screen = await render(<PullRequestRollup text={text} />);
     // Stack section is open by default: base row rendered, section header omits redundant `↳`.
     expect(screen.container.querySelector('[data-pr-stack-base="release/v2"]')).not.toBeNull();
     expect(screen.container.querySelector("[data-pr-section-header-base]")).toBeNull();
@@ -224,7 +224,7 @@ describe("PullRequestBatchCard & compact inline chips", () => {
     const text =
       "Fixes: https://github.com/acme/app/pull/531 https://github.com/acme/app/pull/532 https://github.com/acme/app/pull/533";
 
-    await using screen = await render(<PullRequestBatchCard text={text} />);
+    await using screen = await render(<PullRequestRollup text={text} />);
     expect(screen.container.querySelector("[data-pr-stack-base]")).toBeNull();
     expect(screen.container.querySelector("[data-pr-stack-arrow]")).toBeNull();
   });
@@ -244,7 +244,7 @@ describe("PullRequestBatchCard & compact inline chips", () => {
       const text =
         "Status: https://github.com/Acme/App/pull/601 https://github.com/acme/app/pull/602 https://github.com/acme/app/pull/603";
 
-      await using screen = await render(<PullRequestBatchCard text={text} />);
+      await using screen = await render(<PullRequestRollup text={text} />);
       const card = screen.container.querySelector("[data-pr-batch-card]");
       expect(card?.textContent).toContain("Loading…");
       expect(card?.textContent).toContain("Show workspace admins the groups section");
@@ -294,7 +294,7 @@ describe("PullRequestBatchCard & compact inline chips", () => {
       const text =
         "Batch: https://github.com/acme/app/pull/611 https://github.com/acme/app/pull/612 https://github.com/acme/app/pull/613";
 
-      await using screen = await render(<PullRequestBatchCard text={text} />);
+      await using screen = await render(<PullRequestRollup text={text} />);
       const card = screen.container.querySelector("[data-pr-batch-card]");
       expect(card?.textContent).not.toContain("Loading…");
       expect(card?.textContent).toContain("Could not load PR details");

@@ -25,7 +25,7 @@ export interface NextMeeting {
   readonly location: string | null;
 }
 
-export function pickNextMeeting(meetings: ReadonlyArray<NextMeeting>, now: number) {
+function pickNextMeeting(meetings: ReadonlyArray<NextMeeting>, now: number) {
   return (
     meetings
       .map((meeting) => ({
@@ -51,13 +51,7 @@ export function SidebarNextMeeting() {
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
-export function NextMeetingChip({
-  meeting,
-  startsInMs,
-}: {
-  meeting: NextMeeting;
-  startsInMs: number;
-}) {
+function NextMeetingChip({ meeting, startsInMs }: { meeting: NextMeeting; startsInMs: number }) {
   const gt = useGT();
   const started = startsInMs <= 0;
   const minutes = Math.max(1, Math.ceil(startsInMs / 60_000));

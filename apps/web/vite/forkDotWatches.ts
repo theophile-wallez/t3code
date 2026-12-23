@@ -12,9 +12,9 @@ import { withGithubDns } from "./forkGithubDns";
 // with `pip-watch`; the pump checks them without the model and wakes the dot only when one
 // fires, carrying the note the dot left itself about what to do next.
 
-export const WATCH_DIR = NodePath.join(NodeOS.homedir(), ".t3-dots", "watches");
+const WATCH_DIR = NodePath.join(NodeOS.homedir(), ".t3-dots", "watches");
 const CLI_SOURCE = new URL("./pipWatchCli.mjs", import.meta.url);
-export const CLI_PATH = NodePath.join(NodeOS.homedir(), ".t3-dots", "bin", "pip-watch.mjs");
+const CLI_PATH = NodePath.join(NodeOS.homedir(), ".t3-dots", "bin", "pip-watch.mjs");
 const KEPT_FINISHED_MS = 3 * 86_400_000;
 /** Minutes between checks unless the watch says otherwise. */
 export const DEFAULT_EVERY_MINUTES = { pr: 1, command: 2 } as const;
@@ -114,14 +114,14 @@ function currentChecks(view: PullRequestView) {
 }
 
 /** The outcome a PR watch fires with, or null while what it waits for hasn't happened. */
-export function failingChecks(view: PullRequestView) {
+function failingChecks(view: PullRequestView) {
   return currentChecks(view)
     .filter((check) => FAILED.has(check.conclusion ?? check.state ?? ""))
     .map(checkName);
 }
 
 /** GitHub Actions run ids behind a PR's failing checks; other CI can't be re-run from here. */
-export function failingActionRuns(view: PullRequestView) {
+function failingActionRuns(view: PullRequestView) {
   const ids = currentChecks(view)
     .filter((check) => FAILED.has(check.conclusion ?? check.state ?? ""))
     .flatMap((check) => {
@@ -494,7 +494,7 @@ export function pullRequestsQuery(refs: ReadonlyArray<PullRequestRef>, approvals
 }
 
 /** Reads every PR in as few queries as possible; a PR GitHub can't find maps to an error. */
-export async function readPullRequests(
+async function readPullRequests(
   refs: ReadonlyArray<PullRequestRef>,
   approvals = false,
 ): Promise<Map<string, PullRequestView | Error>> {

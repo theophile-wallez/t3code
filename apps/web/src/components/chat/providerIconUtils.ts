@@ -31,7 +31,7 @@ function stripLeadingQualifier(value: string, qualifier: string | null | undefin
   return value.replace(pattern, "").trim() || value;
 }
 
-export function getModelSlugQualifier(slug: string, subProvider: string | undefined): string {
+function getModelSlugQualifier(slug: string, subProvider: string | undefined): string {
   const trimmedSubProvider = subProvider?.trim();
   if (!trimmedSubProvider) {
     return slug;

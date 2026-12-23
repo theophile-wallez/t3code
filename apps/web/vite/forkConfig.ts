@@ -80,7 +80,7 @@ export const DEFAULT_FORK_CONFIG: ForkConfig = {
 
 const ROUTE = "/__fork/config.json";
 const DIR = NodePath.join(NodeOS.homedir(), ".t3-dots");
-export const FORK_CONFIG_FILE = NodePath.join(DIR, "fork-config.json");
+const FORK_CONFIG_FILE = NodePath.join(DIR, "fork-config.json");
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)

@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-export const PROVIDER_ERROR_RETRY_MAX_ATTEMPTS = 3;
+const PROVIDER_ERROR_RETRY_MAX_ATTEMPTS = 3;
 const PROVIDER_ERROR_RETRY_BASE_DELAY_MS = 2_000;
 // Failures older than this were seen on page load, not as they happened: leave them alone.
 const RECENT_FAILURE_WINDOW_MS = 5 * 60_000;
@@ -91,7 +91,7 @@ export function retryableFailedRunId(state: ProviderErrorRetryThreadState): RunI
   return state.latestRunId;
 }
 
-export function providerErrorRetryDelayMs(attempt: number): number {
+function providerErrorRetryDelayMs(attempt: number): number {
   return PROVIDER_ERROR_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
 }
 

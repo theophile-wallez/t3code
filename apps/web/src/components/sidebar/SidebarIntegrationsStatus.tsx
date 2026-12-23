@@ -25,7 +25,7 @@ export function SidebarIntegrationsStatus() {
   return <IntegrationsWarning failures={failures} />;
 }
 
-export function IntegrationsWarning({ failures }: { failures: ReadonlyArray<IntegrationFailure> }) {
+function IntegrationsWarning({ failures }: { failures: ReadonlyArray<IntegrationFailure> }) {
   const gt = useGT();
   const label = [
     gt`Not updating, showing the last data read:`,

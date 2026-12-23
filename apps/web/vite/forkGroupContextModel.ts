@@ -70,7 +70,7 @@ export interface ResolvedGroupContext extends SyncedGroupContext {
   readonly additionalContext: string;
 }
 
-export function isSafeSingleFolderName(name: string): boolean {
+function isSafeSingleFolderName(name: string): boolean {
   if (!name || name === "." || name === "..") return false;
   if (name.startsWith(".")) return false;
   if (/[/\\\0]/.test(name)) return false;
@@ -112,7 +112,7 @@ export function buildObsidianOpenUrl(vaultName: string, relativeFilePath: string
   return `obsidian://open?vault=${encodeURIComponent(vaultName)}&file=${encodeURIComponent(normalized)}`;
 }
 
-export function buildStarterContextMarkdown(groupName: string): string {
+function buildStarterContextMarkdown(groupName: string): string {
   const safeHeading = groupName.replace(/\r?\n/g, " ").trim() || "Untitled Group";
   return [
     `# ${safeHeading}`,
@@ -140,7 +140,7 @@ export function buildStarterContextMarkdown(groupName: string): string {
   ].join("\n");
 }
 
-export function buildGroupAdditionalContext(input: {
+function buildGroupAdditionalContext(input: {
   readonly name: string;
   readonly folderPath: string;
   readonly contextPath: string;
@@ -218,10 +218,7 @@ export async function readGroupContextMeta(baseDir: string): Promise<GroupContex
   }
 }
 
-export async function writeGroupContextMeta(
-  baseDir: string,
-  meta: GroupContextMeta,
-): Promise<void> {
+async function writeGroupContextMeta(baseDir: string, meta: GroupContextMeta): Promise<void> {
   await NodeFSP.mkdir(baseDir, { recursive: true });
   const file = NodePath.join(baseDir, GROUP_CONTEXT_META_FILE);
   const temp = `${file}.${process.pid}.${NodeCrypto.randomBytes(4).toString("hex")}.tmp`;
@@ -395,7 +392,7 @@ export async function syncGroupContextFolders(
   return results;
 }
 
-export async function listTopicMarkdownFiles(folderPath: string): Promise<Array<string>> {
+async function listTopicMarkdownFiles(folderPath: string): Promise<Array<string>> {
   const files: Array<string> = [];
   let entries: Array<NodeFS.Dirent>;
   try {

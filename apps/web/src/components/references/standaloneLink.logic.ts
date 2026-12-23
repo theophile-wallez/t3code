@@ -187,7 +187,7 @@ function safeDecode(value: string): string {
   }
 }
 
-export function classifyStandaloneLink(parsed: ParsedStandaloneLinkLine): StandaloneLinkItem {
+function classifyStandaloneLink(parsed: ParsedStandaloneLinkLine): StandaloneLinkItem {
   const { url, label, raw } = parsed;
   const reference = parseReferenceLink(url);
   if (reference) {

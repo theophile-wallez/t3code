@@ -195,7 +195,7 @@ export function SidebarMyPullRequests() {
   );
 }
 
-export function MyPullRequestsSection({
+function MyPullRequestsSection({
   entries,
   groups,
   slack,

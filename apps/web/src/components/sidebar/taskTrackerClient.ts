@@ -39,7 +39,7 @@ function applyServerPayload(payload: unknown): void {
   });
 }
 
-export async function fetchTaskTrackerSnapshot(): Promise<boolean> {
+async function fetchTaskTrackerSnapshot(): Promise<boolean> {
   try {
     const response = await fetch(LIST_ENDPOINT, { cache: "no-store" });
     if (!response.ok || !response.headers.get("content-type")?.includes("json")) {

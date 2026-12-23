@@ -64,7 +64,7 @@ function defaultModel(environmentId: EnvironmentId, projectId: ProjectId): Model
 
 /** A job's stored fields as an upsert, so edits keep what the dot page doesn't show. */
 /** A webhook schedule as an upsert that keeps its signature check, secret and age limit. */
-export function keptWebhookSchedule(
+function keptWebhookSchedule(
   stored: Extract<ScheduledTask["schedule"], { type: "webhook" }>,
 ): ScheduledTaskUpsertSchedule {
   return {

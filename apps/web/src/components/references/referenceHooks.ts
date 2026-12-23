@@ -244,36 +244,6 @@ export function usePullRequestChips(
   return readPullRequestChips(pullRequests, versionKey);
 }
 
-/** Each PR's phase, in order, read through the same polls as their chips. */
-export function usePullRequestPhases(
-  pullRequests: ReadonlyArray<{ readonly repo: string; readonly number: number }>,
-): ReadonlyArray<PullRequestPhase> {
-  const joined = useSyncExternalStore(
-    (listener) => {
-      const stops = pullRequests.map((pr) =>
-        subscribeReference(
-          pullRequestUrl(pr.repo, pr.number),
-          optionsFor(pr.repo, pr.number),
-          listener,
-        ),
-      );
-      return () => {
-        for (const stop of stops) stop();
-      };
-    },
-    () =>
-      pullRequests
-        .map((pr) =>
-          pullRequestPhase(
-            (referenceSnapshot(pullRequestUrl(pr.repo, pr.number))?.value ??
-              null) as PullRequestChipData | null,
-          ),
-        )
-        .join(","),
-  );
-  return joined === "" ? [] : (joined.split(",") as Array<PullRequestPhase>);
-}
-
 export function refreshPullRequest(repo: string, number: number) {
   refreshReference(pullRequestUrl(repo, number));
 }

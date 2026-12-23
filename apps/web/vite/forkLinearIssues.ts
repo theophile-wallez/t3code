@@ -139,7 +139,7 @@ function isMissingIssue(error: unknown) {
 }
 
 /** A few words on why Linear couldn't be read, for the hover card. */
-export function linearUnreachableReason(error: unknown) {
+function linearUnreachableReason(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   if (/connector_connection_unavailable/.test(message)) return "Linear isn't connected (401)";
   const status = /answered (\d{3})/.exec(message)?.[1];

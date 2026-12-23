@@ -12,7 +12,7 @@ import type { DotReactionsMap } from "../../../vite/dotReactionsModel";
 import type { ComposerContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { DotChatItem } from "./dot.logic";
 
-export const PIP_REACTIONS_CONTEXT_KIND = "pip-reactions";
+const PIP_REACTIONS_CONTEXT_KIND = "pip-reactions";
 const EXCERPT_CHARS = 160;
 const MAX_LISTED = 20;
 

@@ -3,14 +3,13 @@
 // imports: both the Vite plugin and the browser bundle this file.
 
 export const LATEST_REACTION_PREFIX = "@latest:";
-export const MAX_REACTION_ENTRIES = 200;
+const MAX_REACTION_ENTRIES = 200;
 const MAX_EMOJI_UTF16 = 16;
 const CLOCK_SKEW_FALLBACK_MS = 5_000;
 
 // Pi's message ids percent-encode their turn ids and run past 300 characters.
-export const EXPLICIT_MESSAGE_ID = /^[A-Za-z0-9_.:%-]{1,512}$/;
-export const REACTION_KEY =
-  /^(?:@latest:\d{1,16}(?:_\d{1,6})?|[A-Za-z0-9_.:%-]{1,512}(?:#\d{1,2})?)$/;
+const EXPLICIT_MESSAGE_ID = /^[A-Za-z0-9_.:%-]{1,512}$/;
+const REACTION_KEY = /^(?:@latest:\d{1,16}(?:_\d{1,6})?|[A-Za-z0-9_.:%-]{1,512}(?:#\d{1,2})?)$/;
 /** The most bubbles one message shows, its More fold included. */
 const MAX_BUBBLE = 99;
 
@@ -78,7 +77,7 @@ export function validateReactionEmoji(value: unknown): string | null {
   return trimmed;
 }
 
-export function parseReaction(key: string, value: unknown): DotMessageReaction | null {
+function parseReaction(key: string, value: unknown): DotMessageReaction | null {
   if (!REACTION_KEY.test(key) || !value || typeof value !== "object") return null;
   const input = value as Record<string, unknown>;
   const emoji = validateReactionEmoji(input.emoji);

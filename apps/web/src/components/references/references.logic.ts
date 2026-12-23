@@ -93,15 +93,3 @@ const NOT_ISSUE_PREFIXES = new Set([
   "MP",
   "IPV",
 ]);
-
-/** Distinct GitHub PRs a message links to, in order, for its one-line roll-up. */
-export function pullRequestsIn(text: string) {
-  const seen = new Map<string, { repo: string; number: number; url: string }>();
-  for (const match of text.matchAll(/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g)) {
-    const repo = match[1] ?? "";
-    const number = Number(match[2]);
-    const key = `${repo}#${number}`.toLowerCase();
-    if (!seen.has(key)) seen.set(key, { repo, number, url: match[0] });
-  }
-  return [...seen.values()];
-}

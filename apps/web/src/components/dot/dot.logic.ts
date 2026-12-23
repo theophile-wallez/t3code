@@ -128,7 +128,7 @@ export function dotMemoryPath(name: string) {
   return `~/.t3-dots/${dotSlug(name)}/memory.md`;
 }
 
-export const JOB_MARKER = "⏰ Job:";
+const JOB_MARKER = "⏰ Job:";
 
 export type DotAutonomy = "observer" | "helper" | "operator";
 
@@ -157,7 +157,7 @@ export const DOT_AUTONOMY: Record<
   },
 };
 
-export const AGENDA_HEADING = "## Agenda";
+const AGENDA_HEADING = "## Agenda";
 
 /** Where the dot keeps one file per thing it follows, next to its memory file. */
 export function dotTasksDir(memory: string) {
@@ -248,7 +248,7 @@ function reportBack(home: DotHome) {
   return `- Sessions report to you, not to me. End every prompt you send a session (\`t3_thread_launch\` or \`t3_thread_send\`) by asking it to message you with \`t3_thread_send\` (environmentId \`${home.environmentId}\`, threadId \`${home.threadId}\`) when it's done, blocked or needs a decision, and whenever it learns something important on the way: a few lines with links. Such a message starts a run here: check it, take the next step yourself, and tell me only what matters.`;
 }
 
-export const PIP_WATCH = "node ~/.t3-dots/bin/pip-watch.mjs";
+const PIP_WATCH = "node ~/.t3-dots/bin/pip-watch.mjs";
 
 /** The dot's cheapest trigger: checked without the model, it wakes the dot only when it fires. */
 const WATCHES = [
@@ -864,7 +864,7 @@ export function cadenceSchedule(cadence: DotCadence): ScheduledTaskUpsertSchedul
 }
 
 /** `2026-12-10T09:30:00+01:00`: the scheduler wants an explicit offset. */
-export function localIsoWithOffset(date: Date) {
+function localIsoWithOffset(date: Date) {
   const pad = (value: number) => String(Math.trunc(Math.abs(value))).padStart(2, "0");
   const offset = -date.getTimezoneOffset();
   const sign = offset >= 0 ? "+" : "-";

@@ -12,7 +12,7 @@ import type { DotTimelineItem } from "../dot/dotDrafts.logic";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { PullRequestVisualCard } from "./PullRequestVisualCard";
 import { ReferenceImageExpandContext, ReferenceThreadContext } from "./ReferenceCards";
-import { PullRequestBatchCard } from "./ReferenceSummary";
+import { PullRequestRollup } from "./ReferenceSummary";
 import { StandaloneLinkCards } from "./StandaloneLinkCard";
 import { parseStandaloneLinks } from "./standaloneLink.logic";
 import {
@@ -243,7 +243,7 @@ describe("Pull request visuals & Dot chat polish", () => {
     await using screen = await render(
       <SharedTooltipProvider>
         <ReferenceImageExpandContext value={onImageExpand}>
-          <PullRequestBatchCard text={text} repo="acme/app" />
+          <PullRequestRollup text={text} repo="acme/app" />
         </ReferenceImageExpandContext>
       </SharedTooltipProvider>,
     );

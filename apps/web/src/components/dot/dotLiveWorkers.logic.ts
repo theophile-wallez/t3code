@@ -248,7 +248,7 @@ export function resolveLiveWorkerState(candidate: LiveWorkerCandidate): LiveWork
   return null;
 }
 
-export function isDotWorkerCandidate(
+function isDotWorkerCandidate(
   candidate: LiveWorkerCandidate,
   context: DotLiveWorkersContext,
 ): boolean {
@@ -288,7 +288,7 @@ function parseTimestampMs(value: string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function compareLiveWorkers<T extends LiveWorkerCandidate>(
+function compareLiveWorkers<T extends LiveWorkerCandidate>(
   a: LiveWorker<T>,
   b: LiveWorker<T>,
 ): number {

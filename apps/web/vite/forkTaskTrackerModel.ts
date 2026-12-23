@@ -59,7 +59,7 @@ export interface TaskTrackerUpsertInput {
   readonly acknowledgedAt?: string | null | undefined;
 }
 
-export const TASK_TRACKER_STATES = new Set<TaskTrackerState>([
+const TASK_TRACKER_STATES = new Set<TaskTrackerState>([
   "running",
   "waiting",
   "blocked",
@@ -67,7 +67,7 @@ export const TASK_TRACKER_STATES = new Set<TaskTrackerState>([
   "error",
 ]);
 
-export const TASK_TRACKER_STEP_STATES = new Set<TaskTrackerStepState>([
+const TASK_TRACKER_STEP_STATES = new Set<TaskTrackerStepState>([
   "pending",
   "active",
   "done",
@@ -117,19 +117,19 @@ function parseIsoTimestamp(value: unknown, fallback: string): string {
   return trimmed;
 }
 
-export function normalizeTaskState(value: unknown): TaskTrackerState | null {
+function normalizeTaskState(value: unknown): TaskTrackerState | null {
   if (typeof value !== "string") return null;
   const lowered = value.trim().toLowerCase() as TaskTrackerState;
   return TASK_TRACKER_STATES.has(lowered) ? lowered : null;
 }
 
-export function normalizeStepState(value: unknown): TaskTrackerStepState | null {
+function normalizeStepState(value: unknown): TaskTrackerStepState | null {
   if (typeof value !== "string") return null;
   const lowered = value.trim().toLowerCase() as TaskTrackerStepState;
   return TASK_TRACKER_STEP_STATES.has(lowered) ? lowered : null;
 }
 
-export function sanitizeSteps(value: unknown): Array<TaskTrackerStep> {
+function sanitizeSteps(value: unknown): Array<TaskTrackerStep> {
   if (!Array.isArray(value)) return [];
   const out: Array<TaskTrackerStep> = [];
   for (const item of value) {
@@ -151,7 +151,7 @@ export function sanitizeSteps(value: unknown): Array<TaskTrackerStep> {
   return out;
 }
 
-export function sanitizeLinks(value: unknown): Array<TaskTrackerLink> {
+function sanitizeLinks(value: unknown): Array<TaskTrackerLink> {
   if (!Array.isArray(value)) return [];
   const out: Array<TaskTrackerLink> = [];
   const seen = new Set<string>();
@@ -169,10 +169,7 @@ export function sanitizeLinks(value: unknown): Array<TaskTrackerLink> {
   return out;
 }
 
-export function sanitizeHistory(
-  value: unknown,
-  fallbackIso: string,
-): Array<TaskTrackerHistoryEntry> {
+function sanitizeHistory(value: unknown, fallbackIso: string): Array<TaskTrackerHistoryEntry> {
   if (!Array.isArray(value)) return [];
   const out: Array<TaskTrackerHistoryEntry> = [];
   for (const item of value) {
@@ -192,7 +189,7 @@ export function sanitizeHistory(
   return out.slice(-MAX_HISTORY_ENTRIES);
 }
 
-export function clampProgress(value: unknown): number | null {
+function clampProgress(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   return Math.max(0, Math.min(100, Math.round(value)));
 }
@@ -484,7 +481,7 @@ export function stateLabel(state: TaskTrackerState): string {
   }
 }
 
-export function sortActiveTasks(tasks: ReadonlyArray<TrackedTask>): Array<TrackedTask> {
+function sortActiveTasks(tasks: ReadonlyArray<TrackedTask>): Array<TrackedTask> {
   return [...tasks].sort((left, right) => {
     const priorityDiff = STATE_PRIORITY[left.state] - STATE_PRIORITY[right.state];
     if (priorityDiff !== 0) return priorityDiff;

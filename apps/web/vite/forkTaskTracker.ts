@@ -35,7 +35,7 @@ export interface ForkTaskTrackerPluginOptions {
   readonly now?: () => string;
 }
 
-export function defaultTaskTrackerFilePath(): string {
+function defaultTaskTrackerFilePath(): string {
   const fromEnv = process.env.T3_TASK_TRACKER_PATH?.trim();
   if (fromEnv) return expandHome(fromEnv);
   return NodePath.join(NodeOS.homedir(), ".t3", "task-tracker.json");
@@ -64,7 +64,7 @@ export async function writeTaskTrackerStore(
   await NodeFSP.rename(temp, filePath);
 }
 
-export async function installTaskTrackerCli(targetPath = DEFAULT_CLI_PATH): Promise<void> {
+async function installTaskTrackerCli(targetPath = DEFAULT_CLI_PATH): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(targetPath), { recursive: true, mode: 0o700 });
   await NodeFSP.copyFile(CLI_SOURCE, targetPath);
   await NodeFSP.chmod(targetPath, 0o700);

@@ -54,8 +54,6 @@ export function PullRequestRollup(props: {
   );
 }
 
-export const PullRequestBatchCard = PullRequestRollup;
-
 function PullRequestBatchCardInner(props: {
   readonly text: string;
   readonly defaultRepo: string | null;

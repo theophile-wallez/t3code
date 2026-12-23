@@ -63,8 +63,8 @@ export interface PullRequestBatchPlan {
   readonly defaultOpen: boolean;
 }
 
-export const MIN_BATCH_PULL_REQUESTS = 3;
-export const AUTO_EXPAND_MAX_PULL_REQUESTS = 5;
+const MIN_BATCH_PULL_REQUESTS = 3;
+const AUTO_EXPAND_MAX_PULL_REQUESTS = 5;
 
 const LINK_OR_PR_URL =
   /!?\[[^\]\n]+\]\(((?:https?|t3-thread|t3-context):\/\/[^\s)]+)\)|(https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/?#][^\s<>().,!?:;'"]*)?)/g;

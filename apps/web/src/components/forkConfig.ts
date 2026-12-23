@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react";
 
 import type { ForkClientConfig } from "../../vite/forkConfig";
-import { forkPost } from "../forkFeatures/forkPost";
 
 // Fork-only: reads browser-safe fork configuration from the Vite dev server (`/__fork/config.json`),
 // cached in localStorage so the board and sidebar open with the right orgs and Linear team keys
@@ -11,7 +10,7 @@ const ENDPOINT = "/__fork/config.json";
 const STORAGE_KEY = "t3code:fork:config:v1";
 const REFRESH_MIN_GAP_MS = 30_000;
 
-export const DEFAULT_FORK_CLIENT_CONFIG: ForkClientConfig = {
+const DEFAULT_FORK_CLIENT_CONFIG: ForkClientConfig = {
   connectors: { configured: false },
   github: {
     orgs: [],
@@ -108,7 +107,7 @@ function emit(next: ForkConfigState) {
   for (const listener of listeners) listener();
 }
 
-export async function refreshForkConfig(force = false): Promise<void> {
+async function refreshForkConfig(force = false): Promise<void> {
   if (typeof window === "undefined" || typeof fetch !== "function") return;
   const now = Date.now();
   if (!force && inflight) return inflight;
@@ -131,20 +130,6 @@ export async function refreshForkConfig(force = false): Promise<void> {
     }
   })();
   return inflight;
-}
-
-export async function saveForkConfig(
-  patch: Partial<Pick<ForkClientConfig, "github" | "slack" | "linear" | "groupContext">>,
-): Promise<ForkClientConfig> {
-  const response = await forkPost(ENDPOINT, patch);
-  if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? `Failed to save fork config (${response.status})`);
-  }
-  const next = (await response.json()) as ForkClientConfig;
-  writeCachedConfig(next);
-  emit({ config: next, loaded: true });
-  return next;
 }
 
 function subscribe(listener: () => void) {

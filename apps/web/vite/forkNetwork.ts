@@ -127,7 +127,7 @@ async function detectDarwinNetwork(): Promise<DetectedNetwork> {
   return { connected, fingerprint };
 }
 
-export async function detectCurrentNetwork(options?: {
+async function detectCurrentNetwork(options?: {
   readonly force?: boolean;
 }): Promise<DetectedNetwork> {
   const now = Date.now();
@@ -143,7 +143,7 @@ export async function detectCurrentNetwork(options?: {
   return result;
 }
 
-export async function readStoredNetworkConfig(file = NETWORK_FILE): Promise<StoredNetworkConfig> {
+async function readStoredNetworkConfig(file = NETWORK_FILE): Promise<StoredNetworkConfig> {
   try {
     return sanitizeStoredNetworkConfig(JSON.parse(await NodeFSP.readFile(file, "utf8")));
   } catch {
@@ -151,7 +151,7 @@ export async function readStoredNetworkConfig(file = NETWORK_FILE): Promise<Stor
   }
 }
 
-export async function writeStoredNetworkConfig(
+async function writeStoredNetworkConfig(
   config: StoredNetworkConfig,
   file = NETWORK_FILE,
 ): Promise<void> {

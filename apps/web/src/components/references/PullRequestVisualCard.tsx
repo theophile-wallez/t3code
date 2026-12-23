@@ -94,7 +94,7 @@ export function usePhasePulseClassName(repo: string, number: number): string | n
  * Interactive lightbox dialog for a PR's visuals — renders the swipeable `ImageCompareSlider`
  * directly inside the modal when Before/After pairs exist, alongside a filmstrip for all visuals.
  */
-export function PullRequestMediaLightbox(props: {
+function PullRequestMediaLightbox(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly repo: string;

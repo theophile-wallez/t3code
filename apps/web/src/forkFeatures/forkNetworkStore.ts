@@ -181,7 +181,7 @@ export const useForkNetworkStore = create<ForkNetworkState>()(
 );
 
 /** Subscribes to `/__fork/network.json` on mount and (when polling) on focus, wake, online, and every 60s. */
-export function useForkNetwork(options?: { readonly enabled?: boolean; readonly poll?: boolean }) {
+function useForkNetwork(options?: { readonly enabled?: boolean; readonly poll?: boolean }) {
   const enabled = options?.enabled ?? true;
   const poll = options?.poll ?? false;
 
