@@ -216,6 +216,7 @@ describe("Pip's asks", () => {
       failed: false,
       trigger: { kind: "session", threadId: "worker" as never },
       steered: [],
+      earlier: [],
       reply: parseDotReply(text),
       response: { messageId: id, itemId: id as never, text },
       renders: [],

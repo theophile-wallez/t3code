@@ -36,6 +36,7 @@ const feedEntry = (runId: string, at: number): DotFeedEntry => ({
   failed: false,
   trigger: { kind: "job", title: "Live events", taskId: "job-1" },
   steered: [],
+  earlier: [],
   reply: { level: "quiet", headline: "calm", lead: "calm", body: "" },
   response: null,
   renders: [],

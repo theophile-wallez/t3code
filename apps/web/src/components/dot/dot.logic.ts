@@ -602,6 +602,16 @@ export interface DotResponse {
   readonly text: string;
 }
 
+/** A message the dot sent before the one its run ended with, which I'd miss otherwise. */
+export interface DotEarlierReply {
+  readonly messageId: string;
+  readonly at: number;
+  /** How many of my follow-ups in `steered` came before it. */
+  readonly afterSteered: number;
+  readonly reply: DotReply;
+  readonly response: DotResponse | null;
+}
+
 type DotSteered = {
   readonly messageId?: string;
   readonly at: number;
@@ -622,6 +632,8 @@ export interface DotFeedEntry {
   readonly trigger: DotTrigger;
   /** What I sent while it was already working: T3 adds those to the running run. */
   readonly steered: ReadonlyArray<DotSteered>;
+  /** Tagged or answering me, before the run's last reply: one run can talk to me several times. */
+  readonly earlier: ReadonlyArray<DotEarlierReply>;
   readonly reply: DotReply | null;
   readonly streaming?: boolean;
   readonly response: DotResponse | null;
@@ -659,12 +671,51 @@ function compareDotRunsOldestFirst(a: DotFeedRun, b: DotFeedRun): number {
   return a.requestedAt - b.requestedAt;
 }
 
-/** Chronological order for user messages within the same run: turn-item ordinal first, then timestamp. */
-function compareRunUserMessages(a: DotFeedMessage, b: DotFeedMessage): number {
+/** Chronological order for messages within the same run: turn-item ordinal first, then timestamp. */
+function compareRunMessages(a: DotFeedMessage, b: DotFeedMessage): number {
   if (a.ordinal !== undefined && b.ordinal !== undefined && a.ordinal !== b.ordinal) {
     return a.ordinal - b.ordinal;
   }
   return (a.at ?? 0) - (b.at ?? 0);
+}
+
+const REPLY_LINK = /\]\(t3-(?:reply|quote):/;
+
+/**
+ * What the dot said before its run's last reply that I must see: anything tagged `[ping]` or
+ * `[fyi]`, a reply or quote of one of my messages, and the first message after each one of mine
+ * that joined the run, which answers it.
+ */
+function earlierReplies(
+  replies: ReadonlyArray<DotFeedMessage>,
+  mine: ReadonlyArray<DotFeedMessage>,
+  position: ReadonlyMap<DotFeedMessage, number>,
+): Array<DotEarlierReply> {
+  const before = (a: DotFeedMessage, b: DotFeedMessage) =>
+    (compareRunMessages(a, b) || position.get(a)! - position.get(b)!) < 0;
+  const answers = new Set(
+    mine.flatMap((message) => replies.find((reply) => before(message, reply)) ?? []),
+  );
+  return replies.flatMap((message) => {
+    if (message.streaming) return [];
+    const reply = parseDotReply(message.text);
+    if (reply.level === "quiet") return [];
+    if (reply.level === "chat" && !answers.has(message) && !REPLY_LINK.test(message.text)) {
+      return [];
+    }
+    return [
+      {
+        messageId: message.id,
+        at: message.at ?? 0,
+        afterSteered: mine.filter((each) => before(each, message)).length,
+        reply,
+        response:
+          message.itemId === undefined
+            ? null
+            : { messageId: message.id, itemId: message.itemId, text: message.text },
+      },
+    ];
+  });
 }
 
 /** Chronological order for inline renders within the same run: turn-item ordinal first, then timestamp. */
@@ -697,7 +748,8 @@ export function buildDotFeed(input: {
   readonly taskTitles: ReadonlyMap<string, string>;
 }): Array<DotFeedEntry> {
   const byId = new Map(input.messages.map((message) => [message.id, message]));
-  const lastReply = new Map<string, DotFeedMessage>();
+  const position = new Map(input.messages.map((message, index) => [message, index]));
+  const repliesByRun = new Map<string, Array<DotFeedMessage>>();
   const userMessagesByRun = new Map<string, Array<DotFeedMessage>>();
   const rendersByRun = new Map<string, Array<DotFeedRender>>();
   for (const message of input.messages) {
@@ -707,7 +759,9 @@ export function buildDotFeed(input: {
       userMessagesByRun.set(message.runId, list);
     }
     if (message.role === "assistant" && message.runId !== null && message.text.trim()) {
-      lastReply.set(message.runId, message);
+      const list = repliesByRun.get(message.runId) ?? [];
+      list.push(message);
+      repliesByRun.set(message.runId, list);
     }
   }
   for (const render of input.renders ?? []) {
@@ -720,7 +774,7 @@ export function buildDotFeed(input: {
   const entries = sortedRuns.flatMap((run, index): Array<DotFeedEntry> => {
     // A steering restart overwrites `run.userMessageId` with the latest steered message;
     // the run's earliest user message (by turn-item ordinal, then timestamp) still records its origin.
-    const runUserMessages = (userMessagesByRun.get(run.id) ?? []).toSorted(compareRunUserMessages);
+    const runUserMessages = (userMessagesByRun.get(run.id) ?? []).toSorted(compareRunMessages);
     const promptCandidate = byId.get(run.userMessageId);
     // Promoting a queued/deferred-steer run moves its message onto the target run (`message.runId !== run.id`).
     const fallbackPrompt =
@@ -728,7 +782,8 @@ export function buildDotFeed(input: {
         ? promptCandidate
         : undefined;
     const prompt = runUserMessages[0] ?? fallbackPrompt;
-    const reply = lastReply.get(run.id);
+    const runReplies = repliesByRun.get(run.id) ?? [];
+    const reply = runReplies.at(-1);
     const working = WORKING_STATUSES.has(run.status);
     const runRenders: Array<DotFeedEntryRender> = (rendersByRun.get(run.id) ?? [])
       .toSorted(compareRunRenders)
@@ -738,11 +793,13 @@ export function buildDotFeed(input: {
       }));
     // The app's setup notes, jobs and sessions' reports can be steered into a busy run too; they aren't mine.
     const runSteered: Array<DotSteered> = [];
+    const mine: Array<DotFeedMessage> = [];
     for (const message of runUserMessages) {
       if (message.id === prompt?.id || isFromElsewhere(message)) continue;
       const text = askText(message.text);
       const attachments = message.attachments ?? [];
       if (!text && attachments.length === 0) continue;
+      mine.push(message);
       runSteered.push({
         messageId: message.id,
         at: message.at ?? 0,
@@ -786,6 +843,7 @@ export function buildDotFeed(input: {
         ack: dotRunAck(run.status),
         trigger,
         steered: runSteered,
+        earlier: earlierReplies(runReplies.slice(0, -1), mine, position),
         reply: parsed?.level === "chat" && !answersMe ? { ...parsed, level: "quiet" } : parsed,
         ...(reply?.streaming && !reply.commentary ? { streaming: true } : {}),
         response:
@@ -1238,28 +1296,51 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
         ...(entryAck ? { ack: entryAck } : {}),
       });
     }
-    entry.steered.forEach((message, index) => {
-      items.push({
-        kind: "you",
-        id: `${entry.runId}:steered:${index}`,
-        ...(message.messageId ? { messageId: message.messageId } : {}),
-        at: Math.max(message.at, entry.at),
-        text: message.text,
-        attachments: message.attachments,
-        ...(message.replyContext ? { replyContext: message.replyContext } : {}),
-        ...(entryAck ? { ack: entryAck } : {}),
-      });
-    });
-    const runFloorAt = Math.max(entry.at, ...entry.steered.map((message) => message.at));
     const source = sourceOf(entry.trigger);
     const session = entry.trigger.kind === "session" ? entry.trigger.threadId : null;
-    const renders = entry.renders;
     let attributedHeader = false;
     const takeHeader = () => {
       if (attributedHeader) return { source: null, session: null };
       attributedHeader = true;
       return { source, session };
     };
+    // My follow-ups and the dot's earlier messages in this run, in the order they were sent.
+    let midRunAt = entry.at;
+    for (let index = 0; index <= entry.steered.length; index += 1) {
+      for (const earlier of entry.earlier) {
+        if (earlier.afterSteered !== index) continue;
+        const { bubbles, more } = dotBubbles(earlier.reply);
+        if (bubbles.length === 0 && !more) continue;
+        midRunAt = Math.max(midRunAt, earlier.at);
+        const header = takeHeader();
+        items.push({
+          kind: "dot",
+          id: `${entry.runId}:dot:${earlier.messageId}`,
+          at: midRunAt,
+          level: earlier.reply.level,
+          bubbles,
+          more,
+          source: header.source,
+          session: header.session,
+          response: earlier.response,
+        });
+      }
+      const message = entry.steered[index];
+      if (!message) continue;
+      midRunAt = Math.max(midRunAt, message.at);
+      items.push({
+        kind: "you",
+        id: `${entry.runId}:steered:${index}`,
+        ...(message.messageId ? { messageId: message.messageId } : {}),
+        at: midRunAt,
+        text: message.text,
+        attachments: message.attachments,
+        ...(message.replyContext ? { replyContext: message.replyContext } : {}),
+        ...(entryAck ? { ack: entryAck } : {}),
+      });
+    }
+    const runFloorAt = midRunAt;
+    const renders = entry.renders;
     const streaming =
       entry.working && entry.streaming && entry.reply && visibleStreamingReply(entry.reply, asked);
     const showTextReply =

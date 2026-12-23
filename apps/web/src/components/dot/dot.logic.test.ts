@@ -1403,6 +1403,90 @@ describe("the chat", () => {
     ]);
   });
 
+  it("shows every reply a run sent me, not only the one it ended with", () => {
+    // Pip's thread, Dec 23 ~20:50: the ideas answered a follow-up, then a background job and a
+    // second follow-up joined the same run, which ended on "Noted".
+    const ordinal = <T extends object>(message: T, value: number) => ({
+      ...message,
+      ordinal: value,
+    });
+    const feed = buildDotFeed({
+      taskTitles: new Map([["job", "Heartbeat"]]),
+      runs: [run("beat", 1)],
+      messages: [
+        ordinal({ ...say("beat", "⏰ Job: Heartbeat"), scheduledTaskId: "job" }, 1),
+        ordinal(say("beat", "[quiet] Nothing new on the trains.", "assistant"), 2),
+        ordinal(
+          { ...say("beat", dotMidRunAsk("t'as des idées d'autres superfans ?")), id: "fans" },
+          3,
+        ),
+        ordinal(
+          {
+            ...say(
+              "beat",
+              "[fyi] 8 idées de superfans\n\nPierre, il review tout.\n\nCamille aussi.",
+              "assistant",
+            ),
+            id: "ideas",
+          },
+          4,
+        ),
+        ordinal(
+          {
+            ...say("beat", "Background job ci-watch completed."),
+            id: "notice",
+            creationSource: "server" as const,
+            createdBy: "system" as const,
+          },
+          5,
+        ),
+        ordinal({ ...say("beat", "Checking the job output.", "assistant"), id: "narration" }, 6),
+        ordinal({ ...say("beat", dotMidRunAsk("pas besoin de me le dire chef")), id: "chef" }, 7),
+        ordinal({ ...say("beat", "[fyi] Noted, chef 👍", "assistant"), id: "noted" }, 8),
+      ],
+    });
+    expect(
+      buildDotChat(feed, "Pip").map((item) => [
+        item.kind,
+        "text" in item ? item.text : "bubbles" in item ? item.bubbles : null,
+      ]),
+    ).toEqual([
+      ["you", "t'as des idées d'autres superfans ?"],
+      ["dot", ["8 idées de superfans", "Pierre, il review tout.", "Camille aussi."]],
+      ["you", "pas besoin de me le dire chef"],
+      ["dot", ["Noted, chef 👍"]],
+    ]);
+  });
+
+  it("shows an untagged answer to my follow-up, and keeps other untagged and quiet ones hidden", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map([["job", "Heartbeat"]]),
+      runs: [run("beat", 1)],
+      messages: [
+        { ...say("beat", "⏰ Job: Heartbeat"), scheduledTaskId: "job", ordinal: 1 },
+        { ...say("beat", "Looking at the PRs first.", "assistant"), id: "narration", ordinal: 2 },
+        { ...say("beat", "why pause?"), id: "ask", ordinal: 3 },
+        {
+          ...say("beat", "Its TTL ran out, so I paused it.", "assistant"),
+          id: "answer",
+          ordinal: 4,
+        },
+        { ...say("beat", "[quiet] Checked the trains.", "assistant"), id: "quiet", ordinal: 5 },
+        { ...say("beat", "[quiet] Nothing new.", "assistant"), id: "end", ordinal: 6 },
+      ],
+    });
+    expect(
+      buildDotChat(feed, "Pip").map((item) => [
+        item.kind,
+        "text" in item ? item.text : "bubbles" in item ? item.bubbles : null,
+      ]),
+    ).toEqual([
+      ["you", "why pause?"],
+      ["dot", ["Its TTL ran out, so I paused it."]],
+      ["dot", ["Nothing new."]],
+    ]);
+  });
+
   it("quotes the bubble I reply to, and reads it back for both dot and user replies", () => {
     const sent = withReply("Hitting Re-run\nshould start it.", "Done, thanks!");
     expect(sent).toBe("> Hitting Re-run should start it.\n\nDone, thanks!");
