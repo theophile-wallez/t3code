@@ -66,6 +66,8 @@ function canvasProps(patch: Partial<DotCanvasProps> = {}): DotCanvasProps {
     pipMood: "working",
     now: NOW,
     dayStart: 0,
+    pins: [],
+    onTogglePin: vi.fn(),
     tasks: [],
     branchParents: new Map(),
     renderMessages: () => null,
@@ -215,4 +217,25 @@ it("opens Pip's whole message on its question card and keeps the answers in reac
   await expect.element(screen.getByText("Idea number 10")).toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Yes" })).toBeVisible();
   await expect.element(screen.getByPlaceholder("Reply to Pip…")).toBeVisible();
+});
+
+it("opens a quick note on the node under the pointer with N and sends it to that thread", async () => {
+  const props = canvasProps();
+  await using screen = await mount(props);
+
+  await userEvent.hover(screen.getByRole("button", { name: "UM PR5 setting", exact: true }));
+  (screen.getByRole("application").element() as HTMLElement).focus();
+  await userEvent.keyboard("n");
+  const note = screen.getByPlaceholder("Note to this thread…");
+  await expect.element(note).toHaveFocus();
+  await expect.element(note).toHaveValue("");
+
+  await userEvent.type(note, "Use the Postgres setting{Enter}");
+  await vi.waitFor(() =>
+    expect(props.onSendToThread).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "worker" }),
+      "Use the Postgres setting",
+    ),
+  );
+  await expect.element(note).not.toBeInTheDocument();
 });

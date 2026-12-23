@@ -37,6 +37,7 @@ import { shortTitle, type CanvasNode } from "./dotCanvas.logic";
 import {
   askReferences,
   buildOverview,
+  MAX_PINS,
   overviewPullRequests,
   pipAsks,
   topicMessage,
@@ -206,6 +207,9 @@ function topicHistory(feed: ReadonlyArray<DotFeedEntry>, topic: OverviewTopic) {
   return entries.toReversed();
 }
 
+const PINS_KEY = "t3code:fork:pip:canvas-pins";
+const Pins = Schema.Array(Schema.String);
+const NO_PINS: ReadonlyArray<string> = [];
 const BRANCHES_KEY = "t3code:fork:pip:canvas-branches";
 const BranchParents = Schema.Record(Schema.String, Schema.String);
 const NO_BRANCHES: Readonly<Record<string, string>> = {};
@@ -239,6 +243,7 @@ function useOverview(dot: DotIdentity, feed: ReadonlyArray<DotFeedEntry> | null)
   const shells = useQuietThreadShells();
   const forms = usePipQuestionForms(dot);
   const [dismissedList, setDismissed] = useLocalStorage(DISMISSED_KEY, NO_DISMISSED, Dismissed);
+  const [pins, setPins] = useLocalStorage(PINS_KEY, NO_PINS, Pins);
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const dayStart = new Date(now).setHours(0, 0, 0, 0);
   const overview = buildOverview({
@@ -252,9 +257,16 @@ function useOverview(dot: DotIdentity, feed: ReadonlyArray<DotFeedEntry> | null)
     pipName: dot.name,
     pipThreadId: dot.threadId,
     dayStart,
+    pins,
   });
   const dismiss = (ask: OverviewAsk) => setDismissed((list) => [...list, ask.id].slice(-200));
-  return { overview, shells, now, dayStart, dismiss };
+  const togglePin = (threadId: string) =>
+    setPins((list) => {
+      // Threads that left the app no longer hold a pin.
+      const kept = list.filter((id) => id !== threadId && shells.some((shell) => shell.id === id));
+      return list.includes(threadId) ? kept : [...kept, threadId].slice(-MAX_PINS);
+    });
+  return { overview, shells, now, dayStart, dismiss, pins, togglePin };
 }
 
 /** The last messages of a thread, for its focused card. */
@@ -315,7 +327,7 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
   });
   const feed = useDotFeed(dot, state.jobs);
   const { mood } = useDotMood(state);
-  const { overview, shells, now, dayStart, dismiss } = useOverview(dot, feed);
+  const { overview, shells, now, dayStart, dismiss, pins, togglePin } = useOverview(dot, feed);
   const { tasks } = useLiveTaskTracker(true);
   const [branchList, setBranchList] = useLocalStorage(BRANCHES_KEY, NO_BRANCHES, BranchParents);
   const projects = useProjects();
@@ -486,6 +498,8 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
         dayStart={dayStart}
         tasks={tasks}
         branchParents={new Map(Object.entries(branchList))}
+        pins={pins}
+        onTogglePin={(thread) => togglePin(thread.id)}
         renderMessages={(node) => {
           if (node.kind === "thread") {
             const ref = refOf(node.thread.id);

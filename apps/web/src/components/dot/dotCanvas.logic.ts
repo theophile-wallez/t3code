@@ -77,6 +77,9 @@ export interface CanvasLayout {
 const PIP_NODE_ID = "pip";
 const TOPIC_RADIUS = 240;
 const WRAPPED_RADIUS = 170;
+/** The Today cluster sits closer to Pip than any topic. */
+const TODAY_RADIUS = 140;
+const TODAY_RING = 290;
 const FIRST_RING = 400;
 const RING_STEP = 175;
 const MAX_FIRST_RING = 2400;
@@ -249,7 +252,9 @@ export function layoutCanvas(input: {
 
   const plans = topics
     .map((topic) => {
-      const expanded = input.expanded.has(topic.key);
+      // Pinned threads all show, in the order I pinned them.
+      const today = topic.kind === "today";
+      const expanded = today || input.expanded.has(topic.key);
       const roots = topic.roots.filter((root) => !moved.has(root.thread.id));
       const open = roots.filter((root) => root.state !== "done");
       const done = roots.filter((root) => root.state === "done");
@@ -266,7 +271,7 @@ export function layoutCanvas(input: {
         ...(expanded ? roots : open).map((root) => branchOf(root, extraChildren)),
       ];
       if (!expanded && done.length > 0) branches.push(fold(`fold:${topic.key}`, done.length, true));
-      branches.splice(0, branches.length, ...centreOut(branches));
+      if (!today) branches.splice(0, branches.length, ...centreOut(branches));
       const leaves = Math.max(
         1,
         branches.reduce((sum, branch) => sum + branch.leaves, 0),
@@ -276,7 +281,12 @@ export function layoutCanvas(input: {
     .filter((plan) => plan.wrapped || plan.branches.length > 0 || plan.topic.kind === "pip");
 
   // Stable order around Pip by key, each topic's share of the circle by how much it holds.
-  const ordered = plans.toSorted((a, b) => hash(a.topic.key) - hash(b.topic.key));
+  // Today keeps the top, straight above Pip, wherever the rest goes.
+  const ordered = plans.toSorted(
+    (a, b) =>
+      Number(b.topic.kind === "today") - Number(a.topic.kind === "today") ||
+      hash(a.topic.key) - hash(b.topic.key),
+  );
   const weightOf = (plan: (typeof plans)[number]) => (plan.wrapped ? 0.9 : 1.4 + plan.leaves * 0.8);
   const total = ordered.reduce((sum, plan) => sum + weightOf(plan), 0) + (showWrapped ? 0 : 1.2);
   const first = ordered[0];
@@ -287,7 +297,8 @@ export function layoutCanvas(input: {
     const angle = cursor + share / 2;
     cursor += share;
     const { topic } = plan;
-    const radius = plan.wrapped ? WRAPPED_RADIUS : TOPIC_RADIUS;
+    const today = topic.kind === "today";
+    const radius = plan.wrapped ? WRAPPED_RADIUS : today ? TODAY_RADIUS : TOPIC_RADIUS;
     const topicId = topicNodeId(topic.key);
     const tx = Math.cos(angle) * radius;
     const ty = Math.sin(angle) * radius;
@@ -326,7 +337,7 @@ export function layoutCanvas(input: {
     const step = Math.min(usable / plan.leaves, room / FIRST_RING);
     const firstRing = own
       ? TOPIC_RADIUS
-      : Math.min(MAX_FIRST_RING, Math.max(FIRST_RING, room / step));
+      : Math.min(MAX_FIRST_RING, Math.max(today ? TODAY_RING : FIRST_RING, room / step));
     let leafCursor = angle - (step * plan.leaves) / 2;
 
     const place = (

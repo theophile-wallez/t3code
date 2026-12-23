@@ -126,7 +126,8 @@ export interface OverviewAsk {
   readonly prNumbers: ReadonlyArray<number>;
 }
 
-export type OverviewTopicKind = "group" | "pip" | "loose";
+/** `today` holds what I pinned to keep near Pip, wherever its group is. */
+export type OverviewTopicKind = "group" | "pip" | "loose" | "today";
 
 export interface OverviewTopic {
   readonly key: string;
@@ -156,6 +157,9 @@ export interface Overview {
 }
 
 export const PIP_TOPIC_KEY = "pip";
+export const TODAY_TOPIC_KEY = "__today";
+/** How many threads I can pin near Pip at once. */
+export const MAX_PINS = 5;
 const LOOSE_TOPIC_KEY = "loose";
 /** Done children each node still shows before folding the rest into a count. */
 const DONE_CHILDREN_SHOWN = 2;
@@ -207,6 +211,8 @@ export function buildOverview(input: {
   readonly pipName: string;
   readonly pipThreadId: string;
   readonly dayStart: number;
+  /** Threads I pinned, in pin order: they leave their topic for a Today cluster. */
+  readonly pins?: ReadonlyArray<string>;
 }): Overview {
   const pipPrefix = `${input.pipName} ·`;
   const ownGroup = `${input.pipName.toLowerCase()}'s `;
@@ -236,10 +242,13 @@ export function buildOverview(input: {
     if (thread.settled && (thread.settledAt ?? thread.activityAt) < input.dayStart) continue;
     byId.set(thread.id, thread);
   }
+  const pins = (input.pins ?? []).filter((id) => byId.has(id)).slice(0, MAX_PINS);
+  const pinned = new Set(pins);
   const childrenOf = new Map<string, Array<OverviewThread>>();
   const roots: Array<OverviewThread> = [];
   for (const thread of byId.values()) {
-    if (thread.parentThreadId !== null && byId.has(thread.parentThreadId)) {
+    if (pinned.has(thread.id)) roots.push(thread);
+    else if (thread.parentThreadId !== null && byId.has(thread.parentThreadId)) {
       const list = childrenOf.get(thread.parentThreadId) ?? [];
       list.push(thread);
       childrenOf.set(thread.parentThreadId, list);
@@ -261,7 +270,8 @@ export function buildOverview(input: {
     };
   };
 
-  const topicKeyOf = (thread: OverviewThread) => thread.group?.id ?? LOOSE_TOPIC_KEY;
+  const topicKeyOf = (thread: OverviewThread) =>
+    pinned.has(thread.id) ? TODAY_TOPIC_KEY : (thread.group?.id ?? LOOSE_TOPIC_KEY);
 
   // A group of Pip's own ("Pip's work") is its to-do list: only what needs me shows.
   const needsMe = (node: OverviewNode): OverviewNode | null => {
@@ -277,8 +287,13 @@ export function buildOverview(input: {
   for (const thread of roots) {
     const key = topicKeyOf(thread);
     const bucket = buckets.get(key) ?? {
-      name: key === LOOSE_TOPIC_KEY ? "Loose threads" : thread.group!.name,
-      kind: key === LOOSE_TOPIC_KEY ? "loose" : "group",
+      name:
+        key === TODAY_TOPIC_KEY
+          ? "Today"
+          : key === LOOSE_TOPIC_KEY
+            ? "Loose threads"
+            : thread.group!.name,
+      kind: key === TODAY_TOPIC_KEY ? "today" : key === LOOSE_TOPIC_KEY ? "loose" : "group",
       nodes: [],
     };
     bucket.own = bucket.kind === "group" && bucket.name.toLowerCase().startsWith(ownGroup);
@@ -344,7 +359,11 @@ export function buildOverview(input: {
       key,
       name: bucket.name,
       kind: bucket.kind,
-      roots: bucket.nodes.toSorted(compareNodes),
+      // Pins keep the order I pinned them in.
+      roots:
+        bucket.kind === "today"
+          ? bucket.nodes.toSorted((a, b) => pins.indexOf(a.thread.id) - pins.indexOf(b.thread.id))
+          : bucket.nodes.toSorted(compareNodes),
       counts,
       asks,
       lastActivityAt,
@@ -352,6 +371,7 @@ export function buildOverview(input: {
       wrapped:
         asks.length === 0 &&
         bucket.kind !== "pip" &&
+        bucket.kind !== "today" &&
         bucket.nodes.every((node) => node.state === "done"),
     });
   }

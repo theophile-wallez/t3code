@@ -5,9 +5,11 @@ import {
   ChevronDownIcon,
   ExternalLinkIcon,
   GitBranchPlusIcon,
+  MicIcon,
   MaximizeIcon,
   MinusIcon,
   PlusIcon,
+  StickyNoteIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -28,7 +30,7 @@ import type { TrackedTask } from "../../../vite/forkTaskTrackerModel";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { DotAvatar } from "./DotAvatar";
-import { ElapsedRing, LensBar } from "./DotCanvasTools";
+import { ElapsedRing, LensBar, PinButton, startDictation } from "./DotCanvasTools";
 import type { DotMood } from "./dot.logic";
 import {
   TIER_1_ZOOM,
@@ -54,6 +56,7 @@ import {
   type RecentEvent,
 } from "./dotCanvas.logic";
 import {
+  MAX_PINS,
   PULL_REQUEST_STEPS,
   pullRequestProgress,
   type Overview,
@@ -100,6 +103,9 @@ export interface DotCanvasProps {
   readonly initialZoom?: number | undefined;
   /** Local midnight, where "today" starts. */
   readonly dayStart: number;
+  /** Threads pinned near Pip, in pin order. */
+  readonly pins: ReadonlyArray<string>;
+  readonly onTogglePin: (thread: OverviewThread) => void;
 }
 
 interface Camera {
@@ -390,6 +396,7 @@ function CardComposer(props: {
   /** Escape: the composer swallows keys, so it closes what it belongs to itself. */
   readonly onCancel: () => void;
   readonly autoFocus?: boolean;
+  readonly inputId?: string;
 }) {
   const [busy, setBusy] = useState(false);
   const send = async () => {
@@ -406,6 +413,7 @@ function CardComposer(props: {
         size="sm"
         rows={1}
         value={props.value}
+        id={props.inputId}
         autoFocus={props.autoFocus}
         placeholder={props.placeholder}
         aria-label={props.placeholder}
@@ -710,6 +718,16 @@ function CanvasNodeView(props: {
   );
 }
 
+/** A quick note to a node, typed or dictated while N is held. */
+interface NoteState {
+  readonly nodeId: string;
+  readonly listening: boolean;
+  readonly voiceFailed: boolean;
+}
+
+/** Holding N this long over a node starts dictation; a tap just opens the note. */
+const NOTE_HOLD_MS = 350;
+
 interface BranchDraft {
   readonly sourceId: string;
   /** Where the new branch grows, in world units like the nodes. */
@@ -745,6 +763,14 @@ export function DotCanvas(props: DotCanvasProps) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [branchDraft, setBranch] = useState<BranchDraft | null>(null);
   const placed = useRef(false);
+  /** The node under the pointer right now, before the hover delay shows its card. */
+  const pointerOver = useRef<string | null>(null);
+  const [note, setNote] = useState<NoteState | null>(null);
+  const noteKey = useRef<{ held: boolean; timer: number | null; stop: (() => void) | null }>({
+    held: false,
+    timer: null,
+    stop: null,
+  });
   const labelScene = useRef<LabelScene | null>(null);
 
   // A node that left the layout (settled, folded, archived elsewhere) takes its focus and branch with it.
@@ -989,6 +1015,7 @@ export function DotCanvas(props: DotCanvasProps) {
   });
 
   const hoverOn = (id: string) => {
+    pointerOver.current = id;
     if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
     // Sweeping across a dense canvas shouldn't pop a card per glyph; once one is open, the next is instant.
     if (hoveredId !== null) {
@@ -1001,6 +1028,7 @@ export function DotCanvas(props: DotCanvasProps) {
     }, HOVER_DELAY_MS);
   };
   const hoverOff = (id: string) => {
+    if (pointerOver.current === id) pointerOver.current = null;
     if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
     hoverTimer.current = null;
     setHoveredId((current) => (current === id ? null : current));
@@ -1099,10 +1127,75 @@ export function DotCanvas(props: DotCanvasProps) {
     } else if (event.key === "b" && focused && focused.kind !== "ask" && focused.kind !== "fold") {
       event.preventDefault();
       startBranch(focused);
+    } else if (event.key === "n" && !event.repeat) {
+      const id = pointerOver.current ?? focused?.id ?? null;
+      const node = id ? layout.byId.get(id) : undefined;
+      if (!node || node.kind === "fold") return;
+      event.preventDefault();
+      openNote(node);
     } else if (event.key === "+" || event.key === "=") zoomBy(1.25);
     else if (event.key === "-") zoomBy(0.8);
     else if (event.key === "0") fit(true);
   };
+
+  const noteInputId = (nodeId: string) => `canvas-note-${nodeId}`;
+  const stopListening = () => {
+    const key = noteKey.current;
+    key.held = false;
+    if (key.timer !== null) window.clearTimeout(key.timer);
+    key.timer = null;
+    key.stop?.();
+    key.stop = null;
+  };
+  const openNote = (node: CanvasNode) => {
+    stopListening();
+    setNote({ nodeId: node.id, listening: false, voiceFailed: false });
+    const key = noteKey.current;
+    key.held = true;
+    key.timer = window.setTimeout(() => {
+      key.timer = null;
+      if (!key.held) return;
+      const before = draftOf(`note:${node.id}`);
+      const stop = startDictation({
+        onText: (text) => setDraft(`note:${node.id}`, before ? `${before} ${text}` : text),
+        onDone: (failed) =>
+          setNote((current) =>
+            current?.nodeId === node.id
+              ? { ...current, listening: false, voiceFailed: failed }
+              : current,
+          ),
+      });
+      key.stop = stop;
+      setNote((current) =>
+        current?.nodeId === node.id
+          ? { ...current, listening: stop !== null, voiceFailed: stop === null }
+          : current,
+      );
+    }, NOTE_HOLD_MS);
+  };
+  const onKeyUp = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "n" || !noteKey.current.held) return;
+    stopListening();
+    // Focused only now, so the held key's repeats never type into it.
+    if (note) document.getElementById(noteInputId(note.nodeId))?.focus();
+  };
+  const closeNote = () => {
+    stopListening();
+    setNote(null);
+  };
+  const sendNote = async (node: CanvasNode, text: string) => {
+    const sent =
+      node.kind === "thread"
+        ? await props.onSendToThread(node.thread, text)
+        : node.kind === "topic"
+          ? await props.onSendToPip(node.topic, text)
+          : node.kind === "ask"
+            ? await props.onAnswer(node.ask, text)
+            : await props.onSendToPip(null, text);
+    if (sent) closeNote();
+    return sent;
+  };
+  const noteNode = note ? (layout.byId.get(note.nodeId) ?? null) : null;
 
   const draftOf = (id: string) => drafts.get(id) ?? "";
   const setDraft = (id: string, value: string) =>
@@ -1231,6 +1324,11 @@ export function DotCanvas(props: DotCanvasProps) {
                 Settle
               </Button>
             ) : null}
+            <PinButton
+              pinned={props.pins.includes(thread.id)}
+              full={props.pins.length >= MAX_PINS}
+              onToggle={() => props.onTogglePin(thread)}
+            />
             <span className="ms-auto">{branchButton}</span>
           </div>
           <CardComposer
@@ -1335,6 +1433,7 @@ export function DotCanvas(props: DotCanvasProps) {
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
       onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
       onDoubleClick={(event) => {
         if (
           (event.target as HTMLElement).closest(
@@ -1434,6 +1533,59 @@ export function DotCanvas(props: DotCanvasProps) {
             {node.id === activeFocusId ? focusedBody(node) : null}
           </CanvasNodeView>
         ))}
+        {note && noteNode ? (
+          <div
+            data-canvas-chrome
+            className="absolute top-0 left-0 z-40"
+            style={
+              {
+                "--x": noteNode.x,
+                "--y": noteNode.y,
+                translate: "calc(var(--x) * var(--k) * 1px) calc(var(--y) * var(--k) * 1px)",
+              } as CSSProperties
+            }
+          >
+            <div className="pointer-events-auto absolute top-3 left-3 w-72 origin-top-left transition-[opacity,scale] duration-200 ease-out starting:scale-95 starting:opacity-0 motion-reduce:transition-opacity motion-reduce:starting:scale-100">
+              <div className="flex flex-col gap-2 rounded-xl border bg-popover/95 p-2.5 shadow-lg/5 backdrop-blur-sm">
+                <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                  {note.listening ? (
+                    <MicIcon className="size-3.5 text-destructive motion-safe:animate-pulse" />
+                  ) : (
+                    <StickyNoteIcon className="size-3.5" />
+                  )}
+                  <span className="min-w-0 truncate">
+                    {note.listening
+                      ? "Listening… let go of N to stop"
+                      : note.voiceFailed
+                        ? "Voice isn't available here: type instead"
+                        : `Note to ${shortTitle(nodeTitle(noteNode, props.pipName), 30)} · hold N to talk`}
+                  </span>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label="Close note"
+                    className="ms-auto"
+                    onClick={closeNote}
+                  >
+                    <XIcon />
+                  </Button>
+                </div>
+                <CardComposer
+                  inputId={noteInputId(noteNode.id)}
+                  placeholder={
+                    noteNode.kind === "thread"
+                      ? "Note to this thread…"
+                      : `Note to ${props.pipName}…`
+                  }
+                  value={draftOf(`note:${noteNode.id}`)}
+                  onChange={(value) => setDraft(`note:${noteNode.id}`, value)}
+                  onSend={(text) => sendNote(noteNode, text)}
+                  onCancel={closeNote}
+                />
+              </div>
+            </div>
+          </div>
+        ) : null}
         {branch && branchSource ? (
           <div
             data-canvas-chrome

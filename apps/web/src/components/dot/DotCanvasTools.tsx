@@ -1,10 +1,14 @@
 // oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
 import type { DotLoad, HeavyJobKind } from "../../../vite/forkDotLoad";
+import { PinIcon, PinOffIcon } from "lucide-react";
+
 import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useDevServerJson } from "../sidebar/useSlackPullRequestPosts";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import type { CanvasLens } from "./dotCanvas.logic";
+import { MAX_PINS } from "./dotOverview.logic";
 
 // Fork-only: the tools around Pip's canvas, kept apart from the canvas itself.
 
@@ -149,4 +153,89 @@ export function HeavyJobsBadge() {
       </span>
     </SharedTooltipTrigger>
   );
+}
+
+/** Pins a thread near Pip, in the Today cluster that keeps the top whatever the layout does. */
+export function PinButton(props: {
+  readonly pinned: boolean;
+  readonly full: boolean;
+  readonly onToggle: () => void;
+}) {
+  const blocked = !props.pinned && props.full;
+  const button = (
+    <Button
+      size="xs"
+      variant="ghost"
+      aria-pressed={props.pinned}
+      disabled={blocked}
+      onClick={props.onToggle}
+    >
+      {props.pinned ? <PinOffIcon /> : <PinIcon />}
+      {props.pinned ? "Unpin" : "Pin to today"}
+    </Button>
+  );
+  return blocked ? (
+    <SharedTooltipTrigger
+      label={`${MAX_PINS} threads are pinned: unpin one first`}
+      render={<span className="flex" />}
+    >
+      {button}
+    </SharedTooltipTrigger>
+  ) : (
+    button
+  );
+}
+
+interface SpeechResultEvent {
+  readonly results: ArrayLike<ArrayLike<{ readonly transcript: string }>>;
+}
+
+interface SpeechRecognizer {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechResultEvent) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+
+/** The browser's speech recognition, when it has one (Chrome and Safari do, prefixed). */
+function speechRecognizer(): (new () => SpeechRecognizer) | null {
+  const scope = window as unknown as Record<string, (new () => SpeechRecognizer) | undefined>;
+  return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
+}
+
+/**
+ * Dictates into a note while a key is held: `onText` gets the whole transcript so far, `onDone`
+ * fires once it stops, with `failed` when the browser couldn't listen (no recognizer, no network,
+ * no microphone). Returns the stop function, or `null` when there is nothing to listen with.
+ */
+export function startDictation(handlers: {
+  readonly onText: (text: string) => void;
+  readonly onDone: (failed: boolean) => void;
+}): (() => void) | null {
+  const Recognizer = speechRecognizer();
+  if (!Recognizer) return null;
+  const recognizer = new Recognizer();
+  recognizer.continuous = true;
+  recognizer.interimResults = true;
+  recognizer.lang = navigator.language;
+  let failed = false;
+  recognizer.onresult = (event) => {
+    let text = "";
+    for (const result of Array.from(event.results)) text += result[0]?.transcript ?? "";
+    handlers.onText(text.trim());
+  };
+  recognizer.onerror = () => {
+    failed = true;
+  };
+  recognizer.onend = () => handlers.onDone(failed);
+  try {
+    recognizer.start();
+  } catch {
+    return null;
+  }
+  return () => recognizer.stop();
 }

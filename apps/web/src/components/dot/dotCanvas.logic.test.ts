@@ -49,6 +49,7 @@ function layoutOf(
     readonly asks?: ReadonlyArray<OverviewAsk>;
     readonly expanded?: ReadonlyArray<string>;
     readonly branchParents?: ReadonlyMap<string, string>;
+    readonly pins?: ReadonlyArray<string>;
   } = {},
 ) {
   const overview = buildOverview({
@@ -57,6 +58,7 @@ function layoutOf(
     pipName: "Pip",
     pipThreadId: "pip-home",
     dayStart: DAY,
+    pins: options.pins ?? [],
   });
   return layoutCanvas({
     overview,
@@ -278,5 +280,45 @@ describe("lensFocus", () => {
     expect(lensFocus(layout, "running", context).count).toBe(1);
     expect(lensFocus(layout, "today", context).lit.has("thread:old")).toBe(false);
     expect(lensFocus(layout, "waiting", context).count).toBe(0);
+  });
+});
+
+describe("pins", () => {
+  it("moves pinned threads into a Today cluster above Pip, in pin order, children and all", () => {
+    const threads = [
+      ...["a", "b", "c", "d"].map((key) =>
+        thread(`root-${key}`, { group: group(key), running: true, runningSince: DAY }),
+      ),
+      thread("worker", { group: group("a"), parentThreadId: "root-a", completedAt: DAY + 1 }),
+      thread("helper", { group: group("a"), parentThreadId: "worker", running: true }),
+      thread("finished", { group: group("b"), settled: true, settledAt: DAY + 2 }),
+    ];
+    const pinned = ["finished", "worker"];
+    const layout = layoutOf(threads, { pins: pinned });
+    const today = layout.byId.get("topic:__today")!;
+    expect(today.angle).toBeCloseTo(-Math.PI / 2);
+    expect(Math.hypot(today.x, today.y)).toBeLessThan(200);
+
+    const parentOf = (id: string) => {
+      const node = layout.byId.get(`thread:${id}`);
+      return node && "parentId" in node ? node.parentId : null;
+    };
+    // A finished thread I pinned still shows; the pinned worker brings its own worker along.
+    expect([parentOf("finished"), parentOf("worker"), parentOf("helper")]).toEqual([
+      "topic:__today",
+      "topic:__today",
+      "thread:worker",
+    ]);
+    const order = (ids: ReadonlyArray<string>) =>
+      ids
+        .map((id) => layout.byId.get(`thread:${id}`)!)
+        .toSorted((x, y) => x.angle - y.angle)
+        .map((node) => node.id);
+    expect(order(pinned)).toEqual(["thread:finished", "thread:worker"]);
+    expect(order(["worker", "finished"])).toEqual(order(pinned));
+    // Unpinned, the same layout puts the worker back under its parent.
+    expect(layoutOf(threads).byId.get("thread:worker")).toMatchObject({
+      parentId: "thread:root-a",
+    });
   });
 });
