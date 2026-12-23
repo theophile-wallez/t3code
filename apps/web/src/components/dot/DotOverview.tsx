@@ -17,14 +17,16 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { newMessageId, newThreadId } from "../../lib/utils";
-import { useQuietThreadProjection, useQuietThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadProjection, useQuietThreadShells } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useLiveTaskTracker } from "../sidebar/taskTrackerClient";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { DotAvatar } from "./DotAvatar";
 import { CanvasMessages, DotCanvas, type CanvasMessage } from "./DotCanvas";
@@ -35,6 +37,7 @@ import {
   askReferences,
   asksForShip,
   buildOverview,
+  openAsks,
   overviewPullRequests,
   topicMessage,
   topicMessageText,
@@ -80,7 +83,7 @@ function CountedViewToggle(props: {
   readonly dot: DotIdentity;
   readonly feed: ReadonlyArray<DotFeedEntry> | null;
 }) {
-  return <DotViewToggle count={useOverview(props.dot, props.feed).overview.moves.length} />;
+  return <DotViewToggle count={useOverview(props.dot, props.feed).overview.waiting} />;
 }
 
 /** The Chat / Overview switch in Pip's header. */
@@ -153,27 +156,29 @@ function overviewThread(shell: EnvironmentThreadShell, now: number): OverviewThr
   };
 }
 
-/** Pip's replies that end on a question or ping I have not answered by citing them. */
+/** Pip's replies that end on a question or ping and that nothing has resolved since. */
 function pipAsks(
   feed: ReadonlyArray<DotFeedEntry>,
   dismissed: ReadonlySet<string>,
   now: number,
 ): Array<OverviewAsk> {
-  const answered = new Set<string>();
-  for (const entry of feed) {
-    const replies = [
-      entry.trigger.kind === "you" ? entry.trigger.replyContext : undefined,
-      ...entry.steered.map((steer) => steer.replyContext),
-    ];
-    for (const reply of replies) if (reply) answered.add(reply.messageId);
-  }
+  const mine: Array<number> = [];
+  const replies: Array<{
+    id: string;
+    at: number;
+    threadIds: Array<string>;
+    prNumbers: Array<number>;
+  }> = [];
   const asks: Array<OverviewAsk> = [];
   for (const entry of feed) {
+    if (entry.trigger.kind === "you") mine.push(entry.at);
+    for (const steer of entry.steered) mine.push(steer.at);
     if (!entry.reply || !entry.response || entry.working || entry.reply.level === "quiet") continue;
     const at = entry.completedAt ?? entry.at;
-    if (now - at > ASK_WINDOW_MS) continue;
     const id = entry.response.messageId;
-    if (answered.has(id) || dismissed.has(id)) continue;
+    const refs = askReferences(entry.reply.body);
+    replies.push({ id, at, ...refs });
+    if (now - at > ASK_WINDOW_MS || dismissed.has(id)) continue;
     const ship = asksForShip(entry.reply.body);
     const question = ship ? null : trailingQuestion(entry.reply.body);
     if (entry.reply.level !== "ping" && question === null && !ship) continue;
@@ -184,10 +189,10 @@ function pipAsks(
       at,
       level: entry.reply.level === "ping" ? "ping" : "question",
       answers: ship ? "ship" : "yesNo",
-      ...askReferences(entry.reply.body),
+      ...refs,
     });
   }
-  return asks;
+  return openAsks(asks, { mine, replies });
 }
 
 export interface TopicHistoryEntry {
@@ -330,6 +335,7 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
   const { overview, shells, now, dismiss } = useOverview(dot, feed);
   const { tasks } = useLiveTaskTracker(true);
   const [branchList, setBranchList] = useLocalStorage(BRANCHES_KEY, NO_BRANCHES, BranchParents);
+  const projects = useProjects();
   const shellsById = new Map(shells.map((shell) => [shell.id as string, shell]));
   const refOf = (threadId: string) => {
     const shell = shellsById.get(threadId);
@@ -350,7 +356,7 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
     return result._tag === "Success";
   };
 
-  /** A new thread off a node: same project, model and workspace as its source, in its group. */
+  /** A new thread off a node: same project and model as its source, in its group. */
   const branchOff = async (source: CanvasNode, text: string): Promise<string | null> => {
     const sourceThreadId =
       source.kind === "thread"
@@ -361,6 +367,33 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
     const shell = shellsById.get(sourceThreadId) ?? shellsById.get(dot.threadId);
     if (!shell) return null;
     const firstLine = text.split("\n")[0]!.trim() || text.trim();
+    // A branch of a thread or topic is new work: its own worktree off the source's branch, so two
+    // agents never write to one checkout. A new topic from Pip starts in Pip's project root.
+    let prepareWorktree: { projectCwd: string; baseBranch?: string } | null = null;
+    if (source.kind !== "pip") {
+      const project = projects.find(
+        (each) => each.environmentId === shell.environmentId && each.id === shell.projectId,
+      );
+      if (!project) return null;
+      const approval = await ensureWorktreeLayoutApproved({
+        environmentId: shell.environmentId,
+        projectId: shell.projectId,
+        projectTitle: project.title,
+      });
+      if (approval.status === "cancelled") return null;
+      if (approval.status === "blocked") {
+        toastManager.add({
+          type: "error",
+          title: "Could not start the branch",
+          description: approval.message,
+        });
+        return null;
+      }
+      prepareWorktree = {
+        projectCwd: project.workspaceRoot,
+        ...(shell.branch ? { baseBranch: shell.branch } : {}),
+      };
+    }
     const group =
       source.kind === "pip"
         ? {
@@ -403,11 +436,12 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
             modelSelection: shell.modelSelection,
             runtimeMode: shell.runtimeMode,
             interactionMode: shell.interactionMode,
-            branch: shell.branch,
-            worktreePath: shell.worktreePath,
+            branch: prepareWorktree ? null : shell.branch,
+            worktreePath: prepareWorktree ? null : shell.worktreePath,
             createdAt,
             ...(group ? { group } : {}),
           },
+          ...(prepareWorktree ? { prepareWorktree, runSetupScript: true } : {}),
         },
         createdAt,
       },
@@ -439,7 +473,7 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <DotViewToggle count={overview.moves.length} />
+          <DotViewToggle count={overview.waiting} />
           <SharedTooltipTrigger
             render={<span className="flex shrink-0" />}
             label={`${dot.name} settings`}
@@ -520,7 +554,10 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
 
 function summaryLine(overview: Overview) {
   const parts = [
-    overview.moves.length > 0 ? `${overview.moves.length} waiting on you` : null,
+    overview.waiting > 0 ? `${overview.waiting} waiting on you` : null,
+    overview.totals.fresh > 0
+      ? `${overview.totals.fresh} new result${overview.totals.fresh === 1 ? "" : "s"}`
+      : null,
     overview.totals.running > 0 ? `${overview.totals.running} running` : null,
     overview.totals.done > 0 ? `${overview.totals.done} done today` : null,
   ].filter(Boolean);

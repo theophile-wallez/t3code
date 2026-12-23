@@ -166,6 +166,25 @@ describe("layoutCanvas", () => {
     const topic = layout.byId.get("topic:a");
     expect(topic?.kind === "topic" && topicAttention(topic.topic)).toBe(1);
   });
+
+  it("hangs Pip's questions about nothing in particular straight off Pip", () => {
+    const layout = layoutOf([thread("design", { group: group("a"), running: true })], {
+      asks: [
+        {
+          id: "general",
+          headline: "Take tomorrow off?",
+          body: "",
+          at: DAY,
+          level: "question",
+          answers: "yesNo",
+          threadIds: [],
+          prNumbers: [],
+        },
+      ],
+    });
+    expect(layout.byId.get("ask:general")).toMatchObject({ parentId: "pip", tier: 0 });
+    expect(layout.byId.has("topic:pip")).toBe(false);
+  });
 });
 
 describe("recentEvents", () => {

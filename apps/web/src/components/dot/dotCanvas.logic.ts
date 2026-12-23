@@ -275,32 +275,41 @@ export function layoutCanvas(input: {
     const tx = Math.cos(angle) * radius;
     const ty = Math.sin(angle) * radius;
     const state = plan.wrapped ? "done" : topicState(topic);
-    nodes.push({
-      id: topicId,
-      kind: "topic",
-      topic,
-      x: tx,
-      y: ty,
-      angle,
-      topicKey: topic.key,
-      state,
-      tier: 0,
-    });
-    edges.push({
-      id: `edge:${topicId}`,
-      from: PIP_NODE_ID,
-      to: topicId,
-      d: curve(0, 0, angle, tx, ty, angle),
-      state,
-      tier: 0,
-    });
+    // Pip's own questions hang straight off Pip: its plumbing has no branch of its own.
+    const own = topic.kind === "pip";
+    const anchor = own
+      ? { id: PIP_NODE_ID, x: 0, y: 0, angle }
+      : { id: topicId, x: tx, y: ty, angle };
+    if (!own)
+      nodes.push({
+        id: topicId,
+        kind: "topic",
+        topic,
+        x: tx,
+        y: ty,
+        angle,
+        topicKey: topic.key,
+        state,
+        tier: 0,
+      });
+    if (!own)
+      edges.push({
+        id: `edge:${topicId}`,
+        from: PIP_NODE_ID,
+        to: topicId,
+        d: curve(0, 0, angle, tx, ty, angle),
+        state,
+        tier: 0,
+      });
     if (plan.wrapped) continue;
 
     // Leaves spread over the topic's share; a crowded topic grows longer instead of wider.
     const room = leafRoom(angle);
     const usable = share * 0.86;
     const step = Math.min(usable / plan.leaves, room / FIRST_RING);
-    const firstRing = Math.min(MAX_FIRST_RING, Math.max(FIRST_RING, room / step));
+    const firstRing = own
+      ? TOPIC_RADIUS
+      : Math.min(MAX_FIRST_RING, Math.max(FIRST_RING, room / step));
     let leafCursor = angle - (step * plan.leaves) / 2;
 
     const place = (
@@ -353,7 +362,7 @@ export function layoutCanvas(input: {
       for (const child of branch.children)
         place(child, { id: branch.id, x, y, angle: nodeAngle }, depth + 1);
     };
-    for (const branch of plan.branches) place(branch, { id: topicId, x: tx, y: ty, angle }, 1);
+    for (const branch of plan.branches) place(branch, anchor, 1);
   }
 
   if (!showWrapped) {

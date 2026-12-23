@@ -7,6 +7,7 @@ import {
   askReferences,
   asksForShip,
   buildOverview,
+  openAsks,
   overviewNodeState,
   overviewPullRequests,
   pullRequestProgress,
@@ -80,26 +81,40 @@ describe("overviewNodeState", () => {
 });
 
 describe("buildOverview", () => {
-  it("groups threads by sidebar group, nests workers, and gives Pip's own threads their own topic", () => {
+  it("groups threads by sidebar group and nests workers, without Pip's plumbing", () => {
     const overview = overviewOf([
       thread("design", { group: GROUP, running: true }),
       thread("worker", { group: GROUP, parentThreadId: "design", needsInput: "input" }),
       thread("pip-home", { group: GROUP, running: true }),
       thread("Pip · Live event dispatcher", { running: true }),
+      thread("triage", { parentThreadId: "Pip · Live event dispatcher", needsInput: "input" }),
       thread("loose", { completedAt: DAY + 5 }),
     ]);
     const topics = new Map(overview.topics.map((topic) => [topic.key, topic]));
-    expect([...topics.keys()].toSorted()).toEqual(["g1", "loose", "pip"]);
+    expect([...topics.keys()].toSorted()).toEqual(["g1", "loose"]);
     const isolation = topics.get("g1")!;
     expect(isolation.roots.map((root) => root.thread.id)).toEqual(["design"]);
     expect(isolation.roots[0]!.children.map((child) => child.thread.id)).toEqual(["worker"]);
     expect(isolation.counts).toMatchObject({ running: 1, needsYou: 1 });
-    expect(
-      topics
-        .get("pip")!
-        .roots.map((root) => root.thread.id)
-        .toSorted(),
-    ).toEqual(["Pip · Live event dispatcher", "pip-home"]);
+    expect(overview.totals.running).toBe(1);
+    expect(overview.waiting).toBe(1);
+  });
+
+  it("shows only what needs me in a group of Pip's own", () => {
+    const own = { id: "own", name: "Pip's work" };
+    const overview = overviewOf([
+      thread("running", { group: own, running: true }),
+      thread("idle", { group: own, completedAt: DAY + 1, lastVisitedAt: DAY + 2 }),
+      thread("result", { group: own, completedAt: DAY + 5, lastVisitedAt: DAY + 1 }),
+      thread("parent", { group: own, running: true }),
+      thread("stuck", { group: own, parentThreadId: "parent", needsInput: "approval" }),
+      thread("only-running", { group: { id: "own2", name: "Pip's chores" }, running: true }),
+    ]);
+    const topic = overview.topics.find((each) => each.key === "own")!;
+    expect(topic.roots.map((root) => root.thread.id).toSorted()).toEqual(["parent", "result"]);
+    expect(topic.roots.find((root) => root.thread.id === "parent")!.children).toHaveLength(1);
+    expect(topic.counts).toMatchObject({ running: 1, needsYou: 1, fresh: 1, idle: 0 });
+    expect(overview.topics.some((each) => each.key === "own2")).toBe(false);
   });
 
   it("leaves out what is snoozed, archived or settled before today, and folds old finished workers", () => {
@@ -119,7 +134,7 @@ describe("buildOverview", () => {
     expect(overview.topics[0]!.counts.done).toBe(4);
   });
 
-  it("counts what waits on me: questions, Pip's asks, and fresh results outside Pip's own topic", () => {
+  it("counts what waits on me: questions and Pip's asks, with fresh results apart", () => {
     const overview = overviewOf(
       [
         thread("design", { group: GROUP, running: true }),
@@ -135,6 +150,7 @@ describe("buildOverview", () => {
       "input",
       "result",
     ]);
+    expect(overview.waiting).toBe(3);
     const byKey = new Map(overview.topics.map((topic) => [topic.key, topic]));
     expect(byKey.get("g1")!.asks.map((each) => each.id)).toEqual(["scope"]);
     expect(byKey.get("pip")!.asks.map((each) => each.id)).toEqual(["general"]);
@@ -167,6 +183,23 @@ describe("Pip's asks", () => {
         "See [the thread](t3-thread://v2/env/mcp:abc) and [#111325](https://github.com/o/r/pull/111325), plus #107502.",
       ),
     ).toEqual({ threadIds: ["mcp:abc"], prNumbers: [111325, 107502] });
+  });
+
+  it("closes a question once I wrote after it or Pip followed up on the same work", () => {
+    const asks = [
+      ask("answered", { at: DAY + 10 }),
+      ask("followed-up", { at: DAY + 30, prNumbers: [111325] }),
+      ask("other-pr", { at: DAY + 30, prNumbers: [107502] }),
+      ask("still-open", { at: DAY + 50 }),
+    ];
+    const open = openAsks(asks, {
+      mine: [DAY + 20],
+      replies: [
+        { id: "followed-up", at: DAY + 30, threadIds: [], prNumbers: [111325] },
+        { id: "later", at: DAY + 40, threadIds: [], prNumbers: [111325] },
+      ],
+    });
+    expect(open.map((each) => each.id)).toEqual(["other-pr", "still-open"]);
   });
 
   it("finds what I sent from a topic, even one whose name has a colon", () => {

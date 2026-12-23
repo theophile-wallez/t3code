@@ -175,10 +175,6 @@ function topicLine(topic: OverviewTopic) {
   return parts.length > 0 ? parts.join(" · ") : "Quiet";
 }
 
-function topicName(topic: OverviewTopic) {
-  return topic.kind === "pip" ? "Pip's jobs" : topic.name;
-}
-
 /** The task Pip tracks for a thread, found through the thread link in its links. */
 function taskOf(tasks: ReadonlyArray<TrackedTask>, threadIds: ReadonlyArray<string>) {
   return tasks.find(
@@ -387,7 +383,7 @@ function nodeTitle(node: CanvasNode, pipName: string) {
     case "pip":
       return pipName;
     case "topic":
-      return topicName(node.topic);
+      return node.topic.name;
     case "thread":
       return node.thread.title;
     case "ask":
@@ -446,7 +442,7 @@ function CanvasNodeView(props: {
           node.topic.wrapped ? "text-muted-foreground/60" : "text-foreground",
         )}
       >
-        {shortTitle(topicName(node.topic), 24)}
+        {shortTitle(node.topic.name, 24)}
         {attention > 0 ? (
           <span
             className={cn(
@@ -1047,7 +1043,7 @@ export function DotCanvas(props: DotCanvasProps) {
               <ExternalLinkIcon />
               {node.state === "needsYou" ? "Answer" : "Open"}
             </Button>
-            {!thread.settled && !thread.running && node.state !== "needsYou" ? (
+            {!thread.settled && !thread.running && !thread.queued && node.state !== "needsYou" ? (
               <Button
                 size="xs"
                 variant="outline"
@@ -1118,7 +1114,7 @@ export function DotCanvas(props: DotCanvasProps) {
             <span className="ms-auto">{branchButton}</span>
           </div>
           <CardComposer
-            placeholder={`Ask ${props.pipName} about ${topicName(node.topic)}…`}
+            placeholder={`Ask ${props.pipName} about ${node.topic.name}…`}
             value={draftOf(node.id)}
             onChange={(value) => setDraft(node.id, value)}
             onSend={(text) => props.onSendToPip(node.topic, text)}

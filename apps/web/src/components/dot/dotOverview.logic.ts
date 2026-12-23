@@ -143,6 +143,8 @@ export type OverviewMove =
 
 export interface Overview {
   readonly moves: ReadonlyArray<OverviewMove>;
+  /** Threads stopped on me plus Pip's open questions: what the switch and the amber glow count. */
+  readonly waiting: number;
   readonly topics: ReadonlyArray<OverviewTopic>;
   readonly wrapped: ReadonlyArray<OverviewTopic>;
   readonly totals: Readonly<Record<OverviewNodeState, number>>;
@@ -154,6 +156,7 @@ const LOOSE_TOPIC_KEY = "loose";
 const DONE_CHILDREN_SHOWN = 2;
 
 const ATTENTION: ReadonlyArray<OverviewNodeState> = ["needsYou", "fresh"];
+const NEEDS_ME: ReadonlyArray<OverviewNodeState> = ["needsYou", "fresh", "failed"];
 const ORDER: Record<OverviewNodeState, number> = {
   needsYou: 0,
   failed: 1,
@@ -199,8 +202,25 @@ export function buildOverview(input: {
   readonly dayStart: number;
 }): Overview {
   const pipPrefix = `${input.pipName} ·`;
+  const ownGroup = `${input.pipName.toLowerCase()}'s `;
+  // Pip's own plumbing (its home, dispatcher, insights runs) and every worker under it never show.
+  const all = new Map(input.threads.map((thread) => [thread.id, thread]));
+  const plumbing = new Map<string, boolean>();
+  const isPlumbing = (thread: OverviewThread): boolean => {
+    const known = plumbing.get(thread.id);
+    if (known !== undefined) return known;
+    plumbing.set(thread.id, false);
+    const parent = thread.parentThreadId === null ? undefined : all.get(thread.parentThreadId);
+    const result =
+      thread.id === input.pipThreadId ||
+      thread.title.startsWith(pipPrefix) ||
+      (parent !== undefined && isPlumbing(parent));
+    plumbing.set(thread.id, result);
+    return result;
+  };
   const byId = new Map<string, OverviewThread>();
   for (const thread of input.threads) {
+    if (isPlumbing(thread)) continue;
     // Settled threads count only on the day they settled; snoozed and archived ones not at all.
     if (thread.archived || thread.snoozed) continue;
     if (thread.settled && (thread.settledAt ?? thread.activityAt) < input.dayStart) continue;
@@ -231,28 +251,29 @@ export function buildOverview(input: {
     };
   };
 
-  const topicKeyOf = (thread: OverviewThread) =>
-    thread.id === input.pipThreadId || thread.title.startsWith(pipPrefix)
-      ? PIP_TOPIC_KEY
-      : (thread.group?.id ?? LOOSE_TOPIC_KEY);
+  const topicKeyOf = (thread: OverviewThread) => thread.group?.id ?? LOOSE_TOPIC_KEY;
+
+  // A group of Pip's own ("Pip's work") is its to-do list: only what needs me shows.
+  const needsMe = (node: OverviewNode): OverviewNode | null => {
+    const children = node.children.flatMap((child) => needsMe(child) ?? []);
+    if (!NEEDS_ME.includes(node.state) && children.length === 0) return null;
+    return { ...node, children, foldedDone: 0 };
+  };
 
   const buckets = new Map<
     string,
-    { name: string; kind: OverviewTopicKind; nodes: Array<OverviewNode> }
+    { name: string; kind: OverviewTopicKind; own?: boolean; nodes: Array<OverviewNode> }
   >();
   for (const thread of roots) {
     const key = topicKeyOf(thread);
     const bucket = buckets.get(key) ?? {
-      name:
-        key === PIP_TOPIC_KEY
-          ? input.pipName
-          : key === LOOSE_TOPIC_KEY
-            ? "Loose threads"
-            : thread.group!.name,
-      kind: key === PIP_TOPIC_KEY ? "pip" : key === LOOSE_TOPIC_KEY ? "loose" : "group",
+      name: key === LOOSE_TOPIC_KEY ? "Loose threads" : thread.group!.name,
+      kind: key === LOOSE_TOPIC_KEY ? "loose" : "group",
       nodes: [],
     };
-    bucket.nodes.push(nodeOf(thread));
+    bucket.own = bucket.kind === "group" && bucket.name.toLowerCase().startsWith(ownGroup);
+    const node = bucket.own ? needsMe(nodeOf(thread)) : nodeOf(thread);
+    if (node) bucket.nodes.push(node);
     buckets.set(key, bucket);
   }
 
@@ -293,15 +314,18 @@ export function buildOverview(input: {
     const counts = emptyCounts();
     const pullRequests = new Map<string, OverviewPullRequest>();
     let lastActivityAt = 0;
-    // Counts every thread under the topic, folded ones too.
-    const visit = (thread: OverviewThread) => {
+    const asks = (asksByTopic.get(key) ?? []).toSorted((a, b) => b.at - a.at);
+    if (bucket.nodes.length === 0 && asks.length === 0) continue;
+    // Counts every thread under the topic, folded ones too; Pip's own groups count what shows.
+    const visit = (node: OverviewNode | OverviewThread) => {
+      const thread = "thread" in node ? node.thread : node;
       counts[overviewNodeState(thread)] += 1;
       lastActivityAt = Math.max(lastActivityAt, thread.activityAt);
       for (const pr of thread.pullRequests) pullRequests.set(`${pr.repo}#${pr.number}`, pr);
-      for (const child of childrenOf.get(thread.id) ?? []) visit(child);
+      if ("thread" in node && bucket.own) node.children.forEach(visit);
+      else for (const child of childrenOf.get(thread.id) ?? []) visit(child);
     };
-    for (const node of bucket.nodes) visit(node.thread);
-    const asks = (asksByTopic.get(key) ?? []).toSorted((a, b) => b.at - a.at);
+    for (const node of bucket.nodes) visit(bucket.own ? node : node.thread);
     for (const ask of asks) lastActivityAt = Math.max(lastActivityAt, ask.at);
     for (const state of Object.keys(counts) as Array<OverviewNodeState>) {
       totals[state] += counts[state];
@@ -357,6 +381,7 @@ export function buildOverview(input: {
 
   return {
     moves,
+    waiting: moves.filter((move) => move.kind !== "result").length,
     topics: sorted.filter((topic) => !topic.wrapped),
     wrapped: sorted.filter((topic) => topic.wrapped),
     totals,
@@ -391,6 +416,37 @@ export function trailingQuestion(text: string): string | null {
   const sentences = last.split(/(?<=[.!?])\s+/);
   const question = sentences.findLast((sentence) => sentence.trim().endsWith("?"));
   return question ? question.replace(/^[-*>\s]+/, "").trim() : null;
+}
+
+/**
+ * Pip's questions still open. One is resolved once I wrote anything after it, or once a later Pip
+ * reply about the same threads or PRs closed it.
+ */
+export function openAsks(
+  asks: ReadonlyArray<OverviewAsk>,
+  history: {
+    /** When I sent each of my messages to Pip. */
+    readonly mine: ReadonlyArray<number>;
+    readonly replies: ReadonlyArray<{
+      readonly id: string;
+      readonly at: number;
+      readonly threadIds: ReadonlyArray<string>;
+      readonly prNumbers: ReadonlyArray<number>;
+    }>;
+  },
+): Array<OverviewAsk> {
+  const lastMine = Math.max(-Infinity, ...history.mine);
+  return asks.filter(
+    (ask) =>
+      lastMine <= ask.at &&
+      !history.replies.some(
+        (reply) =>
+          reply.id !== ask.id &&
+          reply.at > ask.at &&
+          (reply.threadIds.some((id) => ask.threadIds.includes(id)) ||
+            reply.prNumbers.some((number) => ask.prNumbers.includes(number))),
+      ),
+  );
 }
 
 const SHIP_REQUEST = /\bsay\s+[“"'`*]*ship\b/i;
