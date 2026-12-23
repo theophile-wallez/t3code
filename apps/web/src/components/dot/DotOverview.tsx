@@ -253,7 +253,7 @@ function useOverview(dot: DotIdentity, feed: ReadonlyArray<DotFeedEntry> | null)
     dayStart,
   });
   const dismiss = (ask: OverviewAsk) => setDismissed((list) => [...list, ask.id].slice(-200));
-  return { overview, shells, now, dismiss };
+  return { overview, shells, now, dayStart, dismiss };
 }
 
 /** The last messages of a thread, for its focused card. */
@@ -314,7 +314,7 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
   });
   const feed = useDotFeed(dot, state.jobs);
   const { mood } = useDotMood(state);
-  const { overview, shells, now, dismiss } = useOverview(dot, feed);
+  const { overview, shells, now, dayStart, dismiss } = useOverview(dot, feed);
   const { tasks } = useLiveTaskTracker(true);
   const [branchList, setBranchList] = useLocalStorage(BRANCHES_KEY, NO_BRANCHES, BranchParents);
   const projects = useProjects();
@@ -479,6 +479,7 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
         pipHue={dot.hue}
         pipMood={mood}
         now={now}
+        dayStart={dayStart}
         tasks={tasks}
         branchParents={new Map(Object.entries(branchList))}
         renderMessages={(node) => {

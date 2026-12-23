@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  lensFocus,
   messageNeedsExpanding,
   messagePreview,
   placeLabels,
@@ -252,5 +253,30 @@ describe("messagePreview", () => {
     expect(messagePreview("Steps:\n- one: first")).toBe("- one: first");
     expect(messagePreview("Shipped.")).toBe("Shipped.");
     expect(messageNeedsExpanding("Shipped.")).toBe(false);
+  });
+});
+
+describe("lensFocus", () => {
+  it("lights what a lens matches and the path up to Pip, and nothing else", () => {
+    const layout = layoutOf([
+      thread("parent", { group: group("a"), running: true, runningSince: DAY }),
+      thread("red", {
+        group: group("a"),
+        parentThreadId: "parent",
+        completedAt: DAY + 5,
+        pullRequests: [{ repo: "o/r", number: 7, url: "https://github.com/o/r/pull/7" }],
+      }),
+      thread("old", { group: group("b"), completedAt: DAY - 50, activityAt: DAY - 50 }),
+    ]);
+    const context = { dayStart: DAY, failingCi: new Set(["o/r#7"]) };
+
+    const red = lensFocus(layout, "red", context);
+    expect(red.count).toBe(1);
+    expect([...red.lit].toSorted()).toEqual(
+      ["pip", "thread:parent", "thread:red", "topic:a"].toSorted(),
+    );
+    expect(lensFocus(layout, "running", context).count).toBe(1);
+    expect(lensFocus(layout, "today", context).lit.has("thread:old")).toBe(false);
+    expect(lensFocus(layout, "waiting", context).count).toBe(0);
   });
 });

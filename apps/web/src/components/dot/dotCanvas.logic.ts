@@ -614,6 +614,61 @@ export function placeLabels(
   return placed;
 }
 
+/** A way to look at the canvas: what matches stays lit, everything else dims. */
+export type CanvasLens = "waiting" | "red" | "running" | "today";
+
+/** `repo#number` of a pull request, as the lens's failing-CI set holds them. */
+export const pullRequestKey = (pr: { readonly repo: string; readonly number: number }) =>
+  `${pr.repo}#${pr.number}`;
+
+function lensMatches(
+  node: CanvasNode,
+  lens: CanvasLens,
+  context: { readonly dayStart: number; readonly failingCi: ReadonlySet<string> },
+) {
+  if (node.kind === "ask")
+    return lens === "waiting" || (lens === "today" && node.ask.at >= context.dayStart);
+  if (node.kind !== "thread") return false;
+  const { thread } = node;
+  switch (lens) {
+    case "waiting":
+      return node.state === "needsYou";
+    case "red":
+      return (
+        node.state === "failed" ||
+        thread.pullRequests.some((pr) => context.failingCi.has(pullRequestKey(pr)))
+      );
+    case "running":
+      return node.state === "running";
+    case "today":
+      return thread.activityAt >= context.dayStart;
+  }
+}
+
+/**
+ * What a lens keeps lit: the nodes it matches and the path from each up to Pip, so I still see
+ * where they sit. `count` is the matches alone.
+ */
+export function lensFocus(
+  layout: CanvasLayout,
+  lens: CanvasLens,
+  context: { readonly dayStart: number; readonly failingCi: ReadonlySet<string> },
+) {
+  const lit = new Set<string>([PIP_NODE_ID]);
+  let count = 0;
+  for (const node of layout.nodes) {
+    if (!lensMatches(node, lens, context)) continue;
+    count += 1;
+    let current: CanvasNode | undefined = node;
+    while (current && !lit.has(current.id)) {
+      lit.add(current.id);
+      // A topic hangs off Pip, which is always lit.
+      current = "parentId" in current ? layout.byId.get(current.parentId) : undefined;
+    }
+  }
+  return { lit, count };
+}
+
 /** World bounds of the nodes a tier shows, for fitting the camera. */
 export function canvasBounds(layout: CanvasLayout, tier: CanvasTier) {
   let minX = 0;

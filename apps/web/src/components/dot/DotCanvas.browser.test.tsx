@@ -65,6 +65,7 @@ function canvasProps(patch: Partial<DotCanvasProps> = {}): DotCanvasProps {
     pipHue: "violet",
     pipMood: "working",
     now: NOW,
+    dayStart: 0,
     tasks: [],
     branchParents: new Map(),
     renderMessages: () => null,

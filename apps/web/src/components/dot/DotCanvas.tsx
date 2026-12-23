@@ -23,11 +23,12 @@ import {
 
 import { cn } from "../../lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
-import { usePullRequestChipState } from "../references/referenceHooks";
+import { usePullRequestChipState, usePullRequestChips } from "../references/referenceHooks";
 import type { TrackedTask } from "../../../vite/forkTaskTrackerModel";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { DotAvatar } from "./DotAvatar";
+import { ElapsedRing, LensBar } from "./DotCanvasTools";
 import type { DotMood } from "./dot.logic";
 import {
   TIER_1_ZOOM,
@@ -36,13 +37,16 @@ import {
   canvasBounds,
   growsRight,
   layoutCanvas,
+  lensFocus,
   messageNeedsExpanding,
   messagePreview,
   placeLabels,
+  pullRequestKey,
   recentEvents,
   shortTitle,
   tierOf,
   topicAttention,
+  type CanvasLens,
   type CanvasNode,
   type CanvasNodeState,
   type CanvasTier,
@@ -94,6 +98,8 @@ export interface DotCanvasProps {
   /** Opens focused on this node, for previews. */
   readonly initialFocus?: string | undefined;
   readonly initialZoom?: number | undefined;
+  /** Local midnight, where "today" starts. */
+  readonly dayStart: number;
 }
 
 interface Camera {
@@ -604,6 +610,9 @@ function CanvasNodeView(props: {
             card && node.kind !== "topic" && node.kind !== "fold" && "opacity-0",
           )}
         >
+          {node.kind === "thread" && node.state === "running" && node.thread.runningSince ? (
+            <ElapsedRing since={node.thread.runningSince} now={props.now} />
+          ) : null}
           <StateGlyph state={node.state} size={node.kind === "topic" ? "lg" : "sm"} />
           {label ? (
             // The canvas puts it on a free spot around the glyph (`--label-x`/`--label-y` from its
@@ -744,6 +753,20 @@ export function DotCanvas(props: DotCanvasProps) {
   const branchSource = branchDraft ? (layout.byId.get(branchDraft.sourceId) ?? null) : null;
   const branch = branchSource ? branchDraft : null;
   const recent = recentEvents(layout, RECENT_LIMIT);
+
+  const [lens, setLens] = useState<CanvasLens | null>(null);
+  // Live CI is only read while the red lens asks for it.
+  const lensPullRequests =
+    lens === "red"
+      ? layout.nodes.flatMap((node) => (node.kind === "thread" ? node.thread.pullRequests : []))
+      : [];
+  const ciChips = usePullRequestChips(lensPullRequests);
+  const failingCi = new Set(
+    lensPullRequests.flatMap((pr, index) =>
+      (ciChips[index]?.chip?.checks.failed ?? 0) > 0 ? [pullRequestKey(pr)] : [],
+    ),
+  );
+  const lensed = lens ? lensFocus(layout, lens, { dayStart: props.dayStart, failingCi }) : null;
 
   /** Puts each label on a free side for the current zoom, writing only the nodes that change. */
   const placeAllLabels = () => {
@@ -1350,6 +1373,7 @@ export function DotCanvas(props: DotCanvasProps) {
                     edge.to !== activeFocusId &&
                     edge.from !== activeFocusId &&
                     "opacity-40",
+                  lensed !== null && !lensed.lit.has(edge.to) && "opacity-15",
                 )}
               />
             );
@@ -1376,10 +1400,11 @@ export function DotCanvas(props: DotCanvasProps) {
             hovered={node.id === hoveredId && node.id !== activeFocusId}
             highlighted={node.id === highlightId}
             dimmed={
-              focused !== null &&
-              node.id !== focused.id &&
-              node.kind !== "pip" &&
-              node.topicKey !== focused.topicKey
+              (focused !== null &&
+                node.id !== focused.id &&
+                node.kind !== "pip" &&
+                node.topicKey !== focused.topicKey) ||
+              (lensed !== null && !lensed.lit.has(node.id) && node.id !== activeFocusId)
             }
             pipName={props.pipName}
             pipHue={props.pipHue}
@@ -1498,6 +1523,7 @@ export function DotCanvas(props: DotCanvasProps) {
         </Button>
       </div>
       <TierHint tier={tier} />
+      <LensBar lens={lens} count={lensed?.count ?? null} onChange={setLens} />
     </div>
   );
 }
