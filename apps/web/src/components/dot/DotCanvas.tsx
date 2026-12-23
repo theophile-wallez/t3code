@@ -705,7 +705,7 @@ export function DotCanvas(props: DotCanvasProps) {
     const from = { ...camera.current };
     let start: number | null = null;
     const step = (time: number) => {
-      start ??= time;
+      if (start === null) start = time;
       const t = Math.min(1, (time - start) / MOVE_MS);
       const e = easeDrawer(t);
       camera.current = {
