@@ -56,11 +56,16 @@ stop its polling, and wrap a page route in `forkFeaturePage(id, Page)`. Backgrou
      the main checkout as it is now, uncommitted work included.
   2. Edit there. To see it, run `~/.t3-dots/bin/heavy-guard <sandbox>`, then `vp run dev:web` from
      the sandbox root (its own port, from the `[dev-runner]` output); stop it when done.
-  3. Verify there (checks and tests below), then `fork-promote submit <name> "<commit subject>"`.
-     If it no longer applies, `fork-promote sync <name>`, re-verify, submit again.
-  4. The integrator (one thread, named by Pip) runs `fork-promote land`, which applies every
-     queued patch in one write, checks `__fork/hmr-guard.json`, then commits each landed patch
-     with `fork-promote commit` (index only, signed, no hooks) and pushes `custom`. Workers never
+  3. Verify there (checks and tests below), then
+     `fork-promote submit <name> --thread <your threadId> --subject "<commit subject>"`
+     (`--body-file` for a body). If it no longer applies, `fork-promote sync <name>`, re-verify,
+     submit again. A T3 worktree thread queues its `git diff` with `fork-promote enqueue`.
+  4. Stop there. `fork-promote land` (launchd `com.user.fork-promote`, at most every 10 minutes,
+     after 30 s without input) stacks the queue on `custom` in its own worktree, runs
+     `vp run check apps/web`, `knip:check` and `i18n:check` on the result, commits each patch as
+     its own signed commit, writes the batch to the main checkout in one `git apply` (one browser
+     update) and pushes once. Your thread gets the SHA, or the error if your patch conflicts or
+     breaks the checks (the others still land); then `fork-promote rm <name>`. Workers never
      commit or push from the main checkout.
 - The dev server also guards the window (`apps/web/vite/hmrGuard.ts`): it holds hot updates to
   files the page has loaded, waits a second for edits to settle, and sends them together only
