@@ -8,6 +8,7 @@ import {
 import type {
   EnvironmentId,
   ModelSelection,
+  OrchestrationMessageContext,
   ProjectId,
   ScheduledTask,
   ScheduledTaskId,
@@ -260,12 +261,23 @@ export function useDotActions() {
     return true;
   };
 
-  const send = async (dot: DotIdentity, text: string, messageId = newMessageId()) => {
+  const send = async (
+    dot: DotIdentity,
+    text: string,
+    messageId = newMessageId(),
+    context?: OrchestrationMessageContext,
+  ) => {
     const result = await startTurn({
       environmentId: dot.environmentId,
       input: {
         threadId: dot.threadId,
-        message: { messageId, role: "user", text, attachments: [] },
+        message: {
+          messageId,
+          role: "user",
+          text,
+          attachments: [],
+          ...(context === undefined ? {} : { context }),
+        },
         runtimeMode: DEFAULT_RUNTIME_MODE,
         interactionMode: DEFAULT_INTERACTION_MODE,
         createdAt: new Date().toISOString(),
@@ -275,8 +287,8 @@ export function useDotActions() {
   };
 
   /** Something I text the dot from the chat. */
-  const ask = (dot: DotIdentity, text: string) =>
-    send(dot, dotAsk(text), newInteractiveMessageId(dot.environmentId, dot.threadId));
+  const ask = (dot: DotIdentity, text: string, context?: OrchestrationMessageContext) =>
+    send(dot, dotAsk(text), newInteractiveMessageId(dot.environmentId, dot.threadId), context);
 
   /** Tells an older dot how it works now, and rewrites its jobs' rules to match. */
   const upgrade = async (

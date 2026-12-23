@@ -1,4 +1,5 @@
 import type { DotDraft, DraftStatus } from "../../../vite/dotDraftsModel";
+import type { DotIdea } from "../../../vite/dotIdeasModel";
 import type { DotChatItem } from "./dot.logic";
 
 export interface DotDraftItem {
@@ -8,7 +9,46 @@ export interface DotDraftItem {
   readonly draft: DotDraft;
 }
 
-export type DotTimelineItem = DotChatItem | DotDraftItem;
+/** An idea from Pip's session review, shown in the chat where the review wrote it. */
+export interface DotIdeaItem {
+  readonly kind: "idea";
+  readonly id: string;
+  readonly at: number;
+  readonly idea: DotIdea;
+}
+
+export type DotTimelineItem = DotChatItem | DotDraftItem | DotIdeaItem;
+
+/**
+ * The timeline with one card per idea, placed by when the review wrote it. Ideas older than the
+ * loaded history stay out (the floating panel still lists pending ones), like old drafts do.
+ */
+export function withIdeas(
+  timeline: ReadonlyArray<DotTimelineItem>,
+  ideas: ReadonlyArray<DotIdea>,
+  options?: { readonly oldestLoadedAt?: number | null },
+): ReadonlyArray<DotTimelineItem> {
+  const oldestLoadedAt = options?.oldestLoadedAt ?? null;
+  const cards: Array<DotIdeaItem> = [];
+  for (const idea of ideas) {
+    const at = Date.parse(idea.createdAt);
+    if (Number.isNaN(at) || (oldestLoadedAt !== null && at < oldestLoadedAt)) continue;
+    cards.push({ kind: "idea", id: `idea:${idea.id}`, at, idea });
+  }
+  if (cards.length === 0) return timeline;
+  cards.sort((a, b) => a.at - b.at);
+  const merged: Array<DotTimelineItem> = [];
+  let next = 0;
+  for (const item of timeline) {
+    // Typing stays last: a card never lands under Pip's typing dots.
+    while (next < cards.length && (item.kind === "typing" || cards[next]!.at < item.at)) {
+      merged.push(cards[next++]!);
+    }
+    merged.push(item);
+  }
+  merged.push(...cards.slice(next));
+  return merged;
+}
 
 /** Finished drafts start collapsed so sent and discarded cards stay compact in the timeline. */
 export function isDraftCollapsedByDefault(status: DraftStatus): boolean {

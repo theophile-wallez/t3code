@@ -87,6 +87,13 @@ import { DotDraftCard, useDotDrafts } from "./DotDraftCard";
 import { DotHatch } from "./DotHatch";
 import { DotLiveWorkers } from "./DotLiveWorkers";
 import { DotPullRequestTracker } from "./DotPullRequestTracker";
+import {
+  DotIdeaCard,
+  DotIdeas,
+  DotIdeasContext,
+  useDotIdeas,
+  type DotIdeasController,
+} from "./DotIdeas";
 import { ReferenceImageExpandContext, ReferenceThreadContext } from "../references/ReferenceCards";
 import { ReferenceChipContext } from "../references/ReferenceChips";
 import {
@@ -125,7 +132,7 @@ import {
   type DotResponse,
   type DotMood,
 } from "./dot.logic";
-import { withDrafts, type DotTimelineItem } from "./dotDrafts.logic";
+import { withDrafts, withIdeas, type DotTimelineItem } from "./dotDrafts.logic";
 import { dotTextMatchesQuery } from "./dotFind.logic";
 import {
   countVisibleDotChatItems,
@@ -202,6 +209,7 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   const reactEnabled = useForkFeature("pipReactToMessages");
   const dictation = useForkFeature("pipDictation");
   const liveWorkersEnabled = useForkFeature("pipLiveWorkers");
+  const ideasEnabled = useForkFeature("pipIdeas");
   const showMessageAvatars = usePipMessageAvatars();
   const chatWidth = useClientSettings((settings) => settings.chatWidth);
   const columnWidthStyle =
@@ -222,8 +230,13 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   const acksEnabled = useForkFeature("pipMessageAcks");
   const drafts = useDotDrafts(draftsEnabled);
   const oldestLoadedAt = dotOldestLoadedAt(feed, threadHistory.hasMoreHistory);
-  const timeline =
+  const ideas = useDotIdeas(dot, ideasEnabled);
+  const draftTimeline =
     items && draftsEnabled ? withDrafts(items, drafts.drafts ?? [], { oldestLoadedAt }) : items;
+  const timeline =
+    draftTimeline && ideasEnabled
+      ? withIdeas(draftTimeline, ideas.ideas, { oldestLoadedAt })
+      : draftTimeline;
   const typing = items?.at(-1)?.kind === "typing";
   const { reactions, react } = useDotReactions(
     acksEnabled || reactEnabled,
@@ -488,45 +501,48 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
   ) => (
     <MessageBodyContext value={{ ...context, openPullRequest }}>
       <DotSkillsContext value={context.skills}>
-        <DotConversationArea
-          composerInset={composerInset}
-          findStepRef={findStepRef}
-          dot={dot}
-          threadRef={threadRef}
-          liveWorkersEnabled={liveWorkersEnabled}
-          items={items}
-          timeline={timeline}
-          threadHistory={threadHistory}
-          threadReady={threadStatus === "live"}
-          onLoadEarlierHistory={loadEarlierHistory}
-          showMessageAvatars={showMessageAvatars}
-          acksEnabled={acksEnabled}
-          reactions={reactions}
-          onDraftChange={drafts.replace}
-          cwd={context.markdownCwd}
-          openedAt={openedAt}
-          onRetry={(text) => void actions.ask(dot, text)}
-          onReply={replyEnabled ? reply : undefined}
-          onReplyYou={replyEnabled ? replyToYou : undefined}
-          onReact={reactEnabled ? reactToDot : undefined}
-          onCite={quoteEnabled ? citeSelection : undefined}
-          onAnswerSelection={quoteEnabled ? answerSelection : undefined}
-          working={typing}
-          onImageExpand={expandImage}
-          onFocusComposer={() => composer.current?.focusAtEnd()}
-          onJumpToItem={jumpToItem}
-          highlightedItemId={highlightedItemId}
-          onScrollContainer={(node) => {
-            scrollContainerRef.current = node;
-          }}
-          needsInput={state.needsInput}
-          onOpenThread={openThread}
-          autonomous={autonomous}
-          waking={waking}
-          onWake={() => void wake()}
-          askedSomething={askedSomething}
-          onQuickAsk={(ask) => void actions.ask(dot, ask)}
-        />
+        <DotIdeasContext value={ideasEnabled ? ideas : null}>
+          <DotConversationArea
+            composerInset={composerInset}
+            findStepRef={findStepRef}
+            dot={dot}
+            threadRef={threadRef}
+            liveWorkersEnabled={liveWorkersEnabled}
+            ideas={ideasEnabled ? ideas : null}
+            items={items}
+            timeline={timeline}
+            threadHistory={threadHistory}
+            threadReady={threadStatus === "live"}
+            onLoadEarlierHistory={loadEarlierHistory}
+            showMessageAvatars={showMessageAvatars}
+            acksEnabled={acksEnabled}
+            reactions={reactions}
+            onDraftChange={drafts.replace}
+            cwd={context.markdownCwd}
+            openedAt={openedAt}
+            onRetry={(text) => void actions.ask(dot, text)}
+            onReply={replyEnabled ? reply : undefined}
+            onReplyYou={replyEnabled ? replyToYou : undefined}
+            onReact={reactEnabled ? reactToDot : undefined}
+            onCite={quoteEnabled ? citeSelection : undefined}
+            onAnswerSelection={quoteEnabled ? answerSelection : undefined}
+            working={typing}
+            onImageExpand={expandImage}
+            onFocusComposer={() => composer.current?.focusAtEnd()}
+            onJumpToItem={jumpToItem}
+            highlightedItemId={highlightedItemId}
+            onScrollContainer={(node) => {
+              scrollContainerRef.current = node;
+            }}
+            needsInput={state.needsInput}
+            onOpenThread={openThread}
+            autonomous={autonomous}
+            waking={waking}
+            onWake={() => void wake()}
+            askedSomething={askedSomething}
+            onQuickAsk={(ask) => void actions.ask(dot, ask)}
+          />
+        </DotIdeasContext>
       </DotSkillsContext>
     </MessageBodyContext>
   );
@@ -789,6 +805,7 @@ function DotConversationArea(props: {
   readonly dot: DotIdentity;
   readonly threadRef: ReturnType<typeof scopeThreadRef>;
   readonly liveWorkersEnabled: boolean;
+  readonly ideas: DotIdeasController | null;
   readonly items: ReadonlyArray<DotChatItem> | null;
   readonly timeline: ReadonlyArray<DotTimelineItem> | null;
   readonly threadHistory: ThreadHistoryMeta;
@@ -867,6 +884,9 @@ function DotConversationArea(props: {
       />
       {props.liveWorkersEnabled ? <DotLiveWorkers dot={dot} /> : null}
       <DotPullRequestTracker />
+      {props.ideas ? (
+        <DotIdeas dot={dot} ideas={props.ideas} composerInset={props.composerInset} />
+      ) : null}
       {props.onCite ? (
         <AssistantSelectionToolbar
           viewport={scrollContainer}
@@ -1281,6 +1301,7 @@ export function ChatItems(props: {
       item.at > props.openedAt &&
       item.kind !== "typing" &&
       item.kind !== "draft" &&
+      item.kind !== "idea" &&
       item.kind !== "html-render" &&
       item.kind !== "build-summary";
     const rowMarginClass = consecutiveDraft
@@ -1311,7 +1332,9 @@ export function ChatItems(props: {
         {stamp ? (
           <p className="mb-2 text-center text-2xs font-medium text-muted-foreground">{stamp}</p>
         ) : null}
-        {item.kind === "draft" ? (
+        {item.kind === "idea" ? (
+          <DotIdeaCard idea={item.idea} avatarGutter={props.showAvatars} />
+        ) : item.kind === "draft" ? (
           <DotDraftCard
             draft={item.draft}
             environmentId={props.dot.environmentId}

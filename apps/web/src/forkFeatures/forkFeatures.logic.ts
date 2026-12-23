@@ -78,6 +78,14 @@ export const FORK_FEATURES = [
       "Slack messages and GitHub comments Pip drafts show as cards you edit and send with one click.",
   },
   {
+    id: "pipIdeas",
+    group: "pip",
+    parent: "pip",
+    title: "Improvement ideas",
+    description:
+      "Ideas from Pip's review of your recent sessions, floating at the bottom right of Pip's chat. Accept one and Pip starts on it; decline it and it never comes back.",
+  },
+  {
     id: "pipOverview",
     group: "pip",
     parent: "pip",
