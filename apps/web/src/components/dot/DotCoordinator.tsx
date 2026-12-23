@@ -190,12 +190,7 @@ function toReport(entry: DotFeedEntry): DotReport {
   const rendered = renderTitle(entry);
   return {
     runId: entry.runId,
-    level:
-      entry.trigger.kind === "setup" &&
-      entry.reply?.level !== "fyi" &&
-      entry.reply?.level !== "ping"
-        ? "quiet"
-        : (entry.reply?.level ?? (entry.failed || rendered ? "fyi" : "quiet")),
+    level: entry.reply?.level ?? (entry.failed || rendered ? "fyi" : "quiet"),
     headline:
       entry.reply?.headline || rendered || (entry.failed ? `Couldn't finish: ${title}` : title),
     at: entry.completedAt ?? entry.at,

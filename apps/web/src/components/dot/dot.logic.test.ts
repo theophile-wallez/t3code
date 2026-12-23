@@ -1328,6 +1328,60 @@ describe("the chat", () => {
     ]);
   });
 
+  it("keeps untagged replies to sessions, jobs and linked agents quiet, but never to my own texts", () => {
+    const session = ThreadId.make("groups");
+    const feed = buildDotFeed({
+      taskTitles: new Map([["job", "Live events"]]),
+      runs: [
+        run("hatch", 1),
+        run("callback", 2),
+        run("callback-fyi", 3),
+        run("linked", 4),
+        run("event", 5),
+        run("mine", 6),
+        run("mine-quiet", 7),
+      ],
+      messages: [
+        say("hatch", "charter"),
+        say("hatch", "[fyi] Hi! I'm Pip.", "assistant"),
+        { ...say("callback", "Preview recovered."), senderThreadId: session, createdBy: "agent" },
+        say("callback", "Recorded. The earlier 502 cleared.", "assistant"),
+        { ...say("callback-fyi", "Build passed."), senderThreadId: session, createdBy: "agent" },
+        say("callback-fyi", "[fyi] #42 is green.", "assistant"),
+        { ...say("linked", "Done on the laptop."), createdBy: "agent", creationSource: "mcp" },
+        say("linked", "Acknowledged.", "assistant"),
+        { ...say("event", "⚡ Job: Live events"), scheduledTaskId: "job" },
+        say("event", "Nothing to do.", "assistant"),
+        say("mine", dotAsk("Is #42 green?")),
+        say("mine", "Yes, only lgtm is left.", "assistant"),
+        say("mine-quiet", dotAsk("Anything new?")),
+        say("mine-quiet", "[quiet] Nothing new.", "assistant"),
+      ],
+    });
+    // Newest first.
+    expect(feed.map((entry) => [entry.trigger.kind, entry.reply?.level])).toEqual([
+      ["you", "quiet"],
+      ["you", "chat"],
+      ["job", "quiet"],
+      ["system", "quiet"],
+      ["session", "fyi"],
+      ["session", "quiet"],
+      ["hatch", "fyi"],
+    ]);
+    expect(
+      buildDotChat(feed, "Pip").flatMap((item): ReadonlyArray<string | ReadonlyArray<string>> =>
+        item.kind === "dot" ? [item.bubbles] : item.kind === "you" ? [item.text] : [],
+      ),
+    ).toEqual([
+      ["Hi! I'm Pip."],
+      ["#42 is green."],
+      "Is #42 green?",
+      ["Yes, only lgtm is left."],
+      "Anything new?",
+      ["Nothing new."],
+    ]);
+  });
+
   it("shows what I text mid-run without the answer-me-first note", () => {
     const feed = buildDotFeed({
       taskTitles: new Map([["job", "Heartbeat"]]),
@@ -2075,7 +2129,8 @@ describe("buildDotFeed and buildDotChat HTML renders", () => {
     expect(chat("job")).toEqual([]);
     expect(chat("job", "[quiet] No news")).toEqual([]);
     expect(chat("paged", "[quiet] No news")).not.toContain("build-summary");
-    expect(chat("job", "CI failed")).toEqual(["build-summary", "dot"]);
+    expect(chat("job", "CI failed")).toEqual([]);
+    expect(chat("job", "[fyi] CI failed")).toEqual(["build-summary", "dot"]);
   });
 
   it("falls back to timestamps when ordinals are absent", () => {

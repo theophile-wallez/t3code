@@ -734,15 +734,7 @@ export function buildDotFeed(input: {
     // The app's setup notes, jobs and sessions' reports can be steered into a busy run too; they aren't mine.
     const runSteered: Array<DotSteered> = [];
     for (const message of runUserMessages) {
-      if (message.id === prompt?.id) continue;
-      if (
-        message.scheduledTaskId ||
-        message.senderThreadId ||
-        isSystemNotificationMessage(message) ||
-        isAppMessage(message.text)
-      ) {
-        continue;
-      }
+      if (message.id === prompt?.id || isFromElsewhere(message)) continue;
       const text = askText(message.text);
       const attachments = message.attachments ?? [];
       if (!text && attachments.length === 0) continue;
@@ -774,6 +766,10 @@ export function buildDotFeed(input: {
     ) {
       return [];
     }
+    const trigger = triggerOf(prompt, index === 0, input.taskTitles);
+    const parsed = reply ? parseDotReply(reply.text) : null;
+    // Untagged answers to anything I didn't send (jobs, sessions, notices) are acks: quiet unless tagged.
+    const answersMe = trigger.kind === "you" || trigger.kind === "hatch" || runSteered.length > 0;
     return [
       {
         runId: run.id,
@@ -783,9 +779,9 @@ export function buildDotFeed(input: {
         queued: run.status === "queued",
         failed: run.status === "failed",
         ack: dotRunAck(run.status),
-        trigger: triggerOf(prompt, index === 0, input.taskTitles),
+        trigger,
         steered: runSteered,
-        reply: reply ? parseDotReply(reply.text) : null,
+        reply: parsed?.level === "chat" && !answersMe ? { ...parsed, level: "quiet" } : parsed,
         ...(reply?.streaming && !reply.commentary ? { streaming: true } : {}),
         response:
           reply?.itemId === undefined
@@ -823,6 +819,17 @@ function isAppMessage(text: string) {
   return isSetup(trimmed) || trimmed.startsWith(JOB_MARKER);
 }
 
+/** Sent by a job, a session (here or on a linked environment), the server or the app, not typed by me. */
+function isFromElsewhere(message: DotFeedMessage) {
+  return (
+    message.scheduledTaskId !== undefined ||
+    message.senderThreadId !== undefined ||
+    message.createdBy === "agent" ||
+    isSystemNotificationMessage(message) ||
+    isAppMessage(message.text)
+  );
+}
+
 function triggerOf(
   prompt: DotFeedMessage | undefined,
   first: boolean,
@@ -840,6 +847,8 @@ function triggerOf(
     const launchedThreadId = launchNoticeThreadId(prompt);
     return launchedThreadId ? { kind: "session", threadId: launchedThreadId } : { kind: "system" };
   }
+  // A linked environment's agent: T3 records no local sender thread for it.
+  if (prompt?.createdBy === "agent") return { kind: "system" };
   if (first) return { kind: "hatch" };
   const text = prompt?.text.trim() ?? "";
   if (isSetup(text)) return { kind: "setup" };
@@ -1249,16 +1258,7 @@ export function buildDotChat(entries: ReadonlyArray<DotFeedEntry>, name: string)
     const streaming =
       entry.working && entry.streaming && entry.reply && visibleStreamingReply(entry.reply, asked);
     const showTextReply =
-      !entry.failed &&
-      entry.reply !== null &&
-      !(entry.reply.level === "quiet" && !asked) &&
-      // Its answers to the app's setup notes are bookkeeping, unless it tagged news for me.
-      !(
-        entry.trigger.kind === "setup" &&
-        entry.steered.length === 0 &&
-        entry.reply.level !== "fyi" &&
-        entry.reply.level !== "ping"
-      );
+      !entry.failed && entry.reply !== null && !(entry.reply.level === "quiet" && !asked);
     const directAsk =
       entry.steered.length > 0 ||
       (entry.trigger.kind === "you" && entry.trigger.messageId !== undefined);
