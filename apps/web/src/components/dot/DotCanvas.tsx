@@ -1137,6 +1137,18 @@ export function DotCanvas(props: DotCanvasProps) {
     requestAnimationFrame(() => setPulses((list) => [...list, ...fresh].slice(-MAX_PULSES)));
   }, [layout, tier]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden tab pauses the branches' flow (`data-hidden` on the canvas).
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const sync = () => {
+      element.dataset.hidden = String(document.visibilityState === "hidden");
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a non-passive DOM wheel listener, so the page neither scrolls nor zooms.
   useEffect(() => {
     const element = viewport.current;
@@ -1725,6 +1737,31 @@ export function DotCanvas(props: DotCanvasProps) {
               />
             );
           })}
+          {layout.edges.map((edge) =>
+            edge.live &&
+            (edge.tier <= tier || edge.to === activeFocusId || edge.to === highlightId) ? (
+              // Work under way flows up the branch toward Pip; reduced motion gets a brighter line.
+              <path
+                key={`${edge.id}:flow`}
+                d={edge.d}
+                style={{ d: `path("${edge.d}")` } as CSSProperties}
+                fill="none"
+                vectorEffect="non-scaling-stroke"
+                strokeLinecap="round"
+                strokeWidth={3.5}
+                strokeDasharray="5 19"
+                className={cn(
+                  // Beads wider than the line, so they read on a running branch's own blue too.
+                  "animate-canvas-flow stroke-info/55 transition-[d,opacity] duration-420 ease-drawer group-data-[hidden=true]/canvas:animate-none motion-reduce:animate-none motion-reduce:stroke-info/40 motion-reduce:transition-opacity motion-reduce:[stroke-dasharray:none] motion-reduce:[stroke-width:3]",
+                  activeFocusId !== null &&
+                    edge.to !== activeFocusId &&
+                    edge.from !== activeFocusId &&
+                    "opacity-40",
+                  lensed !== null && !lensed.lit.has(edge.to) && "opacity-15",
+                )}
+              />
+            ) : null,
+          )}
           {pulses.map((pulse) => (
             <PulseDot
               key={pulse.key}

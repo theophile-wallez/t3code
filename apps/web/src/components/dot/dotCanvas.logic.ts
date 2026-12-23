@@ -70,6 +70,8 @@ export interface CanvasEdge {
   readonly points: ReadonlyArray<readonly [number, number]>;
   readonly state: CanvasNodeState;
   readonly tier: CanvasTier;
+  /** Something below it is running: the canvas lets the work flow along it. */
+  readonly live: boolean;
 }
 
 export interface CanvasLayout {
@@ -135,6 +137,8 @@ interface Branch {
   readonly leaves: number;
   /** Something under it waits on me, so tier 0 keeps it. */
   readonly urgent: boolean;
+  /** It or something under it is running. */
+  readonly live: boolean;
 }
 
 function branchOf(
@@ -173,6 +177,7 @@ function branchOf(
       children.reduce((sum, child) => sum + child.leaves, 0),
     ),
     urgent: node.state === "needsYou" || children.some((child) => child.urgent),
+    live: node.state === "running" || children.some((child) => child.live),
   };
 }
 
@@ -188,6 +193,7 @@ function fold(id: string, foldKey: string, titles: ReadonlyArray<string>, open: 
     children: [],
     leaves: 1,
     urgent: false,
+    live: false,
   };
 }
 
@@ -291,6 +297,7 @@ export function layoutCanvas(input: {
           children: [],
           leaves: 1,
           urgent: true,
+          live: false,
         })),
         ...(expanded ? roots : open).map((root) => branchOf(root, extraChildren, input.expanded)),
       ];
@@ -355,6 +362,7 @@ export function layoutCanvas(input: {
         ...curve(0, 0, angle, tx, ty, angle),
         state,
         tier: 0,
+        live: !plan.wrapped && plan.branches.some((branch) => branch.live),
       });
     if (plan.wrapped) continue;
 
@@ -410,6 +418,7 @@ export function layoutCanvas(input: {
         ...curve(parent.x, parent.y, parent.angle, x, y, nodeAngle),
         state: branch.state,
         tier,
+        live: branch.live,
       });
       if (branch.children.length === 0) {
         leafCursor += step;
@@ -449,6 +458,7 @@ export function layoutCanvas(input: {
       ...curve(0, 0, angle, x, y, angle),
       state: "done",
       tier: 0,
+      live: false,
     });
   }
 

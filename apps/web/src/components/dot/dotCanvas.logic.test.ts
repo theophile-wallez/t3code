@@ -345,3 +345,22 @@ describe("pins", () => {
     });
   });
 });
+
+describe("live edges", () => {
+  it("flows along every edge above running work, and stops once nothing below runs", () => {
+    const threads = [
+      thread("lead", { group: group("a"), completedAt: DAY + 1 }),
+      thread("worker", { group: group("a"), parentThreadId: "lead", running: true }),
+      thread("idle", { group: group("a"), completedAt: DAY + 2 }),
+    ];
+    const liveEdges = (layout: ReturnType<typeof layoutOf>) =>
+      layout.edges.filter((edge) => edge.live).map((edge) => edge.to);
+    expect(liveEdges(layoutOf(threads)).toSorted()).toEqual(
+      ["thread:lead", "thread:worker", "topic:a"].toSorted(),
+    );
+    const finished = threads.map((each) =>
+      each.id === "worker" ? { ...each, running: false, completedAt: DAY + 3 } : each,
+    );
+    expect(liveEdges(layoutOf(finished))).toEqual([]);
+  });
+});
