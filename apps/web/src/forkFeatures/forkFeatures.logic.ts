@@ -78,6 +78,14 @@ export const FORK_FEATURES = [
       "Slack messages and GitHub comments Pip drafts show as cards you edit and send with one click.",
   },
   {
+    id: "pipOverview",
+    group: "pip",
+    parent: "pip",
+    title: "Overview canvas",
+    description:
+      "A switch in Pip's header between the chat and a canvas: Pip at the centre, each topic a branch with its threads, PRs and workers. Zoom for detail, click a node to talk to it, drag out of one to start a new branch.",
+  },
+  {
     id: "pipNotificationChips",
     group: "pip",
     parent: "pip",

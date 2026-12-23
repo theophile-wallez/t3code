@@ -1,0 +1,1418 @@
+// oxlint-disable t3code/no-untranslated-copy -- Fork-only feature, English only.
+import {
+  ArrowUpIcon,
+  CheckIcon,
+  ExternalLinkIcon,
+  GitBranchPlusIcon,
+  MaximizeIcon,
+  MinusIcon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+
+import { cn } from "../../lib/utils";
+import { usePullRequestChipState } from "../references/referenceHooks";
+import type { TrackedTask } from "../../../vite/forkTaskTrackerModel";
+import { Button } from "../ui/button";
+import { Textarea } from "../ui/textarea";
+import { DotAvatar } from "./DotAvatar";
+import type { DotMood } from "./dot.logic";
+import {
+  TIER_1_ZOOM,
+  TIER_2_ZOOM,
+  WRAPPED_KEY,
+  canvasBounds,
+  layoutCanvas,
+  recentEvents,
+  shortTitle,
+  tierOf,
+  topicAttention,
+  type CanvasNode,
+  type CanvasNodeState,
+  type CanvasTier,
+  type RecentEvent,
+} from "./dotCanvas.logic";
+import {
+  PULL_REQUEST_STEPS,
+  pullRequestProgress,
+  type Overview,
+  type OverviewAsk,
+  type OverviewPullRequest,
+  type OverviewThread,
+  type OverviewTopic,
+  type PullRequestTone,
+} from "./dotOverview.logic";
+
+// Fork-only: Pip's canvas. Pip at the centre, a branch per topic, threads and workers growing
+// outward. Calm by default: details only on the node I zoom into, hover or focus.
+
+export interface CanvasMessage {
+  readonly id: string;
+  readonly who: "you" | "agent";
+  readonly text: string;
+  readonly at: number;
+}
+
+export interface DotCanvasProps {
+  readonly overview: Overview;
+  readonly pipName: string;
+  readonly pipHue: string;
+  readonly pipMood: DotMood;
+  readonly now: number;
+  readonly tasks: ReadonlyArray<TrackedTask>;
+  /** Threads I branched off a node, by new thread id: they hang under that node. */
+  readonly branchParents: ReadonlyMap<string, string>;
+  /** The last few messages of a thread, a topic (with Pip about it) or Pip. */
+  readonly renderMessages: (node: CanvasNode) => ReactNode;
+  readonly onOpenThread: (thread: OverviewThread) => void;
+  readonly onSettle: (thread: OverviewThread) => void;
+  readonly onAnswer: (ask: OverviewAsk, answer: string) => Promise<boolean>;
+  readonly onDismiss: (ask: OverviewAsk) => void;
+  readonly onSendToThread: (thread: OverviewThread, text: string) => Promise<boolean>;
+  readonly onSendToPip: (topic: OverviewTopic | null, text: string) => Promise<boolean>;
+  /** Starts a thread off a node with its context; resolves to the new thread's id. */
+  readonly onBranch: (source: CanvasNode, text: string) => Promise<string | null>;
+  /** Opens focused on this node, for previews. */
+  readonly initialFocus?: string | undefined;
+  readonly initialZoom?: number | undefined;
+}
+
+interface Camera {
+  x: number;
+  y: number;
+  k: number;
+}
+
+const MIN_ZOOM = 0.3;
+const MAX_ZOOM = 2.2;
+const FOCUS_ZOOM = 1.15;
+const INITIAL_ZOOM = 0.6;
+const MOVE_MS = 420;
+const RECENT_LIMIT = 6;
+const HOVER_DELAY_MS = 150;
+
+const reducedMotion = () =>
+  typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** `--ease-drawer` (cubic-bezier(0.32, 0.72, 0, 1)), so the camera and moving nodes travel together. */
+function easeDrawer(t: number) {
+  const bezier = (a: number, b: number, u: number) =>
+    3 * a * u * (1 - u) ** 2 + 3 * b * u ** 2 * (1 - u) + u ** 3;
+  let lo = 0;
+  let hi = 1;
+  for (let index = 0; index < 24; index += 1) {
+    const mid = (lo + hi) / 2;
+    if (bezier(0.32, 0, mid) < t) lo = mid;
+    else hi = mid;
+  }
+  return bezier(0.72, 1, (lo + hi) / 2);
+}
+
+function ago(at: number, now: number) {
+  const minutes = Math.max(0, Math.round((now - at) / 60_000));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+}
+
+const ANSWERS = { yesNo: ["Yes", "No"], ship: ["Ship", "Not yet"] } as const;
+
+const EDGE_STROKE: Record<CanvasNodeState, string> = {
+  needsYou: "stroke-warning",
+  ask: "stroke-warning",
+  running: "stroke-info",
+  queued: "stroke-info/50",
+  failed: "stroke-destructive/80",
+  fresh: "stroke-success/80",
+  idle: "stroke-muted-foreground/45",
+  done: "stroke-muted-foreground/20",
+};
+
+function statusLine(node: CanvasNode, now: number): string {
+  if (node.kind === "ask")
+    return `${node.ask.answers === "ship" ? "Waits for your call" : "Asks you"} · ${ago(node.ask.at, now)}`;
+  if (node.kind !== "thread") return "";
+  const { thread } = node;
+  switch (node.state) {
+    case "needsYou":
+      return thread.needsInput === "approval" ? "Waiting on your approval" : "Waiting on you";
+    case "running":
+      return thread.runningSince ? `Running · ${ago(thread.runningSince, now)}` : "Running";
+    case "queued":
+      return "Queued";
+    case "fresh":
+      return `New result · ${ago(thread.completedAt ?? thread.activityAt, now)}`;
+    case "failed":
+      return `Failed · ${ago(thread.completedAt ?? thread.activityAt, now)}`;
+    case "done":
+      return `Done · ${ago(thread.settledAt ?? thread.activityAt, now)}`;
+    default:
+      return `Idle · ${ago(thread.activityAt, now)}`;
+  }
+}
+
+function topicLine(topic: OverviewTopic) {
+  const { counts } = topic;
+  const parts = [
+    topic.asks.length + counts.needsYou > 0
+      ? `${topic.asks.length + counts.needsYou} waiting on you`
+      : null,
+    counts.running > 0 ? `${counts.running} running` : null,
+    counts.fresh > 0 ? `${counts.fresh} new` : null,
+    counts.failed > 0 ? `${counts.failed} failed` : null,
+    counts.done > 0 ? `${counts.done} done today` : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : "Quiet";
+}
+
+function topicName(topic: OverviewTopic) {
+  return topic.kind === "pip" ? "Pip's jobs" : topic.name;
+}
+
+/** The task Pip tracks for a thread, found through the thread link in its links. */
+function taskOf(tasks: ReadonlyArray<TrackedTask>, threadIds: ReadonlyArray<string>) {
+  return tasks.find(
+    (task) =>
+      task.state !== "done" &&
+      task.links.some((link) => threadIds.some((id) => link.url.endsWith(`/${id}`))),
+  );
+}
+
+function StateGlyph(props: {
+  readonly state: CanvasNodeState;
+  readonly size?: "sm" | "md" | "lg";
+  readonly className?: string;
+}) {
+  const size = props.size ?? "sm";
+  const urgent = props.state === "needsYou" || props.state === "ask";
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "relative flex shrink-0 items-center justify-center rounded-full transition-[background-color,box-shadow] duration-500 motion-reduce:transition-none",
+        size === "sm" && "size-2.5",
+        size === "md" && "size-3.5",
+        size === "lg" && "size-4.5",
+        urgent && "bg-warning shadow-md ring-4 shadow-warning/60 ring-warning/25",
+        props.state === "running" && "bg-info ring-4 ring-info/20",
+        props.state === "queued" && "border border-info/70 bg-background",
+        props.state === "failed" && "bg-destructive ring-4 ring-destructive/20",
+        props.state === "fresh" && "border-2 border-success bg-background",
+        props.state === "idle" && "bg-muted-foreground/45",
+        props.state === "done" && "border border-muted-foreground/35 bg-background",
+        props.className,
+      )}
+    >
+      {urgent ? (
+        <span className="absolute inset-0 animate-status-ping rounded-full bg-warning/60 motion-reduce:hidden" />
+      ) : null}
+      {props.state === "fresh" ? <span className="size-1 rounded-full bg-success" /> : null}
+    </span>
+  );
+}
+
+const PR_TONE: Record<PullRequestTone, string> = {
+  idle: "bg-muted-foreground/45",
+  running: "bg-info",
+  failed: "bg-destructive",
+  waiting: "bg-warning",
+  done: "bg-success",
+};
+
+function PullRequestChip(props: { readonly pullRequest: OverviewPullRequest }) {
+  const { repo, number, url } = props.pullRequest;
+  const { chip } = usePullRequestChipState(repo, number);
+  const progress = chip ? pullRequestProgress(chip) : null;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={
+        chip
+          ? `#${number} ${chip.title}: ${progress!.label}, step ${progress!.step} of ${PULL_REQUEST_STEPS}`
+          : `${repo}#${number}`
+      }
+      onClick={(event) => event.stopPropagation()}
+      className="inline-flex h-5 min-w-0 items-center gap-1 rounded-md bg-muted/70 px-1.5 text-2xs text-muted-foreground hover:text-foreground"
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          progress ? PR_TONE[progress.tone] : "bg-muted-foreground/30",
+        )}
+      />
+      <span className="font-medium text-foreground/85 tabular-nums">#{number}</span>
+      {progress ? <span className="tabular-nums">{progress.label}</span> : null}
+    </a>
+  );
+}
+
+/** Steps Pip tracks for this work, as a thin segmented bar and a count. */
+function TaskProgress(props: { readonly task: TrackedTask }) {
+  const { steps } = props.task;
+  const done = steps.filter((step) => step.state === "done").length;
+  return (
+    <span
+      className="flex min-w-0 items-center gap-1.5"
+      role="img"
+      aria-label={`${props.task.title}: ${props.task.steps.filter((step) => step.state === "done").length} of ${props.task.steps.length} steps done`}
+    >
+      <span className="flex h-1 w-16 shrink-0 gap-px overflow-hidden rounded-full">
+        {steps.map((step, index) => (
+          <span
+            key={step.id ?? index}
+            className={cn(
+              "h-full flex-1",
+              step.state === "done" && "bg-success/80",
+              step.state === "active" && "bg-info",
+              (step.state === "blocked" || step.state === "error") && "bg-warning",
+              step.state === "pending" && "bg-muted-foreground/20",
+            )}
+          />
+        ))}
+      </span>
+      <span className="text-2xs text-muted-foreground tabular-nums">
+        {done}/{steps.length}
+      </span>
+    </span>
+  );
+}
+
+/** Messages on a focused card: the last few, one or two lines each until clicked. */
+export function CanvasMessages(props: {
+  readonly messages: ReadonlyArray<CanvasMessage>;
+  readonly now: number;
+  readonly agentName: string;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (props.messages.length === 0) return null;
+  return (
+    <ol className="flex flex-col gap-1.5">
+      {props.messages.map((message) => (
+        <li key={message.id}>
+          <button
+            type="button"
+            onClick={() => setOpen((id) => (id === message.id ? null : message.id))}
+            className={cn(
+              "flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-xs",
+              message.who === "you" ? "bg-primary/8" : "bg-muted/60",
+            )}
+          >
+            <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+              <span className="font-medium text-foreground/75">
+                {message.who === "you" ? "You" : props.agentName}
+              </span>
+              <span className="tabular-nums">{ago(message.at, props.now)}</span>
+            </span>
+            <span
+              className={cn(
+                "text-foreground/90 wrap-anywhere whitespace-pre-line",
+                open !== message.id && "line-clamp-2",
+              )}
+            >
+              {message.text}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function CardComposer(props: {
+  readonly placeholder: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly onSend: (text: string) => Promise<boolean>;
+  /** Escape: the composer swallows keys, so it closes what it belongs to itself. */
+  readonly onCancel: () => void;
+  readonly autoFocus?: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    const text = props.value.trim();
+    if (!text || busy) return;
+    setBusy(true);
+    const sent = await props.onSend(text);
+    setBusy(false);
+    if (sent) props.onChange("");
+  };
+  return (
+    <div className="flex items-end gap-1.5">
+      <Textarea
+        size="sm"
+        rows={1}
+        value={props.value}
+        autoFocus={props.autoFocus}
+        placeholder={props.placeholder}
+        aria-label={props.placeholder}
+        className="[&_textarea]:resize-none"
+        onChange={(event) => props.onChange(event.target.value)}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Escape") props.onCancel();
+          else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            void send();
+          }
+        }}
+      />
+      <Button
+        size="icon-xs"
+        aria-label="Send"
+        disabled={busy || props.value.trim() === ""}
+        className="mb-0.5 shrink-0"
+        onClick={() => void send()}
+      >
+        <ArrowUpIcon />
+      </Button>
+    </div>
+  );
+}
+
+function nodeTitle(node: CanvasNode, pipName: string) {
+  switch (node.kind) {
+    case "pip":
+      return pipName;
+    case "topic":
+      return topicName(node.topic);
+    case "thread":
+      return node.thread.title;
+    case "ask":
+      return node.ask.headline;
+    case "fold":
+      return `${node.count} done`;
+  }
+}
+
+/**
+ * One node on the canvas: a glyph and a few words, a small card at the card zoom, the full card when
+ * focused. Its world position comes from CSS variables, so panning never re-renders it.
+ */
+function CanvasNodeView(props: {
+  readonly node: CanvasNode;
+  readonly tier: CanvasTier;
+  readonly focused: boolean;
+  readonly hovered: boolean;
+  readonly highlighted: boolean;
+  readonly dimmed: boolean;
+  readonly pipName: string;
+  readonly pipHue: string;
+  readonly pipMood: DotMood;
+  readonly now: number;
+  readonly task: TrackedTask | undefined;
+  readonly onPointerEnter: () => void;
+  readonly onPointerLeave: () => void;
+  readonly onClick: () => void;
+  readonly onKeyboardFocus: () => void;
+  readonly children?: ReactNode;
+}) {
+  const { node, tier } = props;
+  const right = Math.cos(node.angle) >= -0.05;
+  const visible = node.tier <= tier || props.focused || props.highlighted;
+  const style = {
+    "--x": node.x,
+    "--y": node.y,
+    translate: "calc(var(--x) * var(--k) * 1px) calc(var(--y) * var(--k) * 1px)",
+  } as CSSProperties;
+  const urgent = node.state === "needsYou" || node.state === "ask";
+  const card =
+    props.focused ||
+    props.hovered ||
+    (tier === 2 && ((node.kind === "thread" && node.state !== "done") || node.kind === "ask"));
+  const title = nodeTitle(node, props.pipName);
+
+  let label: ReactNode = null;
+  if (node.kind === "pip") {
+    label = null;
+  } else if (node.kind === "topic") {
+    const attention = topicAttention(node.topic);
+    label = (
+      <span
+        className={cn(
+          "flex items-center gap-1.5 text-sm font-medium",
+          node.topic.wrapped ? "text-muted-foreground/60" : "text-foreground",
+        )}
+      >
+        {shortTitle(topicName(node.topic), 24)}
+        {attention > 0 ? (
+          <span
+            className={cn(
+              "flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-3xs font-semibold text-black tabular-nums",
+              node.topic.asks.length + node.topic.counts.needsYou > 0 ? "bg-warning" : "bg-success",
+            )}
+          >
+            {attention}
+          </span>
+        ) : null}
+      </span>
+    );
+  } else if (node.kind === "fold") {
+    label = (
+      <span className="rounded-full bg-muted/80 px-1.5 py-px text-2xs text-muted-foreground">
+        {node.topicKey === WRAPPED_KEY ? `${node.count} topics done today` : `+${node.count} done`}
+      </span>
+    );
+  } else if (tier >= 1 || urgent) {
+    label = (
+      <span
+        className={cn(
+          "text-xs",
+          urgent
+            ? "font-medium text-warning-foreground"
+            : node.state === "done"
+              ? "text-muted-foreground/55"
+              : "text-muted-foreground",
+        )}
+      >
+        {node.kind === "ask" ? shortTitle(node.ask.headline, 34) : shortTitle(node.thread.title)}
+      </span>
+    );
+  }
+
+  return (
+    <div
+      data-canvas-node={node.id}
+      style={style}
+      // The card can appear over the glyph between press and release; listening here catches both.
+      onClick={props.focused ? undefined : props.onClick}
+      className={cn(
+        "pointer-events-none absolute top-0 left-0",
+        "transition-[translate,opacity] duration-420 ease-drawer group-data-[moving=true]/canvas:transition-none motion-reduce:transition-opacity",
+        "starting:opacity-0",
+        visible ? "opacity-100" : "opacity-0",
+        props.dimmed && visible && "opacity-35",
+        (props.focused || props.hovered) && "z-30",
+        urgent && "z-10",
+      )}
+    >
+      {node.kind === "pip" ? (
+        <button
+          type="button"
+          aria-label={props.pipName}
+          onFocus={(event) =>
+            event.currentTarget.matches(":focus-visible") && props.onKeyboardFocus()
+          }
+          onPointerEnter={props.onPointerEnter}
+          onPointerLeave={props.onPointerLeave}
+          className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          <DotAvatar
+            hue={props.pipHue}
+            mood={props.pipMood}
+            size={tier === 0 ? 52 : 60}
+            title={props.pipName}
+          />
+        </button>
+      ) : (
+        <button
+          type="button"
+          aria-label={title}
+          tabIndex={visible ? 0 : -1}
+          onFocus={(event) =>
+            event.currentTarget.matches(":focus-visible") && props.onKeyboardFocus()
+          }
+          onPointerEnter={props.onPointerEnter}
+          onPointerLeave={props.onPointerLeave}
+          disabled={node.kind === "fold" && !node.expands}
+          className={cn(
+            "absolute flex -translate-y-1/2 items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            visible && "pointer-events-auto",
+            right
+              ? "-translate-x-[9px] flex-row"
+              : "translate-x-[calc(-100%+9px)] flex-row-reverse",
+            card && node.kind !== "topic" && node.kind !== "fold" && "opacity-0",
+          )}
+        >
+          <span className="flex size-[18px] items-center justify-center">
+            <StateGlyph state={node.state} size={node.kind === "topic" ? "lg" : "sm"} />
+          </span>
+          <span className={cn("whitespace-nowrap", right ? "ps-1.5" : "pe-1.5")}>{label}</span>
+        </button>
+      )}
+      {props.highlighted ? (
+        <span
+          aria-hidden
+          className="absolute size-9 -translate-1/2 rounded-full ring-2 ring-primary/60"
+        />
+      ) : null}
+      {card && node.kind !== "pip" && node.kind !== "fold" ? (
+        <div
+          className={cn(
+            "absolute top-0 flex -translate-y-[22px] flex-col",
+            right ? "-left-[13px]" : "-right-[13px] items-end",
+          )}
+        >
+          <div
+            role="group"
+            aria-label={title}
+            onPointerEnter={props.onPointerEnter}
+            onPointerLeave={props.onPointerLeave}
+            className={cn(
+              "pointer-events-auto flex flex-col gap-2 rounded-xl border p-2.5 text-popover-foreground shadow-lg/5",
+              props.focused ? "bg-popover/95 backdrop-blur-sm select-text" : "bg-popover",
+              "transition-[opacity,scale] duration-200 ease-out starting:scale-95 starting:opacity-0 motion-reduce:transition-opacity motion-reduce:starting:scale-100",
+              right ? "origin-top-left" : "origin-top-right",
+              props.focused ? "w-80 cursor-auto" : "w-56 cursor-pointer",
+              urgent ? "border-warning/50" : "border-border",
+            )}
+          >
+            <div className="flex min-w-0 items-start gap-2">
+              <span className="flex h-[18px] items-center">
+                <StateGlyph state={node.state} size={node.kind === "topic" ? "md" : "sm"} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div
+                  className={cn(
+                    "text-sm leading-4.5 font-medium wrap-anywhere",
+                    props.focused ? "line-clamp-3" : "line-clamp-2",
+                  )}
+                >
+                  {title}
+                </div>
+                <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
+                  <span className={cn(urgent && "font-medium text-warning-foreground")}>
+                    {node.kind === "topic" ? topicLine(node.topic) : statusLine(node, props.now)}
+                  </span>
+                </div>
+              </div>
+            </div>
+            {props.task || (node.kind === "thread" && node.thread.pullRequests.length > 0) ? (
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 ps-4.5">
+                {props.task ? <TaskProgress task={props.task} /> : null}
+                {node.kind === "thread"
+                  ? node.thread.pullRequests
+                      .slice(0, props.focused ? 6 : 2)
+                      .map((pr) => (
+                        <PullRequestChip key={`${pr.repo}#${pr.number}`} pullRequest={pr} />
+                      ))
+                  : null}
+                {node.kind === "thread" && !props.focused && node.thread.pullRequests.length > 2 ? (
+                  <span className="text-2xs text-muted-foreground">
+                    +{node.thread.pullRequests.length - 2}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+            {props.focused ? props.children : null}
+          </div>
+        </div>
+      ) : null}
+      {node.kind === "pip" && props.focused ? (
+        <div className="absolute top-10 left-0 -translate-x-1/2">
+          <div className="pointer-events-auto flex w-80 origin-top flex-col gap-2 rounded-xl border bg-popover/95 p-2.5 shadow-lg/5 backdrop-blur-sm transition-[opacity,scale] duration-200 ease-out select-text starting:scale-95 starting:opacity-0 motion-reduce:transition-opacity motion-reduce:starting:scale-100">
+            <div className="text-sm font-medium">{props.pipName}</div>
+            {props.children}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+interface BranchDraft {
+  readonly sourceId: string;
+  /** Where the new branch grows, in world units like the nodes. */
+  readonly x: number;
+  readonly y: number;
+  readonly dragging: boolean;
+  /** Where the drag started: a release close to it is a click, which places the branch for me. */
+  readonly fromX: number;
+  readonly fromY: number;
+}
+
+/** Pip's canvas: pan, zoom, focus a node to talk to it, drag out of one to start a branch. */
+export function DotCanvas(props: DotCanvasProps) {
+  const { overview, now } = props;
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const layout = layoutCanvas({ overview, expanded, branchParents: props.branchParents });
+  const viewport = useRef<HTMLDivElement>(null);
+  const worldLayer = useRef<HTMLDivElement>(null);
+  const edgesGroup = useRef<SVGGElement>(null);
+  const zoomLabel = useRef<HTMLSpanElement>(null);
+  const camera = useRef<Camera>({ x: 0, y: 0, k: props.initialZoom ?? INITIAL_ZOOM });
+  const appliedZoom = useRef<number | null>(null);
+  const flight = useRef<number | null>(null);
+  const settle = useRef<number | null>(null);
+  const hoverTimer = useRef<number | null>(null);
+  const anchor = useRef<{ readonly id: string; readonly x: number; readonly y: number } | null>(
+    null,
+  );
+  const [tier, setTier] = useState<CanvasTier>(tierOf(props.initialZoom ?? INITIAL_ZOOM));
+  const [focusedId, setFocusedId] = useState<string | null>(props.initialFocus ?? null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [branchDraft, setBranch] = useState<BranchDraft | null>(null);
+  const placed = useRef(false);
+
+  // A node that left the layout (settled, folded, archived elsewhere) takes its focus and branch with it.
+  const focused = focusedId ? (layout.byId.get(focusedId) ?? null) : null;
+  const activeFocusId = focused?.id ?? null;
+  const branchSource = branchDraft ? (layout.byId.get(branchDraft.sourceId) ?? null) : null;
+  const branch = branchSource ? branchDraft : null;
+  const recent = recentEvents(layout, RECENT_LIMIT);
+
+  /** Moves the world under the camera. Panning only translates two layers; zoom restyles the nodes. */
+  const apply = (moving: boolean) => {
+    const element = viewport.current;
+    if (!element) return;
+    const { x, y, k } = camera.current;
+    if (appliedZoom.current !== k) {
+      element.style.setProperty("--k", String(k));
+      appliedZoom.current = k;
+      if (zoomLabel.current) zoomLabel.current.textContent = `${Math.round(k * 100)}%`;
+      setTier(tierOf(k));
+    }
+    if (worldLayer.current) worldLayer.current.style.translate = `${x}px ${y}px`;
+    edgesGroup.current?.setAttribute("transform", `translate(${x} ${y}) scale(${k})`);
+    if (moving) {
+      element.dataset.moving = "true";
+      if (settle.current !== null) window.clearTimeout(settle.current);
+      settle.current = window.setTimeout(() => {
+        element.dataset.moving = "false";
+        settle.current = null;
+      }, 140);
+    }
+  };
+
+  const stopFlight = () => {
+    if (flight.current !== null) cancelAnimationFrame(flight.current);
+    flight.current = null;
+  };
+
+  /**
+   * Glides the camera. `moving` freezes node transitions for a user move; a follow keeps them on,
+   * so the camera and the nodes travel together.
+   */
+  const flyTo = (target: Camera, moving = true) => {
+    stopFlight();
+    if (reducedMotion()) {
+      camera.current = target;
+      apply(moving);
+      return;
+    }
+    const from = { ...camera.current };
+    let start: number | null = null;
+    const step = (time: number) => {
+      start ??= time;
+      const t = Math.min(1, (time - start) / MOVE_MS);
+      const e = easeDrawer(t);
+      camera.current = {
+        x: from.x + (target.x - from.x) * e,
+        y: from.y + (target.y - from.y) * e,
+        k: from.k + (target.k - from.k) * e,
+      };
+      apply(moving);
+      flight.current = t < 1 ? requestAnimationFrame(step) : null;
+    };
+    flight.current = requestAnimationFrame(step);
+  };
+
+  const size = () => {
+    const rect = viewport.current?.getBoundingClientRect();
+    return { w: rect?.width ?? 1200, h: rect?.height ?? 800 };
+  };
+
+  const fit = (fly: boolean) => {
+    const { w, h } = size();
+    const bounds = canvasBounds(layout, 0);
+    const pad = 160;
+    // Fitting lands zoomed out on purpose: topics and what waits on me, nothing else.
+    const k = Math.min(
+      TIER_1_ZOOM - 0.02,
+      Math.max(
+        MIN_ZOOM,
+        Math.min(
+          w / (bounds.maxX - bounds.minX + pad * 2),
+          h / (bounds.maxY - bounds.minY + pad * 2),
+        ),
+      ),
+    );
+    const cx = (bounds.minX + bounds.maxX) / 2;
+    const cy = (bounds.minY + bounds.maxY) / 2;
+    const target = { x: w / 2 - cx * k, y: h / 2 - cy * k, k };
+    if (fly) flyTo(target);
+    else {
+      camera.current = target;
+      apply(true);
+    }
+  };
+
+  /** Where the camera sits to show a node in the middle, with room for its card on its far side. */
+  const cameraFor = (node: CanvasNode, k: number): Camera => {
+    const { w, h } = size();
+    const right = Math.cos(node.angle) >= -0.05;
+    const shiftX = node.kind === "pip" ? 0 : right ? 150 : -150;
+    const shiftY = node.kind === "pip" ? 130 : 90;
+    return { x: w / 2 - node.x * k - shiftX, y: h / 2 - node.y * k - shiftY, k };
+  };
+
+  const zoomFor = (node: CanvasNode) =>
+    Math.max(camera.current.k, node.kind === "pip" || node.kind === "topic" ? 0.95 : FOCUS_ZOOM);
+
+  const focus = (id: string | null) => {
+    setFocusedId(id);
+    setBranch(null);
+    const node = id ? layout.byId.get(id) : null;
+    if (node) flyTo(cameraFor(node, zoomFor(node)));
+  };
+
+  const zoomBy = (factor: number, cx?: number, cy?: number) => {
+    stopFlight();
+    const { w, h } = size();
+    const px = cx ?? w / 2;
+    const py = cy ?? h / 2;
+    const { x, y, k } = camera.current;
+    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k * factor));
+    camera.current = { k: next, x: px - ((px - x) / k) * next, y: py - ((py - y) / k) * next };
+    apply(true);
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the DOM camera: places it once the viewport has a size, then follows the focused node when live data moves it.
+  useLayoutEffect(() => {
+    if (!placed.current) {
+      placed.current = true;
+      const node = props.initialFocus ? layout.byId.get(props.initialFocus) : null;
+      if (node) {
+        camera.current = cameraFor(node, Math.max(props.initialZoom ?? 0, zoomFor(node)));
+        apply(true);
+      } else if (props.initialZoom) {
+        const { w, h } = size();
+        camera.current = { k: props.initialZoom, x: w / 2, y: h / 2 };
+        apply(true);
+      } else fit(false);
+    }
+    // The focused card is where I type: when a re-layout moves its node, the camera follows it.
+    const previous = anchor.current;
+    anchor.current = focused ? { id: focused.id, x: focused.x, y: focused.y } : null;
+    if (!focused || previous?.id !== focused.id) return;
+    const dx = focused.x - previous.x;
+    const dy = focused.y - previous.y;
+    if (dx === 0 && dy === 0) return;
+    const { x, y, k } = camera.current;
+    flyTo({ x: x - dx * k, y: y - dy * k, k }, false);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a non-passive DOM wheel listener, so the page neither scrolls nor zooms.
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent) => {
+      if ((event.target as HTMLElement).closest("[data-canvas-scroll]")) return;
+      event.preventDefault();
+      const rect = element.getBoundingClientRect();
+      if (event.ctrlKey || event.metaKey) {
+        zoomBy(Math.exp(-event.deltaY * 0.01), event.clientX - rect.left, event.clientY - rect.top);
+        return;
+      }
+      stopFlight();
+      camera.current = {
+        ...camera.current,
+        x: camera.current.x - event.deltaX,
+        y: camera.current.y - event.deltaY,
+      };
+      apply(true);
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  });
+
+  const hoverOn = (id: string) => {
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+    // Sweeping across a dense canvas shouldn't pop a card per glyph; once one is open, the next is instant.
+    if (hoveredId !== null) {
+      setHoveredId(id);
+      return;
+    }
+    hoverTimer.current = window.setTimeout(() => {
+      hoverTimer.current = null;
+      setHoveredId(id);
+    }, HOVER_DELAY_MS);
+  };
+  const hoverOff = (id: string) => {
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+    setHoveredId((current) => (current === id ? null : current));
+  };
+
+  const drag = useRef<{ x: number; y: number; moved: boolean; id: number } | null>(null);
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("button, a, textarea, input, [role=group], [data-canvas-chrome]")) return;
+    stopFlight();
+    drag.current = { x: event.clientX, y: event.clientY, moved: false, id: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (branch?.dragging) {
+      setBranch({ ...branch, ...worldOf(event) });
+      return;
+    }
+    const state = drag.current;
+    if (!state || state.id !== event.pointerId) return;
+    const dx = event.clientX - state.x;
+    const dy = event.clientY - state.y;
+    if (!state.moved && Math.hypot(dx, dy) < 3) return;
+    state.moved = true;
+    state.x = event.clientX;
+    state.y = event.clientY;
+    camera.current = { ...camera.current, x: camera.current.x + dx, y: camera.current.y + dy };
+    apply(true);
+  };
+  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (branch?.dragging && branchSource) {
+      const clicked =
+        Math.hypot(branch.x - branch.fromX, branch.y - branch.fromY) * camera.current.k < 8;
+      setBranch(clicked ? placedBranch(branchSource) : { ...branch, dragging: false });
+      return;
+    }
+    const state = drag.current;
+    drag.current = null;
+    if (state && !state.moved && state.id === event.pointerId) {
+      setFocusedId(null);
+      setBranch(null);
+    }
+  };
+  const onPointerCancel = () => {
+    drag.current = null;
+    if (branch?.dragging) setBranch(null);
+  };
+
+  const worldOf = (event: { readonly clientX: number; readonly clientY: number }) => {
+    const rect = viewport.current!.getBoundingClientRect();
+    const { x, y, k } = camera.current;
+    return { x: (event.clientX - rect.left - x) / k, y: (event.clientY - rect.top - y) / k };
+  };
+
+  /** A branch placed for me: beside the focused card, inside the canvas. */
+  const placedBranch = (node: CanvasNode): BranchDraft => {
+    const { x: cx, y: cy, k } = camera.current;
+    const at = { x: node.x * k + cx, y: node.y * k + cy };
+    const { w, h } = size();
+    const right = Math.cos(node.angle) >= -0.05;
+    // Beside the card on its far side, or on the near side when that runs off the canvas.
+    const far = right ? at.x + 360 : at.x - 660;
+    const near = right ? at.x - 330 : at.x + 30;
+    const x = node.kind === "pip" ? at.x - 150 : far < 24 || far > w - 320 ? near : far;
+    const y = node.kind === "pip" ? at.y - 170 : at.y;
+    const worldX = (Math.min(Math.max(x, 24), w - 320) - cx) / k;
+    const worldY = (Math.min(Math.max(y, 24), h - 150) - cy) / k;
+    return {
+      sourceId: node.id,
+      x: worldX,
+      y: worldY,
+      dragging: false,
+      fromX: worldX,
+      fromY: worldY,
+    };
+  };
+
+  const startBranch = (node: CanvasNode, event?: ReactPointerEvent) => {
+    if (!event) {
+      setBranch(placedBranch(node));
+      return;
+    }
+    // Captured so a release outside the canvas still ends the drag.
+    viewport.current?.setPointerCapture(event.pointerId);
+    const { x, y } = worldOf(event);
+    setBranch({ sourceId: node.id, x, y, dragging: true, fromX: x, fromY: y });
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest("textarea, input")) return;
+    // Cmd+B, Cmd+= and friends belong to the app and the browser.
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Escape") {
+      if (branch) setBranch(null);
+      else setFocusedId(null);
+    } else if (event.key === "b" && focused && focused.kind !== "ask" && focused.kind !== "fold") {
+      event.preventDefault();
+      startBranch(focused);
+    } else if (event.key === "+" || event.key === "=") zoomBy(1.25);
+    else if (event.key === "-") zoomBy(0.8);
+    else if (event.key === "0") fit(true);
+  };
+
+  const draftOf = (id: string) => drafts.get(id) ?? "";
+  const setDraft = (id: string, value: string) =>
+    setDrafts((map) => {
+      const next = new Map(map);
+      if (value) next.set(id, value);
+      else next.delete(id);
+      return next;
+    });
+
+  const toggleExpanded = (key: string) =>
+    setExpanded((set) => {
+      const next = new Set(set);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  const unfocus = () => setFocusedId(null);
+
+  const focusedBody = (node: CanvasNode): ReactNode => {
+    const messages = props.renderMessages(node);
+    const branchButton =
+      node.kind !== "ask" ? (
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-keyshortcuts="B"
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            startBranch(node, event);
+          }}
+          onClick={(event) => {
+            // A pointer press already started the drag; Enter and Space arrive as a click with no detail.
+            if (event.detail === 0) startBranch(node);
+          }}
+        >
+          <GitBranchPlusIcon />
+          Branch
+        </Button>
+      ) : null;
+    if (node.kind === "ask") {
+      const [yes, no] = ANSWERS[node.ask.answers];
+      // Once answered the node leaves: step back out to everything.
+      const answer = async (text: string) => {
+        const sent = await props.onAnswer(node.ask, text);
+        if (sent) {
+          setFocusedId(null);
+          fit(true);
+        }
+        return sent;
+      };
+      return (
+        <>
+          {node.ask.body && node.ask.body !== node.ask.headline ? (
+            <p className="ps-4.5 text-xs text-muted-foreground">{node.ask.body}</p>
+          ) : null}
+          <div className="flex flex-wrap gap-1.5 ps-4.5">
+            <Button size="xs" onClick={() => void answer(yes)}>
+              {yes}
+            </Button>
+            <Button size="xs" variant="outline" onClick={() => void answer(no)}>
+              {no}
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              className="ms-auto"
+              onClick={() => {
+                props.onDismiss(node.ask);
+                setFocusedId(null);
+                fit(true);
+              }}
+            >
+              <CheckIcon />
+              Handled
+            </Button>
+          </div>
+          <CardComposer
+            placeholder={`Reply to ${props.pipName}…`}
+            value={draftOf(node.id)}
+            onChange={(value) => setDraft(node.id, value)}
+            onSend={answer}
+            onCancel={unfocus}
+          />
+        </>
+      );
+    }
+    if (node.kind === "thread") {
+      const { thread } = node;
+      return (
+        <>
+          {messages}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="xs"
+              variant={node.state === "needsYou" ? "default" : "outline"}
+              onClick={() => props.onOpenThread(thread)}
+            >
+              <ExternalLinkIcon />
+              {node.state === "needsYou" ? "Answer" : "Open"}
+            </Button>
+            {!thread.settled && !thread.running && node.state !== "needsYou" ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  props.onSettle(thread);
+                  // Settled work folds away: step back out rather than stare at where it was.
+                  setFocusedId(null);
+                  fit(true);
+                }}
+              >
+                <CheckIcon />
+                Settle
+              </Button>
+            ) : null}
+            <span className="ms-auto">{branchButton}</span>
+          </div>
+          <CardComposer
+            placeholder="Message this thread…"
+            value={draftOf(node.id)}
+            onChange={(value) => setDraft(node.id, value)}
+            onSend={(text) => props.onSendToThread(thread, text)}
+            onCancel={unfocus}
+          />
+        </>
+      );
+    }
+    if (node.kind === "topic") {
+      const doneRoots = node.topic.roots.filter((root) => root.state === "done").length;
+      const foldable = node.topic.wrapped ? expanded.has(WRAPPED_KEY) : doneRoots > 0;
+      return (
+        <>
+          {node.topic.asks.map((ask) => {
+            const [yes, no] = ANSWERS[ask.answers];
+            return (
+              <div key={ask.id} className="flex flex-col gap-1.5 rounded-lg bg-warning/8 p-2">
+                <p className="text-xs font-medium wrap-anywhere">{ask.headline}</p>
+                <div className="flex gap-1.5">
+                  <Button size="xs" onClick={() => void props.onAnswer(ask, yes)}>
+                    {yes}
+                  </Button>
+                  <Button size="xs" variant="outline" onClick={() => void props.onAnswer(ask, no)}>
+                    {no}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+          {messages}
+          <div className="flex items-center gap-1.5">
+            {foldable ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  if (node.topic.wrapped) {
+                    toggleExpanded(WRAPPED_KEY);
+                    setFocusedId(null);
+                  } else toggleExpanded(node.topicKey);
+                }}
+              >
+                {node.topic.wrapped
+                  ? "Fold finished topics"
+                  : expanded.has(node.topicKey)
+                    ? "Fold done"
+                    : `Show done (${doneRoots})`}
+              </Button>
+            ) : null}
+            <span className="ms-auto">{branchButton}</span>
+          </div>
+          <CardComposer
+            placeholder={`Ask ${props.pipName} about ${topicName(node.topic)}…`}
+            value={draftOf(node.id)}
+            onChange={(value) => setDraft(node.id, value)}
+            onSend={(text) => props.onSendToPip(node.topic, text)}
+            onCancel={unfocus}
+          />
+        </>
+      );
+    }
+    if (node.kind === "pip") {
+      return (
+        <>
+          {messages}
+          <div className="flex justify-end">{branchButton}</div>
+          <CardComposer
+            placeholder={`Message ${props.pipName}…`}
+            value={draftOf(node.id)}
+            onChange={(value) => setDraft(node.id, value)}
+            onSend={(text) => props.onSendToPip(null, text)}
+            onCancel={unfocus}
+          />
+        </>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <div
+      ref={viewport}
+      role="application"
+      tabIndex={0}
+      aria-label={`${props.pipName}'s canvas`}
+      aria-roledescription="canvas"
+      // Starts frozen so the nodes don't glide in from the origin before the camera is placed.
+      data-moving="true"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onKeyDown={onKeyDown}
+      onDoubleClick={(event) => {
+        if (
+          (event.target as HTMLElement).closest(
+            "button, a, textarea, [role=group], [data-canvas-chrome]",
+          )
+        )
+          return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        zoomBy(1.6, event.clientX - rect.left, event.clientY - rect.top);
+      }}
+      className="group/canvas relative min-h-0 flex-1 touch-none overflow-clip outline-none select-none [background-image:radial-gradient(circle,color-mix(in_srgb,var(--color-muted-foreground)_16%,transparent)_1px,transparent_1px)] [background-size:22px_22px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    >
+      <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible">
+        <g ref={edgesGroup}>
+          {layout.edges.map((edge) => {
+            const visible =
+              edge.tier <= tier || edge.to === activeFocusId || edge.to === highlightId;
+            return (
+              <path
+                key={edge.id}
+                d={edge.d}
+                style={{ d: `path("${edge.d}")` } as CSSProperties}
+                fill="none"
+                vectorEffect="non-scaling-stroke"
+                strokeLinecap="round"
+                strokeWidth={
+                  edge.state === "needsYou" || edge.state === "ask" || edge.state === "running"
+                    ? 1.75
+                    : 1.25
+                }
+                className={cn(
+                  "transition-[d,opacity,stroke] duration-420 ease-drawer motion-reduce:transition-opacity",
+                  EDGE_STROKE[edge.state],
+                  visible ? "opacity-100" : "opacity-0",
+                  activeFocusId !== null &&
+                    edge.to !== activeFocusId &&
+                    edge.from !== activeFocusId &&
+                    "opacity-40",
+                )}
+              />
+            );
+          })}
+          {branch && branchSource ? (
+            <path
+              d={`M${branchSource.x},${branchSource.y} Q${(branchSource.x + branch.x) / 2},${Math.min(branchSource.y, branch.y) - 40} ${branch.x},${branch.y}`}
+              fill="none"
+              vectorEffect="non-scaling-stroke"
+              strokeWidth={1.5}
+              strokeDasharray="5 5"
+              className="stroke-primary"
+            />
+          ) : null}
+        </g>
+      </svg>
+      <div ref={worldLayer} className="pointer-events-none absolute inset-0">
+        {layout.nodes.map((node) => (
+          <CanvasNodeView
+            key={node.id}
+            node={node}
+            tier={tier}
+            focused={node.id === activeFocusId}
+            hovered={node.id === hoveredId && node.id !== activeFocusId}
+            highlighted={node.id === highlightId}
+            dimmed={
+              focused !== null &&
+              node.id !== focused.id &&
+              node.kind !== "pip" &&
+              node.topicKey !== focused.topicKey
+            }
+            pipName={props.pipName}
+            pipHue={props.pipHue}
+            pipMood={props.pipMood}
+            now={now}
+            task={
+              node.kind === "thread"
+                ? taskOf(props.tasks, [node.thread.id])
+                : node.kind === "topic"
+                  ? taskOf(
+                      props.tasks,
+                      node.topic.roots.map((root) => root.thread.id),
+                    )
+                  : undefined
+            }
+            onPointerEnter={() => hoverOn(node.id)}
+            onPointerLeave={() => hoverOff(node.id)}
+            onKeyboardFocus={() => flyTo(cameraFor(node, camera.current.k))}
+            onClick={() => {
+              if (node.kind === "fold") {
+                if (node.expands) toggleExpanded(node.topicKey);
+                return;
+              }
+              focus(node.id === activeFocusId ? null : node.id);
+            }}
+          >
+            {node.id === activeFocusId ? focusedBody(node) : null}
+          </CanvasNodeView>
+        ))}
+        {branch && branchSource ? (
+          <div
+            data-canvas-chrome
+            className="absolute top-0 left-0"
+            style={
+              {
+                "--x": branch.x,
+                "--y": branch.y,
+                translate: "calc(var(--x) * var(--k) * 1px) calc(var(--y) * var(--k) * 1px)",
+              } as CSSProperties
+            }
+          >
+            <span
+              aria-hidden
+              className="absolute size-4 -translate-1/2 rounded-full border border-dashed border-primary bg-background"
+            />
+            {branch.dragging ? null : (
+              <div className="pointer-events-auto absolute top-0 left-3.5 w-72 origin-top-left -translate-y-4.5 transition-[opacity,scale] duration-200 ease-out starting:scale-95 starting:opacity-0 motion-reduce:transition-opacity motion-reduce:starting:scale-100">
+                <div className="flex flex-col gap-2 rounded-xl border border-primary/40 bg-popover/95 p-2.5 shadow-lg/5 backdrop-blur-sm">
+                  <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                    <GitBranchPlusIcon className="size-3.5" />
+                    <span className="min-w-0 truncate">
+                      {branchSource.kind === "pip"
+                        ? "New topic"
+                        : `New branch from ${shortTitle(nodeTitle(branchSource, props.pipName), 30)}`}
+                    </span>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="Cancel"
+                      className="ms-auto"
+                      onClick={() => setBranch(null)}
+                    >
+                      <XIcon />
+                    </Button>
+                  </div>
+                  <CardComposer
+                    autoFocus
+                    placeholder="What should this branch do?"
+                    value={draftOf(`branch:${branch.sourceId}`)}
+                    onChange={(value) => setDraft(`branch:${branch.sourceId}`, value)}
+                    onSend={async (text) => {
+                      const id = await props.onBranch(branchSource, text);
+                      if (id !== null) setBranch(null);
+                      return id !== null;
+                    }}
+                    onCancel={() => setBranch(null)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+
+      <RecentFeed
+        events={recent}
+        now={now}
+        onHover={setHighlightId}
+        onPick={(event) => {
+          setHighlightId(null);
+          focus(event.nodeId);
+        }}
+      />
+
+      <div
+        data-canvas-chrome
+        className="absolute end-3 bottom-3 flex items-center gap-0.5 rounded-lg border bg-background/85 p-0.5 shadow-xs backdrop-blur-sm"
+      >
+        <Button size="icon-xs" variant="ghost" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>
+          <MinusIcon />
+        </Button>
+        <span
+          ref={zoomLabel}
+          className="w-10 text-center text-xs text-muted-foreground tabular-nums"
+        />
+        <Button size="icon-xs" variant="ghost" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
+          <PlusIcon />
+        </Button>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Fit everything"
+          onClick={() => fit(true)}
+        >
+          <MaximizeIcon />
+        </Button>
+      </div>
+      <TierHint tier={tier} />
+    </div>
+  );
+}
+
+function TierHint(props: { readonly tier: CanvasTier }) {
+  return (
+    <div className="pointer-events-none absolute start-1/2 top-3 -translate-x-1/2 text-2xs text-muted-foreground/70">
+      {props.tier === 0
+        ? "Topics and what needs you · zoom in for threads"
+        : props.tier === 1
+          ? `Threads · zoom past ${Math.round(TIER_2_ZOOM * 100)}% for details`
+          : `Details · zoom under ${Math.round(TIER_1_ZOOM * 100)}% for topics`}
+    </div>
+  );
+}
+
+const RECENT_VERB: Record<RecentEvent["kind"], string> = {
+  asks: "Pip asks",
+  needsYou: "Needs you",
+  finished: "Finished",
+  failed: "Failed",
+  started: "Started",
+};
+
+const RECENT_STATE: Record<RecentEvent["kind"], CanvasNodeState> = {
+  asks: "ask",
+  needsYou: "needsYou",
+  finished: "fresh",
+  failed: "failed",
+  started: "running",
+};
+
+function RecentFeed(props: {
+  readonly events: ReadonlyArray<RecentEvent>;
+  readonly now: number;
+  readonly onHover: (nodeId: string | null) => void;
+  readonly onPick: (event: RecentEvent) => void;
+}) {
+  if (props.events.length === 0) return null;
+  return (
+    <div
+      data-canvas-chrome
+      data-canvas-scroll
+      className="absolute start-3 bottom-3 w-64 rounded-xl border bg-background/85 p-1 shadow-xs backdrop-blur-sm"
+    >
+      <div className="px-2 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground">Recent</div>
+      <ol>
+        {props.events.map((event) => (
+          <li key={event.id}>
+            <button
+              type="button"
+              onPointerEnter={() => props.onHover(event.nodeId)}
+              onPointerLeave={() => props.onHover(null)}
+              onClick={() => props.onPick(event)}
+              className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-accent"
+            >
+              <StateGlyph state={RECENT_STATE[event.kind]} className="scale-80" />
+              <span className="min-w-0 flex-1 truncate">
+                <span className="text-muted-foreground">{RECENT_VERB[event.kind]} · </span>
+                {shortTitle(event.title, 40)}
+              </span>
+              <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                {ago(event.at, props.now)}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}

@@ -1,0 +1,140 @@
+import "../../index.css";
+
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+import { DotCanvas, type DotCanvasProps } from "./DotCanvas";
+import { buildOverview, type OverviewAsk, type OverviewThread } from "./dotOverview.logic";
+
+const NOW = 2_000_000;
+
+function thread(id: string, patch: Partial<OverviewThread> = {}): OverviewThread {
+  return {
+    environmentId: "env",
+    id,
+    title: id,
+    group: { id: "g", name: "Workspace isolation" },
+    parentThreadId: null,
+    running: false,
+    queued: false,
+    needsInput: null,
+    failed: false,
+    runningSince: null,
+    completedAt: null,
+    lastVisitedAt: null,
+    settledAt: null,
+    settled: false,
+    snoozed: false,
+    archived: false,
+    activityAt: NOW - 60_000,
+    pullRequests: [],
+    issues: [],
+    ...patch,
+  };
+}
+
+const ASK: OverviewAsk = {
+  id: "scope",
+  headline: "Switch PR 5 to a workspace check?",
+  body: "PR 5 waits on you.",
+  at: NOW - 120_000,
+  level: "question",
+  answers: "yesNo",
+  threadIds: ["design"],
+  prNumbers: [],
+};
+
+function canvasProps(patch: Partial<DotCanvasProps> = {}): DotCanvasProps {
+  return {
+    overview: buildOverview({
+      threads: [
+        thread("design", { title: "Design the role", running: true, runningSince: NOW - 300_000 }),
+        thread("worker", {
+          title: "UM PR5 setting",
+          parentThreadId: "design",
+          needsInput: "input",
+        }),
+      ],
+      asks: [ASK],
+      pipName: "Pip",
+      pipThreadId: "pip",
+      dayStart: 0,
+    }),
+    pipName: "Pip",
+    pipHue: "violet",
+    pipMood: "working",
+    now: NOW,
+    tasks: [],
+    branchParents: new Map(),
+    renderMessages: () => null,
+    onOpenThread: vi.fn(),
+    onSettle: vi.fn(),
+    onAnswer: vi.fn(async () => true),
+    onDismiss: vi.fn(),
+    onSendToThread: vi.fn(async () => true),
+    onSendToPip: vi.fn(async () => true),
+    onBranch: vi.fn(async () => "new-thread"),
+    ...patch,
+  };
+}
+
+async function mount(props: DotCanvasProps) {
+  await page.viewport(1200, 800);
+  // The canvas reads no route; a router would only add a wrapper around its fixed viewport.
+  return render(
+    <div style={{ position: "fixed", inset: 0, display: "flex" }}>
+      <DotCanvas {...props} />
+    </div>,
+    { router: false },
+  );
+}
+
+it("flies to what the Recent feed names, then messages that thread and branches off it", async () => {
+  const props = canvasProps();
+  await using screen = await mount(props);
+
+  await userEvent.click(screen.getByRole("button", { name: /Needs you · UM PR5 setting/ }));
+  const composer = screen.getByPlaceholder("Message this thread…");
+  await expect.element(composer).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Answer" })).toBeVisible();
+
+  await userEvent.type(composer, "Use the Postgres setting{Enter}");
+  await vi.waitFor(() =>
+    expect(props.onSendToThread).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "worker" }),
+      "Use the Postgres setting",
+    ),
+  );
+  await expect.element(composer).toHaveValue("");
+
+  await userEvent.click(screen.getByRole("button", { name: "Branch" }));
+  await userEvent.type(
+    screen.getByPlaceholder("What should this branch do?"),
+    "Bench the check{Enter}",
+  );
+  await vi.waitFor(() =>
+    expect(props.onBranch).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "thread", id: "thread:worker" }),
+      "Bench the check",
+    ),
+  );
+  await expect
+    .element(screen.getByPlaceholder("What should this branch do?"))
+    .not.toBeInTheDocument();
+});
+
+it("answers Pip's question from its node and keeps a failed send in the composer", async () => {
+  const props = canvasProps({ onSendToPip: vi.fn(async () => false) });
+  await using screen = await mount(props);
+
+  await userEvent.click(screen.getByRole("button", { name: ASK.headline, exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Yes" }));
+  await vi.waitFor(() => expect(props.onAnswer).toHaveBeenCalledWith(ASK, "Yes"));
+
+  await userEvent.click(screen.getByRole("button", { name: "Pip", exact: true }));
+  const composer = screen.getByPlaceholder("Message Pip…");
+  await userEvent.type(composer, "Catch me up{Enter}");
+  await vi.waitFor(() => expect(props.onSendToPip).toHaveBeenCalledWith(null, "Catch me up"));
+  await expect.element(composer).toHaveValue("Catch me up");
+});

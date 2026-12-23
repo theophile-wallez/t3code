@@ -79,6 +79,7 @@ import { toastManager } from "../ui/toast";
 import { SidebarInset } from "../ui/sidebar";
 import { DotAvatar } from "./DotAvatar";
 import { DOT_SETTINGS_PATH } from "./DotCoordinator";
+import { DotChatViewToggle, DotOverviewPage, useDotView } from "./DotOverview";
 import { useDotWatches } from "./DotAutonomy";
 import { DotDraftCard, useDotDrafts } from "./DotDraftCard";
 import { DotHatch } from "./DotHatch";
@@ -153,10 +154,13 @@ const QUICK_ASKS = ["Catch me up", "What should I focus on today?", "Anything I'
 
 export function DotPage() {
   const state = useDot();
+  const [view] = useDotView();
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        {state.dot ? (
+        {state.dot && view === "overview" && state.shell !== null ? (
+          <DotOverviewPage state={state} dot={state.dot} />
+        ) : state.dot ? (
           <DotChat state={state} dot={state.dot} />
         ) : (
           <>
@@ -460,6 +464,7 @@ function DotChat(props: { readonly state: DotState; readonly dot: DotIdentity })
 
   const headerActions = (
     <div className="flex shrink-0 items-center gap-0.5">
+      <DotChatViewToggle dot={dot} feed={feed} />
       {searchButton}
       {settingsButton}
     </div>

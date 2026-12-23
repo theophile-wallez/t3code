@@ -1,0 +1,250 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import type { ThreadPullRequestLink } from "@t3tools/contracts";
+
+import type { PullRequestChipData } from "../references/referenceHooks";
+import {
+  askReferences,
+  asksForShip,
+  buildOverview,
+  overviewNodeState,
+  overviewPullRequests,
+  pullRequestProgress,
+  topicMessage,
+  topicMessageText,
+  trailingQuestion,
+  type OverviewAsk,
+  type OverviewThread,
+} from "./dotOverview.logic";
+
+const DAY = 1_000_000;
+
+function thread(id: string, patch: Partial<OverviewThread> = {}): OverviewThread {
+  return {
+    environmentId: "env",
+    id,
+    title: id,
+    group: null,
+    parentThreadId: null,
+    running: false,
+    queued: false,
+    needsInput: null,
+    failed: false,
+    runningSince: null,
+    completedAt: null,
+    lastVisitedAt: null,
+    settledAt: null,
+    settled: false,
+    snoozed: false,
+    archived: false,
+    activityAt: DAY + 10,
+    pullRequests: [],
+    issues: [],
+    ...patch,
+  };
+}
+
+function ask(id: string, patch: Partial<OverviewAsk> = {}): OverviewAsk {
+  return {
+    id,
+    headline: `${id}?`,
+    body: id,
+    at: DAY + 20,
+    level: "question",
+    answers: "yesNo",
+    threadIds: [],
+    prNumbers: [],
+    ...patch,
+  };
+}
+
+const GROUP = { id: "g1", name: "Workspace isolation" };
+
+const overviewOf = (
+  threads: ReadonlyArray<OverviewThread>,
+  asks: ReadonlyArray<OverviewAsk> = [],
+) => buildOverview({ threads, asks, pipName: "Pip", pipThreadId: "pip-home", dayStart: DAY });
+
+describe("overviewNodeState", () => {
+  it.each([
+    ["a question waits, even mid-run", { needsInput: "input", running: true }, "needsYou"],
+    ["running", { running: true, completedAt: DAY }, "running"],
+    ["queued", { queued: true }, "queued"],
+    ["settled beats an unread result", { settled: true, completedAt: DAY + 5 }, "done"],
+    ["failed", { failed: true, completedAt: DAY + 5 }, "failed"],
+    ["finished after my last visit", { completedAt: DAY + 5, lastVisitedAt: DAY + 1 }, "fresh"],
+    ["finished before my last visit", { completedAt: DAY + 5, lastVisitedAt: DAY + 9 }, "idle"],
+  ] as const)("%s", (_name, patch, state) => {
+    expect(overviewNodeState(thread("t", patch))).toBe(state);
+  });
+});
+
+describe("buildOverview", () => {
+  it("groups threads by sidebar group, nests workers, and gives Pip's own threads their own topic", () => {
+    const overview = overviewOf([
+      thread("design", { group: GROUP, running: true }),
+      thread("worker", { group: GROUP, parentThreadId: "design", needsInput: "input" }),
+      thread("pip-home", { group: GROUP, running: true }),
+      thread("Pip · Live event dispatcher", { running: true }),
+      thread("loose", { completedAt: DAY + 5 }),
+    ]);
+    const topics = new Map(overview.topics.map((topic) => [topic.key, topic]));
+    expect([...topics.keys()].toSorted()).toEqual(["g1", "loose", "pip"]);
+    const isolation = topics.get("g1")!;
+    expect(isolation.roots.map((root) => root.thread.id)).toEqual(["design"]);
+    expect(isolation.roots[0]!.children.map((child) => child.thread.id)).toEqual(["worker"]);
+    expect(isolation.counts).toMatchObject({ running: 1, needsYou: 1 });
+    expect(
+      topics
+        .get("pip")!
+        .roots.map((root) => root.thread.id)
+        .toSorted(),
+    ).toEqual(["Pip · Live event dispatcher", "pip-home"]);
+  });
+
+  it("leaves out what is snoozed, archived or settled before today, and folds old finished workers", () => {
+    const overview = overviewOf([
+      thread("snoozed", { snoozed: true }),
+      thread("archived", { archived: true }),
+      thread("settled-yesterday", { settled: true, settledAt: DAY - 1 }),
+      thread("parent", { group: GROUP, running: true }),
+      ...["a", "b", "c", "d"].map((id) =>
+        thread(id, { group: GROUP, parentThreadId: "parent", settled: true, settledAt: DAY + 1 }),
+      ),
+    ]);
+    expect(overview.topics.map((topic) => topic.key)).toEqual(["g1"]);
+    const parent = overview.topics[0]!.roots[0]!;
+    expect(parent.children).toHaveLength(2);
+    expect(parent.foldedDone).toBe(2);
+    expect(overview.topics[0]!.counts.done).toBe(4);
+  });
+
+  it("counts what waits on me: questions, Pip's asks, and fresh results outside Pip's own topic", () => {
+    const overview = overviewOf(
+      [
+        thread("design", { group: GROUP, running: true }),
+        thread("worker", { group: GROUP, parentThreadId: "design", needsInput: "approval" }),
+        thread("review", { completedAt: DAY + 5 }),
+        thread("Pip · Session insights", { completedAt: DAY + 5 }),
+      ],
+      [ask("scope", { threadIds: ["design"] }), ask("general")],
+    );
+    expect(overview.moves.map((move) => move.kind).toSorted()).toEqual([
+      "ask",
+      "ask",
+      "input",
+      "result",
+    ]);
+    const byKey = new Map(overview.topics.map((topic) => [topic.key, topic]));
+    expect(byKey.get("g1")!.asks.map((each) => each.id)).toEqual(["scope"]);
+    expect(byKey.get("pip")!.asks.map((each) => each.id)).toEqual(["general"]);
+  });
+
+  it("moves topics whose work all finished today out of the open topics", () => {
+    const overview = overviewOf([
+      thread("shipped", { group: GROUP, settled: true, settledAt: DAY + 2 }),
+      thread("open"),
+    ]);
+    expect(overview.topics.map((topic) => topic.key)).toEqual(["loose"]);
+    expect(overview.wrapped.map((topic) => topic.key)).toEqual(["g1"]);
+  });
+});
+
+describe("Pip's asks", () => {
+  it.each([
+    ["Done. Want me to open the PR?", "Want me to open the PR?"],
+    ["Is it ok? I shipped it anyway.", "Is it ok?"],
+    ["All green, nothing to do.", null],
+  ])("trailingQuestion(%j)", (text, question) => {
+    expect(trailingQuestion(text)).toBe(question);
+  });
+
+  it("knows a render waiting for my ship and the threads and PRs a reply names", () => {
+    expect(asksForShip('If it looks right, say "ship".')).toBe(true);
+    expect(asksForShip("It shipped.")).toBe(false);
+    expect(
+      askReferences(
+        "See [the thread](t3-thread://v2/env/mcp:abc) and [#111325](https://github.com/o/r/pull/111325), plus #107502.",
+      ),
+    ).toEqual({ threadIds: ["mcp:abc"], prNumbers: [111325, 107502] });
+  });
+
+  it("finds what I sent from a topic, even one whose name has a colon", () => {
+    const sent = topicMessage("Fix: login", " ship PR 5 ");
+    expect(topicMessageText("Fix: login", sent)).toBe("ship PR 5");
+    expect(topicMessageText("Other", sent)).toBeNull();
+  });
+});
+
+describe("pull requests", () => {
+  const chip = (patch: Partial<PullRequestChipData>): PullRequestChipData => ({
+    title: "PR",
+    state: "OPEN",
+    draft: false,
+    checks: { total: 10, done: 10, failed: 0 },
+    ...patch,
+  });
+
+  it.each([
+    ["draft", { draft: true }, "idle", "draft", 1],
+    [
+      "CI failing beats CI running",
+      { checks: { total: 10, done: 4, failed: 2 } },
+      "failed",
+      "2 failing",
+      2,
+    ],
+    ["CI running", { checks: { total: 10, done: 4, failed: 0 } }, "running", "CI 4/10", 2],
+    ["waiting for review", {}, "waiting", "in review", 3],
+    ["changes asked", { reviewDecision: "CHANGES_REQUESTED" }, "failed", "changes asked", 3],
+    [
+      "every code owner approved",
+      { approvals: { met: 2, total: 2, missing: [] } },
+      "running",
+      "approved",
+      4,
+    ],
+    [
+      "in the merge queue",
+      { reviewDecision: "APPROVED", queuePosition: 3 },
+      "running",
+      "in queue",
+      4,
+    ],
+    ["merged", { state: "MERGED", draft: true }, "done", "merged", 4],
+  ] as const)("%s", (_name, patch, tone, label, step) => {
+    expect(pullRequestProgress(chip(patch as Partial<PullRequestChipData>))).toEqual({
+      tone,
+      label,
+      step,
+    });
+  });
+
+  it("keeps open PRs and ones merged in the last day", () => {
+    const link = (
+      number: number,
+      snapshot: Record<string, string> | undefined,
+    ): ThreadPullRequestLink =>
+      ({
+        host: "github.com",
+        repository: "Org/Repo",
+        number,
+        url: `https://github.com/Org/Repo/pull/${number}`,
+        source: "agent",
+        linkedAt: "2026-12-01T00:00:00Z",
+        ...(snapshot ? { snapshot } : {}),
+      }) as unknown as ThreadPullRequestLink;
+    const now = Date.parse("2026-12-23T12:00:00Z");
+    const kept = overviewPullRequests(
+      [
+        link(1, undefined),
+        link(2, { state: "closed" }),
+        link(3, { state: "merged", mergedAt: "2026-12-23T08:00:00Z" }),
+        link(4, { state: "merged", mergedAt: "2026-12-20T08:00:00Z" }),
+        link(1, { state: "open" }),
+      ],
+      now,
+    );
+    expect(kept.map((pr) => `${pr.repo}#${pr.number}`)).toEqual(["org/repo#1", "org/repo#3"]);
+  });
+});
