@@ -39,7 +39,7 @@ import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../compo
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
+import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -47,6 +47,12 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 import type { ComposerLinearIssue } from "../references/linearComposer";
+import type {
+  ComposerLinearIssueMention,
+  ComposerLinearProject,
+} from "../references/linearMentionComposer";
+import { useLinearIssue } from "../references/referenceHooks";
+import { LinearIcon } from "../Icons";
 import { LinearStatusIcon } from "../references/ReferenceIcons";
 
 export type ComposerCommandItem =
@@ -94,6 +100,22 @@ export type ComposerCommandItem =
       id: string;
       type: "linear-issue";
       issue: ComposerLinearIssue;
+      label: string;
+      description: string;
+    }
+  | {
+      // Fork: a Linear project, in the @ menu under its own heading.
+      id: string;
+      type: "linear-project";
+      project: ComposerLinearProject;
+      label: string;
+      description: string;
+    }
+  | {
+      // Fork: a Linear issue, in the @ menu under its own heading.
+      id: string;
+      type: "linear-issue-mention";
+      issue: ComposerLinearIssueMention;
       label: string;
       description: string;
     }
@@ -275,22 +297,28 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            <CommandGroup>
-              {props.items.map((item) => (
-                <ComposerCommandMenuItem
-                  key={item.id}
-                  optionId={composerSuggestionOptionId(props.listId, item.id)}
-                  item={item}
-                  triggerKind={props.triggerKind}
-                  resolvedTheme={props.resolvedTheme}
-                  isActive={props.activeItemId === item.id}
-                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                  onDescriptionDismissedChange={setDescriptionDismissed}
-                  onPointerHighlight={onPointerHighlight}
-                  onSelect={props.onSelect}
-                />
-              ))}
-            </CommandGroup>
+            {/* Fork: Linear projects and issues sit together under their own headings. */}
+            {composerMenuSections(props.items).map((section) => (
+              <CommandGroup key={section.key}>
+                {section.heading ? (
+                  <CommandGroupLabel>{LINEAR_HEADING_LABELS[section.heading]}</CommandGroupLabel>
+                ) : null}
+                {section.items.map((item) => (
+                  <ComposerCommandMenuItem
+                    key={item.id}
+                    optionId={composerSuggestionOptionId(props.listId, item.id)}
+                    item={item}
+                    triggerKind={props.triggerKind}
+                    resolvedTheme={props.resolvedTheme}
+                    isActive={props.activeItemId === item.id}
+                    descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+                    onDescriptionDismissedChange={setDescriptionDismissed}
+                    onPointerHighlight={onPointerHighlight}
+                    onSelect={props.onSelect}
+                  />
+                ))}
+              </CommandGroup>
+            ))}
           </CommandList>
         ) : (
           <div className="px-5 pt-3.5 pb-7">
@@ -400,6 +428,21 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           iconClassName="size-4"
         />
       ) : null}
+      {props.item.type === "linear-project" ? (
+        <LinearIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
+      {props.item.type === "linear-issue-mention" ? (
+        props.item.issue.statusType ? (
+          <LinearStatusIcon
+            status={props.item.issue.status}
+            statusType={props.item.issue.statusType}
+            cutout="var(--popover)"
+            className="size-4"
+          />
+        ) : (
+          <SearchedLinearIssueStatus issueKey={props.item.issue.key} />
+        )
+      ) : null}
       {props.item.type === "linear-issue" ? (
         <LinearStatusIcon
           status={props.item.issue.status}
@@ -453,6 +496,52 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     </CommandItem>
   );
 });
+
+/** A search hit's status, which Linear's search leaves out; the issue chips' cache knows it. */
+function SearchedLinearIssueStatus(props: { issueKey: string }) {
+  const { issue } = useLinearIssue(props.issueKey);
+  return issue ? (
+    <LinearStatusIcon
+      status={issue.status}
+      statusType={issue.statusType}
+      cutout="var(--popover)"
+      className="size-4"
+    />
+  ) : (
+    <LinearIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+  );
+}
+
+type ComposerMenuHeading = "linear-projects" | "linear-issues" | null;
+
+const LINEAR_HEADING_LABELS = {
+  "linear-projects": "Linear projects",
+  "linear-issues": "Linear issues",
+};
+
+function composerMenuHeading(item: ComposerCommandItem): ComposerMenuHeading {
+  if (item.type === "linear-project") return "linear-projects";
+  return item.type === "linear-issue-mention" ? "linear-issues" : null;
+}
+
+/**
+ * Runs of menu items in order; each run of Linear projects or issues is its own section. Keys
+ * don't follow the items, so a new top item doesn't remount the list.
+ */
+function composerMenuSections(items: ReadonlyArray<ComposerCommandItem>) {
+  const sections: Array<{
+    key: string;
+    heading: ComposerMenuHeading;
+    items: Array<ComposerCommandItem>;
+  }> = [];
+  for (const item of items) {
+    const heading = composerMenuHeading(item);
+    const last = sections.at(-1);
+    if (last && last.heading === heading) last.items.push(item);
+    else sections.push({ key: heading ?? `items-${sections.length}`, heading, items: [item] });
+  }
+  return sections;
+}
 
 export function composerSuggestionOptionId(listId: string, itemId: string): string {
   // JSON escapes lone UTF-16 surrogates before URI encoding without losing identity.

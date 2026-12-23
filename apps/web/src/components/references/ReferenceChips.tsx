@@ -66,7 +66,7 @@ export function PullRequestMicroChipFace(props: {
   );
 }
 
-function LinearIssueChipFace(props: {
+export function LinearIssueChipFace(props: {
   readonly id: string;
   readonly onAccent?: boolean | undefined;
 }) {

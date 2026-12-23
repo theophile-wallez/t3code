@@ -19,6 +19,7 @@ import { trimMessageText } from "@t3tools/shared/model";
 import { Schema } from "effect";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
+import { isLinearMentionKind } from "../../../vite/linearMentionsModel";
 
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
 const LEGACY_CONTEXT_TAGS = ["terminal_context", "element_context", "preview_annotation"] as const;
@@ -156,7 +157,7 @@ export function recallableComposerPrompt(
 
   // Chips without a record the draft can hold would render as unavailable.
   for (const reference of collectComposerContextReferences(prompt).toReversed()) {
-    if (keptContextIds.has(reference.contextId)) continue;
+    if (keptContextIds.has(reference.contextId) || isLinearMentionKind(reference.kind)) continue;
     let { start, end } = reference;
     if (prompt[end] === " ") end += 1;
     else if (prompt[start - 1] === " ") start -= 1;

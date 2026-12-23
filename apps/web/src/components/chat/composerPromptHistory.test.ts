@@ -31,6 +31,12 @@ describe("recallableComposerPrompt", () => {
     expect(recallableComposerPrompt("![image](t3-context://v1/image/img-1)")).toBe("");
   });
 
+  it("keeps Linear chips, which carry their context in the text", () => {
+    const sent =
+      "What's left on [Billing Revamp](t3-context://v1/linear-project/linear-project_billing-revamp-abc123) and [ENG-9 Fix login](t3-context://v1/linear-issue/linear-issue_ENG-9)?";
+    expect(recallableComposerPrompt(sent)).toBe(sent);
+  });
+
   it("keeps the first line's indentation", () => {
     const code = '    if ready:\n        print("go")';
     expect(recallableComposerPrompt(code)).toBe(code);

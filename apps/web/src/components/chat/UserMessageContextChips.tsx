@@ -67,6 +67,8 @@ import { preloadChunk, trackRequiredChunkLoad } from "../../lib/chunkReloadGuard
 import { useMessageBodyContext } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { LinearMentionChip } from "../references/LinearMentionChips";
+import { isLinearMentionKind } from "../../../vite/linearMentionsModel";
 
 const loadUserMessageReviewCommentCard = () => import("./UserMessageReviewCommentCard");
 
@@ -642,6 +644,17 @@ export function UserMessageContextReferenceChip(props: {
     contextId: props.reference.contextId as ComposerContextId,
     label: props.reference.label,
   });
+  // Fork: a Linear project or issue chip carries everything it shows in its reference.
+  if (isLinearMentionKind(props.reference.kind)) {
+    return (
+      <LinearMentionChip
+        kind={props.reference.kind}
+        contextId={props.reference.contextId}
+        label={props.reference.label}
+        copyMarkdown={copyMarkdown}
+      />
+    );
+  }
   return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, {
     reference: props.reference,
     annotationImage: props.annotationImage,

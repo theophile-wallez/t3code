@@ -55,6 +55,7 @@ import {
 } from "../../lib/attachmentUploadQueue";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
+import { linearMentionContextRecords } from "../references/linearMentionComposer";
 import {
   collectInlineContextIds,
   removeInlineContextReference,
@@ -190,6 +191,7 @@ async function submitQueuedRunEdit(input: {
         threadContexts: content.threadContexts,
         environmentContexts: content.environmentContexts,
         replyTo: content.replyTo ?? null,
+        extraRecords: linearMentionContextRecords(editText),
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,

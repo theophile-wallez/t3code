@@ -198,6 +198,13 @@ export const FORK_FEATURES = [
     description: "Typing a team key such as ENG- suggests your open Linear issues.",
   },
   {
+    id: "composerLinearMentions",
+    group: "chat",
+    title: "Linear projects and issues in @ mentions",
+    description:
+      "Typing @ suggests Linear projects and issues, yours first, and attaches the one you pick as context for the agent.",
+  },
+  {
     id: "composerPromptTodo",
     group: "chat",
     title: "Prompt to-do",

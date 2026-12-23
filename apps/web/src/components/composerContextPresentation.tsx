@@ -71,6 +71,8 @@ import {
   UnresolvedChip,
 } from "./contextChipParts";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { LinearMentionChip } from "./references/LinearMentionChips";
+import { isLinearMentionKind } from "../../vite/linearMentionsModel";
 
 export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
   readonly file: File | null;
@@ -715,6 +717,10 @@ export function ComposerContextReferenceChip(props: {
   label: string;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
+  // Fork: a Linear project or issue chip carries everything it shows in its reference.
+  if (isLinearMentionKind(props.kind)) {
+    return <LinearMentionChip kind={props.kind} contextId={props.contextId} label={props.label} />;
+  }
   return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
     label: props.label,
     onRemove: props.onRemove,

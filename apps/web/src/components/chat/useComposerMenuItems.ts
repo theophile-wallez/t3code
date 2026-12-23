@@ -52,6 +52,11 @@ import {
 } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchLinearIssues, useMyLinearIssues } from "../references/linearComposer";
+import {
+  linearIssueDescription,
+  linearProjectDescription,
+  useLinearMentions,
+} from "../references/linearMentionComposer";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -229,6 +234,10 @@ export function useComposerMenuItems({
 
   // Fork: always read, so the composer knows which team keys open the Linear menu.
   const myLinearIssues = useMyLinearIssues();
+  // Fork: an answer to an agent's question carries no records for Linear chips.
+  const linearMentions = useLinearMentions(
+    isPathTrigger && questionAttachmentTarget === null ? pathTriggerQuery : null,
+  );
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "linear-issue") {
@@ -279,6 +288,20 @@ export function useComposerMenuItems({
           ...item,
           pathKind: "directory" as const,
           searchTarget: { environmentId, cwd: gitCwd, query: composerTrigger.query.trim() },
+        })),
+        ...linearMentions.projects.map((project) => ({
+          id: `linear-project:${project.id}`,
+          type: "linear-project" as const,
+          project,
+          label: project.name,
+          description: linearProjectDescription(project),
+        })),
+        ...linearMentions.issues.map((issue) => ({
+          id: `linear-issue-mention:${issue.key}`,
+          type: "linear-issue-mention" as const,
+          issue,
+          label: issue.key,
+          description: linearIssueDescription(issue),
         })),
         ...workspaceEntries.entries.map((entry) => ({
           id: `path:${entry.kind}:${entry.path}`,

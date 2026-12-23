@@ -295,6 +295,7 @@ import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
+import { linearIssueReference, linearProjectReference } from "../references/linearMentionComposer";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
@@ -2792,6 +2793,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (item.type === "linear-issue") {
       // Fork: the key alone; the chat shows it as a Linear chip.
       const replacement = `${item.issue.id} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) setComposerHighlightedItemId(null);
+      return;
+    }
+    if (item.type === "linear-project" || item.type === "linear-issue-mention") {
+      // Fork: a chip whose reference alone rebuilds the project's or issue's context at send.
+      const reference =
+        item.type === "linear-project"
+          ? linearProjectReference(item.project)
+          : linearIssueReference(item.issue);
+      const replacement = `${formatInlineContextReference(reference)} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,

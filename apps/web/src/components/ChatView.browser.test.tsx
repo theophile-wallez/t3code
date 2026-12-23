@@ -1710,3 +1710,60 @@ it("keeps Codex while it is still being checked", async () => {
 
   await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
 });
+
+it("attaches a Linear issue picked from the @ menu as context for the agent", async () => {
+  const issue = {
+    key: "ENG-42",
+    title: "Invoice export",
+    url: "https://linear.app/acme/issue/ENG-42",
+    status: "In Progress",
+    statusType: "started",
+    project: "Billing Revamp",
+    updatedAt: "2026-12-20T10:00:00.000Z",
+    tier: "assigned",
+  };
+  const thread = { ...threadWithHistory("linear-mentions", 1), withMessages: true as const };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const realFetch = globalThis.fetch;
+  using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.pathname === "/__fork/linear-mentions.json") {
+      return Response.json({ projects: [], issues: [issue], complete: true, searching: false });
+    }
+    if (url.pathname === "/__fork/linear-issues.json") {
+      return Response.json({ issues: { "ENG-42": { ...issue, labels: [], pullRequests: [] } } });
+    }
+    return realFetch(input, init);
+  });
+  await page.viewport(900, 720);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("@");
+  await expect.element(page.getByText("Linear issues")).toBeVisible();
+  await userEvent.click(page.getByRole("option", { name: /ENG-42/ }));
+  await insertText("status?");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        context: expect.objectContaining({
+          records: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "linear-issue",
+              contextId: "linear-issue_ENG-42",
+              payload: expect.objectContaining({
+                key: "ENG-42",
+                title: "Invoice export",
+                url: "https://linear.app/acme/issue/ENG-42",
+                project: "Billing Revamp",
+              }),
+            }),
+          ]),
+        }),
+      }),
+    ),
+  );
+});

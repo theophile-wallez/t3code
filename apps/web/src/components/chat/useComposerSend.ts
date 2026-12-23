@@ -62,6 +62,7 @@ import {
   ForkComposerReplyContext,
 } from "./followUpBehaviorOverride";
 import { newInteractiveMessageId } from "../dot/dotStore";
+import { linearMentionContextRecords } from "../references/linearMentionComposer";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -788,6 +789,7 @@ export function useComposerSend(input: ComposerSendInput) {
             text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
             context: buildMessageContext({
               ...snapshot,
+              extraRecords: linearMentionContextRecords(snapshot.messageText),
               attachments: snapshot.attachments.map((attachment, index) => ({
                 attachment,
                 attachmentId: attachmentIds[index]!,
@@ -1243,7 +1245,10 @@ export function useComposerSend(input: ComposerSendInput) {
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
         replyTo,
-        ...(forkAttached ? { extraRecords: [forkAttached.record] } : {}),
+        extraRecords: [
+          ...(forkAttached ? [forkAttached.record] : []),
+          ...linearMentionContextRecords(promptForSend),
+        ],
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
           attachmentId: attachmentIds[index] ?? attachment.id,
