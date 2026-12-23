@@ -36,6 +36,7 @@ import { dotHue, parseDotReply, withReply, type DotFeedEntry } from "./dot.logic
 import { shortTitle, type CanvasNode } from "./dotCanvas.logic";
 import {
   askReferences,
+  answeredMessageIds,
   buildOverview,
   MAX_PINS,
   overviewAt,
@@ -221,31 +222,41 @@ const MESSAGES_SHOWN = 3;
 
 const OPEN_FORM = new Set(["idle", "pending", "running", "waiting"]);
 
-/** The question forms Pip opened in its thread, answered or not. */
-function usePipQuestionForms(dot: DotIdentity): Array<PipQuestionForm> {
+/**
+ * What Pip's thread says about its questions: the forms it opened, answered or not, and the
+ * messages of its I replied to or cited.
+ */
+function usePipAnswers(dot: DotIdentity) {
   const thread = useQuietThreadProjection(scopeThreadRef(dot.environmentId, dot.threadId));
+  const answered = answeredMessageIds(
+    (thread?.projection.messages ?? []).flatMap((message) =>
+      message.role === "user" && message.createdBy !== "agent" && !message.senderThreadId
+        ? [{ text: message.text, records: message.context?.records ?? [] }]
+        : [],
+    ),
+  );
   const forms: Array<PipQuestionForm> = [];
   for (const item of thread?.projection.turnItems ?? []) {
     if (item.type !== "user_input_request") continue;
-    const answered = item.questionAnswer !== undefined;
+    const done = item.questionAnswer !== undefined;
     forms.push({
       id: item.id,
       at: DateTime.toEpochMillis(item.startedAt ?? item.updatedAt),
       question: item.questions[0]?.question ?? "",
       answeredAt:
-        answered && item.answeredBy === undefined
+        done && item.answeredBy === undefined
           ? DateTime.toEpochMillis(item.completedAt ?? item.updatedAt)
           : null,
-      open: !answered && OPEN_FORM.has(item.status),
+      open: !done && OPEN_FORM.has(item.status),
     });
   }
-  return forms;
+  return { forms, answered };
 }
 
 /** What the canvas and the tab counter read: every topic in flight, with Pip's open questions. */
 function useOverview(dot: DotIdentity, feed: ReadonlyArray<DotFeedEntry> | null) {
   const shells = useQuietThreadShells();
-  const forms = usePipQuestionForms(dot);
+  const { forms, answered } = usePipAnswers(dot);
   const [dismissedList, setDismissed] = useLocalStorage(DISMISSED_KEY, NO_DISMISSED, Dismissed);
   const [pins, setPins] = useLocalStorage(PINS_KEY, NO_PINS, Pins);
   const now = Date.parse(`${useNowMinute()}:00Z`);
@@ -257,7 +268,7 @@ function useOverview(dot: DotIdentity, feed: ReadonlyArray<DotFeedEntry> | null)
         ? []
         : [overviewThread(shell, now)],
     ),
-    asks: pipAsks({ feed: feed ?? [], forms, dismissed: new Set(dismissedList), now }),
+    asks: pipAsks({ feed: feed ?? [], forms, answered, dismissed: new Set(dismissedList), now }),
     pipName: dot.name,
     pipThreadId: dot.threadId,
     dayStart,

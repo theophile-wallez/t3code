@@ -3,8 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ThreadPullRequestLink } from "@t3tools/contracts";
 
 import type { PullRequestChipData } from "../references/referenceHooks";
+import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+
 import { parseDotReply, type DotFeedEntry } from "./dot.logic";
 import {
+  answeredMessageIds,
   askReferences,
   asksForShip,
   buildOverview,
@@ -245,6 +248,48 @@ describe("Pip's asks", () => {
       ["form:pending", "form"],
       ["after-form", "yesNo"],
     ]);
+  });
+
+  it("closes a question I replied to or cited, even from inside the run that asked it", () => {
+    const ideas =
+      "[fyi] A few ideas, the ones I'd do first at the top:\n\n1. Time scrubber\n\nShould I have the overview thread build those three?";
+    // Pip asked at the end of a run that my quoted reply steered into, so it ended after my reply.
+    const entry = (id: string): DotFeedEntry => ({
+      runId: `run-${id}`,
+      at: DAY,
+      completedAt: DAY + 40,
+      working: false,
+      queued: false,
+      failed: false,
+      trigger: { kind: "session", threadId: "worker" as never },
+      steered: [{ at: DAY + 30, text: "go for 1, 3, 4", attachments: [] }],
+      earlier: [],
+      reply: parseDotReply(ideas),
+      response: { messageId: id, itemId: id as never, text: ideas },
+      renders: [],
+    });
+    const feed = [entry("replied"), entry("cited"), entry("open")];
+    const citation = formatAssistantCitationHref({
+      version: 1,
+      environmentId: "env" as never,
+      threadId: "pip" as never,
+      messageId: "cited" as never,
+      text: "Time scrubber",
+      start: 0,
+      end: 13,
+      prefix: "",
+      suffix: "",
+    });
+    const answered = answeredMessageIds([
+      {
+        text: "[A few ideas](t3-context://v1/response/response_message-replied) go for 1, 3, 4",
+        records: [{ kind: "response", citation: { messageId: "replied", text: "A few ideas" } }],
+      },
+      { text: `[Assistant quote](${citation}) yes, this one`, records: [] },
+    ]);
+    expect([...answered].toSorted()).toEqual(["cited", "replied"]);
+    const asks = pipAsks({ feed, forms: [], answered, dismissed: new Set(), now: DAY + 60 });
+    expect(asks.map((each) => each.id)).toEqual(["open"]);
   });
 
   it("finds what I sent from a topic, even one whose name has a colon", () => {

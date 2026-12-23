@@ -3,6 +3,8 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import type { PullRequestChipData } from "../references/referenceHooks";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
+
 import type { DotFeedEntry } from "./dot.logic";
 
 // Fork-only: the data behind Pip's canvas. Every open topic (a sidebar group, Pip itself, loose
@@ -535,6 +537,43 @@ export interface PipQuestionForm {
   readonly open: boolean;
 }
 
+/** One of my messages to Pip, with the context records it carried. */
+export interface MyPipMessage {
+  readonly text: string;
+  readonly records: ReadonlyArray<unknown>;
+}
+
+/**
+ * Pip's messages I answered by pointing at them: a reply to a bubble (a `response` record), a
+ * selection I cited (a `t3-citation:` link, and the `pip-citations` record beside it). A reply can
+ * land inside the very run that asked, before that run ends, so time alone misses it.
+ */
+export function answeredMessageIds(messages: ReadonlyArray<MyPipMessage>): Set<string> {
+  const ids = new Set<string>();
+  for (const message of messages) {
+    for (const { citation } of collectAssistantCitations(message.text)) {
+      ids.add(citation.messageId as string);
+    }
+    for (const record of message.records) {
+      if (typeof record !== "object" || record === null) continue;
+      const { kind, citation, payload } = record as {
+        kind?: unknown;
+        citation?: { messageId?: unknown } | null;
+        payload?: { messages?: ReadonlyArray<{ messageId?: unknown }> } | null;
+      };
+      if (kind === "response" && typeof citation?.messageId === "string") {
+        ids.add(citation.messageId);
+      }
+      if (kind === "pip-citations") {
+        for (const cited of payload?.messages ?? []) {
+          if (typeof cited.messageId === "string") ids.add(cited.messageId);
+        }
+      }
+    }
+  }
+  return ids;
+}
+
 /** Pip's questions older than this have either been answered elsewhere or gone stale. */
 const ASK_WINDOW_MS = 36 * 60 * 60_000;
 
@@ -547,6 +586,8 @@ export function pipAsks(input: {
   /** Pip's feed, newest first. */
   readonly feed: ReadonlyArray<DotFeedEntry>;
   readonly forms: ReadonlyArray<PipQuestionForm>;
+  /** Pip's messages I replied to or cited: each closes the question it asked, whenever I did. */
+  readonly answered?: ReadonlySet<string>;
   readonly dismissed: ReadonlySet<string>;
   readonly now: number;
 }): Array<OverviewAsk> {
@@ -596,7 +637,14 @@ export function pipAsks(input: {
         ]
       : [],
   );
-  return [...forms, ...openAsks(asks, { mine, replies })];
+  const answered = input.answered ?? new Set<string>();
+  return [
+    ...forms,
+    ...openAsks(
+      asks.filter((ask) => !answered.has(ask.id)),
+      { mine, replies },
+    ),
+  ];
 }
 
 /**
