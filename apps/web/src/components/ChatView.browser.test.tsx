@@ -30,7 +30,13 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import { createMemoryHistory } from "@tanstack/react-router";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+
+import { AppRoot } from "~/AppRoot";
 import { useDotStore } from "~/components/dot/dotStore";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
 import { ForkComposerAttachedContextContext } from "~/components/chat/followUpBehaviorOverride";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -68,7 +74,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
-import { act, stubGlobal } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -214,13 +220,7 @@ it("answers Yes to a selection in Pip's chat: cites it and prefills without send
     memory: "pip.md",
     hatchedAt: 1_700_000_000_000,
   });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/dot"] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await using _app = await openApp("/dot");
   await expect.element(page.getByText("Answer 0 for pip-home.")).toBeVisible();
 
   const source = document.querySelector<HTMLElement>(
@@ -293,10 +293,6 @@ it("reacts to the Pip message I picked, not the newest one", async () => {
     memory: "pip.md",
     hatchedAt: 1_700_000_000_000,
   });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   const saved: Array<{ messageId: string; emoji: string }> = [];
   const realFetch = globalThis.fetch;
   using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -308,9 +304,7 @@ it("reacts to the Pip message I picked, not the newest one", async () => {
     }
     return realFetch(input, init);
   });
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/dot"] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await using _app = await openApp("/dot");
   await expect.element(page.getByText("Answer 2 for pip-home.")).toBeVisible();
 
   const oldest = document
