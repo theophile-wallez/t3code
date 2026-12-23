@@ -34,6 +34,15 @@ export interface PullRequestState {
   readonly comments?: ReadonlyArray<PullRequestCommentEvent>;
   /** Checks failed and haven't passed since, even if they're running again now. */
   readonly wasFailing?: boolean;
+  /**
+   * Required checks but the approval check (`lgtm`); absent until the repo's required checks are
+   * known, null without any. Reviewable means not a draft and this green.
+   */
+  readonly ci?: "PENDING" | "FAILURE" | "SUCCESS" | null;
+  /** Required checks failing on this head; carried while they re-run, so a retry isn't news. */
+  readonly ciFailing?: ReadonlyArray<string>;
+  /** Was reviewable and hasn't gone back to draft or red since, so a push's re-run isn't news. */
+  readonly wasReviewable?: boolean;
 }
 
 export interface ReviewRequest {
@@ -182,7 +191,26 @@ export function diffWorld(
           }
         }
       }
-      if (pr.checks === "FAILURE" && old.checks !== "FAILURE") {
+      const ciKnown = old.ci !== undefined && pr.ci !== undefined;
+      const reviewable = ciKnown && !pr.draft && pr.ci === "SUCCESS" && !old.wasReviewable;
+      if (reviewable) {
+        add(
+          `gh:reviewable:${url}:${pr.headSha ?? after.at}`,
+          "github",
+          `${link(pr)} is reviewable: ready for review and required checks green`,
+        );
+      }
+      if (ciKnown) {
+        const known = new Set(old.ciFailing ?? []);
+        const failing = pr.ciFailing ?? [];
+        if (pr.ci === "FAILURE" && failing.some((name) => !known.has(name))) {
+          add(
+            `gh:checks:${url}:${after.at}`,
+            "github",
+            `Required checks failed on ${link(pr)}: ${failing.join(", ")}`,
+          );
+        }
+      } else if (pr.checks === "FAILURE" && old.checks !== "FAILURE") {
         add(`gh:checks:${url}:${after.at}`, "github", `Checks are failing on ${link(pr)}`);
       } else if (pr.checks === "SUCCESS" && (old.checks === "FAILURE" || old.wasFailing)) {
         add(`gh:checks:${url}:${after.at}`, "github", `Checks are green again on ${link(pr)}`);
@@ -194,7 +222,7 @@ export function diffWorld(
           `${link(pr)} has merge conflicts`,
         );
       }
-      if (old.draft && !pr.draft) {
+      if (old.draft && !pr.draft && !reviewable) {
         add(`gh:ready:${url}:${after.at}`, "github", `${link(pr)} was marked ready for review`);
       }
     }
@@ -281,6 +309,13 @@ function carriedMergeable(previous: PullRequestState | undefined, pr: PullReques
   return previous.mergeable;
 }
 
+/** Failing required checks stay known through their re-run on the same head, until it passes. */
+function carriedCiFailing(previous: PullRequestState | undefined, pr: PullRequestState) {
+  if (pr.ci === "FAILURE") return pr.ciFailing ?? [];
+  if (pr.ci === "SUCCESS" || !previous || previous.headSha !== pr.headSha) return [];
+  return previous.ciFailing ?? [];
+}
+
 /** A snapshot keeps the last known value of any source that failed this time. */
 export function mergeSnapshots(previous: WorldSnapshot | null, next: WorldSnapshot): WorldSnapshot {
   const pullRequests = next.pullRequests
@@ -290,6 +325,16 @@ export function mergeSnapshots(previous: WorldSnapshot | null, next: WorldSnapsh
           {
             ...pr,
             mergeable: carriedMergeable(previous?.pullRequests?.[url], pr),
+            ...(pr.ci === undefined
+              ? {}
+              : {
+                  ciFailing: carriedCiFailing(previous?.pullRequests?.[url], pr),
+                  wasReviewable:
+                    !pr.draft &&
+                    (pr.ci === "SUCCESS" ||
+                      (pr.ci !== "FAILURE" &&
+                        (previous?.pullRequests?.[url]?.wasReviewable ?? false))),
+                }),
             wasFailing:
               pr.checks === "FAILURE" ||
               (pr.checks !== "SUCCESS" && (previous?.pullRequests?.[url]?.wasFailing ?? false)),

@@ -25,6 +25,20 @@ export interface PullRequestChipData {
   readonly deletions?: number | null;
   readonly head?: string | null;
   readonly base?: string | null;
+  readonly headSha?: string | null;
+  readonly mergedAt?: string | null;
+  readonly mergeCommit?: string | null;
+  /** Required checks without the approval check; absent from older dev servers. */
+  readonly ci?: {
+    readonly state: "PENDING" | "FAILURE" | "SUCCESS" | null;
+    readonly total: number;
+    readonly done: number;
+    readonly failed: number;
+    readonly failing: ReadonlyArray<string>;
+    readonly failingUrl: string | null;
+    /** The Buildkite build behind the checks, for live job progress. */
+    readonly build: string | null;
+  };
   readonly reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
   /** Code-owner requirements met per the `lgtm` check; absent when it can't be read. */
   readonly approvals?: {

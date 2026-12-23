@@ -62,6 +62,9 @@ export interface PullRequestView {
   readonly deletions?: number;
   readonly head?: string;
   readonly base?: string;
+  readonly headSha?: string;
+  readonly mergedAt?: string | null;
+  readonly mergeCommit?: string | null;
   readonly reviewDecision?: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
   readonly mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
   readonly queuePosition?: number | null;
@@ -79,6 +82,8 @@ export interface PullRequestView {
     readonly state?: string;
     readonly detailsUrl?: string | null;
     readonly targetUrl?: string | null;
+    /** Only chip reads ask: GitHub answers it per pull request. */
+    readonly isRequired?: boolean;
   }>;
   readonly reviews: ReadonlyArray<{
     readonly author: { readonly login: string; readonly bot?: boolean } | null;
@@ -140,6 +145,69 @@ export async function rerunFailedActions(repo: string, view: PullRequestView) {
 }
 
 const checkUrl = (check: Check) => check.detailsUrl ?? check.targetUrl ?? null;
+
+/** The approval gate; the PR tracker shows it as the Approved step, not as CI. */
+const APPROVAL_CHECK = "lgtm";
+const BUILDKITE_BUILD = /^https:\/\/buildkite\.com\/[\w.-]+\/[\w.-]+\/builds\/\d+/;
+const REQUIRED_FRESH_MS = 6 * 60 * 60_000;
+/** Required check names per repo, learned from chip reads; the pump has no per-PR way to ask. */
+const requiredChecks = new Map<
+  string,
+  { readonly names: ReadonlySet<string>; readonly at: number }
+>();
+
+function learnRequiredChecks(repo: string, view: PullRequestView) {
+  if (!view.statusCheckRollup.some((check) => check.isRequired !== undefined)) return;
+  const names = view.statusCheckRollup.filter((check) => check.isRequired).map(checkName);
+  requiredChecks.set(repo.toLowerCase(), { names: new Set(names), at: Date.now() });
+}
+
+/** The repo's required check names, or null until a chip read learned them (or they went stale). */
+export function knownRequiredChecks(repo: string, now = Date.now()) {
+  const known = requiredChecks.get(repo.toLowerCase());
+  return known && now - known.at < REQUIRED_FRESH_MS ? known.names : null;
+}
+
+export type CiState = "PENDING" | "FAILURE" | "SUCCESS";
+
+/**
+ * What gates review besides approval: the required checks without the approval check, or every
+ * check but it when the repo requires none. Non-required failures (review bots) don't count.
+ */
+export function ciSummary(
+  checks: ReadonlyArray<Check>,
+  required: ReadonlySet<string> | ((check: Check) => boolean),
+) {
+  const isRequired =
+    typeof required === "function" ? required : (check: Check) => required.has(checkName(check));
+  const gates = checks.filter((check) => checkName(check).toLowerCase() !== APPROVAL_CHECK);
+  const requiredGates = gates.filter(isRequired);
+  const counted = requiredGates.length > 0 ? requiredGates : gates;
+  const failing = counted.filter((check) => FAILED.has(check.conclusion ?? check.state ?? ""));
+  const running = counted.filter((check) => !checkDone(check));
+  const total = counted.length;
+  const done = total - running.length;
+  const state: CiState | null =
+    total === 0
+      ? null
+      : failing.length > 0
+        ? "FAILURE"
+        : running.length > 0
+          ? "PENDING"
+          : "SUCCESS";
+  return {
+    state,
+    total,
+    done,
+    failed: failing.length,
+    failing: failing.map(checkName).slice(0, 4),
+    failingUrl: failing.map(checkUrl).find((url) => url !== null) ?? null,
+    build:
+      [...failing, ...running, ...counted]
+        .map(checkUrl)
+        .find((url) => url !== null && BUILDKITE_BUILD.test(url)) ?? null,
+  };
+}
 
 function checkDone(check: Check) {
   return check.__typename === "StatusContext" || check.state !== undefined
@@ -208,6 +276,10 @@ export function pullRequestSummary(view: PullRequestView) {
     deletions: view.deletions ?? null,
     head: view.head ?? null,
     base: view.base ?? null,
+    headSha: view.headSha ?? null,
+    mergedAt: view.mergedAt ?? null,
+    mergeCommit: view.mergeCommit ?? null,
+    ci: ciSummary(checks, (check) => check.isRequired === true),
     reviewDecision: view.reviewDecision ?? null,
     approvals: parseLgtmApprovals(view.lgtmSummary),
     mergeable: view.mergeable ?? null,
@@ -360,7 +432,10 @@ const LGTM_FIELDS = `lgtm: checkSuites(last: 5, filterBy: { checkName: "lgtm" })
     checkRuns(last: 1, filterBy: { checkName: "lgtm" }) { nodes { summary } }
   } }`;
 
-const pullRequestFields = (approvals: boolean) => `fragment PullRequestFields on PullRequest {
+const pullRequestFields = (
+  fragment: string,
+  requiredFor: number | null,
+) => `fragment ${fragment} on PullRequest {
   title
   isDraft
   state
@@ -369,6 +444,9 @@ const pullRequestFields = (approvals: boolean) => `fragment PullRequestFields on
   deletions
   headRefName
   baseRefName
+  headRefOid
+  mergedAt
+  mergeCommit { oid }
   reviewDecision
   mergeable
   mergeQueueEntry { position }
@@ -380,10 +458,10 @@ const pullRequestFields = (approvals: boolean) => `fragment PullRequestFields on
   author { login __typename }
   reviews(last: 50) { nodes { author { login __typename } state submittedAt } }
   comments(last: 50) { nodes { author { login __typename } createdAt } }
-  commits(last: 1) { nodes { commit { ${approvals ? LGTM_FIELDS : ""} statusCheckRollup { contexts(first: 100) { nodes {
+  commits(last: 1) { nodes { commit { ${requiredFor === null ? "" : LGTM_FIELDS} statusCheckRollup { contexts(first: 100) { nodes {
     __typename
-    ... on CheckRun { name status conclusion detailsUrl }
-    ... on StatusContext { context state targetUrl }
+    ... on CheckRun { name status conclusion detailsUrl ${requiredFor === null ? "" : `isRequired(pullRequestNumber: ${requiredFor})`} }
+    ... on StatusContext { context state targetUrl ${requiredFor === null ? "" : `isRequired(pullRequestNumber: ${requiredFor})`} }
   } } } } } }
 }`;
 
@@ -480,7 +558,10 @@ export interface PullRequestRef {
 
 const refKey = (ref: PullRequestRef) => `${ref.repo}#${ref.number}`;
 
-/** One query for many PRs, each under its own alias. Repo names are validated by `sanitize`. */
+/**
+ * One query for many PRs, each under its own alias. Repo names are validated by `sanitize`.
+ * Chip reads (`approvals`) give each PR its own fragment: `isRequired` needs the PR's number.
+ */
 export function pullRequestsQuery(refs: ReadonlyArray<PullRequestRef>, approvals = false) {
   const aliases = refs.map((ref, index) => {
     const [owner, name] = ref.repo.split("/");
@@ -488,9 +569,13 @@ export function pullRequestsQuery(refs: ReadonlyArray<PullRequestRef>, approvals
       throw new Error(`Bad repository ${ref.repo}`);
     }
     if (!Number.isInteger(ref.number)) throw new Error(`Bad pull request number ${ref.number}`);
-    return `pr${index}: repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${ref.number}) { ...PullRequestFields } }`;
+    const fragment = approvals ? `PullRequestFields${index}` : "PullRequestFields";
+    return `pr${index}: repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${ref.number}) { ...${fragment} } }`;
   });
-  return `query {\n  ${RATE_LIMIT_FIELDS}\n  ${aliases.join("\n  ")}\n}\n${pullRequestFields(approvals)}`;
+  const fragments = approvals
+    ? refs.map((ref, index) => pullRequestFields(`PullRequestFields${index}`, ref.number))
+    : [pullRequestFields("PullRequestFields", null)];
+  return `query {\n  ${RATE_LIMIT_FIELDS}\n  ${aliases.join("\n  ")}\n}\n${fragments.join("\n")}`;
 }
 
 /** Reads every PR in as few queries as possible; a PR GitHub can't find maps to an error. */
@@ -525,6 +610,7 @@ const person = (author: GraphAuthor | null) =>
 export async function readPullRequest(repo: string, number: number): Promise<PullRequestView> {
   const view = (await readPullRequests([{ repo, number }], true)).get(`${repo}#${number}`);
   if (!view || view instanceof Error) throw view ?? new Error(`${repo}#${number} not found`);
+  learnRequiredChecks(repo, view);
   return view;
 }
 
@@ -538,6 +624,9 @@ function toView(pr: any): PullRequestView {
     deletions: pr.deletions,
     head: pr.headRefName,
     base: pr.baseRefName,
+    headSha: pr.headRefOid,
+    mergedAt: pr.mergedAt ?? null,
+    mergeCommit: pr.mergeCommit?.oid ?? null,
     reviewDecision: pr.reviewDecision,
     mergeable: pr.mergeable,
     queuePosition: pr.mergeQueueEntry?.position ?? null,

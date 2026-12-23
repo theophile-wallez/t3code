@@ -86,6 +86,7 @@ import { useDotWatches } from "./DotAutonomy";
 import { DotDraftCard, useDotDrafts } from "./DotDraftCard";
 import { DotHatch } from "./DotHatch";
 import { DotLiveWorkers } from "./DotLiveWorkers";
+import { DotPullRequestTracker } from "./DotPullRequestTracker";
 import { ReferenceImageExpandContext, ReferenceThreadContext } from "../references/ReferenceCards";
 import { ReferenceChipContext } from "../references/ReferenceChips";
 import {
@@ -865,6 +866,7 @@ function DotConversationArea(props: {
         }}
       />
       {props.liveWorkersEnabled ? <DotLiveWorkers dot={dot} /> : null}
+      <DotPullRequestTracker />
       {props.onCite ? (
         <AssistantSelectionToolbar
           viewport={scrollContainer}

@@ -94,6 +94,57 @@ describe("diffWorld", () => {
     ]);
   });
 
+  it("pings once when a PR becomes reviewable, and not again for a push's re-run", () => {
+    const at = (minutes: number) => Date.parse("2026-12-10T10:00:00Z") + minutes * 60_000;
+    const snap = (minutes: number, patch: Parameters<typeof pr>[0]) =>
+      world({ at: at(minutes), pullRequests: { [pr().url]: pr({ headSha: "a1", ...patch }) } });
+    const draft = mergeSnapshots(null, snap(0, { draft: true, ci: "SUCCESS" }));
+    const ready = snap(1, { ci: "SUCCESS" });
+    expect(diffWorld(draft, ready, "me", new Set()).map((event) => event.text)).toEqual([
+      expect.stringContaining("is reviewable"),
+    ]);
+    const reviewable = mergeSnapshots(draft, ready);
+    const rerun = mergeSnapshots(reviewable, snap(2, { headSha: "b2", ci: "PENDING" }));
+    expect(diffWorld(rerun, snap(3, { headSha: "b2", ci: "SUCCESS" }), "me", new Set())).toEqual(
+      [],
+    );
+    // Back to draft re-arms it.
+    const redraft = mergeSnapshots(rerun, snap(4, { draft: true, ci: "SUCCESS" }));
+    expect(redraft.pullRequests?.[pr().url]?.wasReviewable).toBe(false);
+  });
+
+  it("pings a required check failing on a head once, not its retry failing again", () => {
+    const at = (minutes: number) => Date.parse("2026-12-10T10:00:00Z") + minutes * 60_000;
+    const snap = (minutes: number, patch: Parameters<typeof pr>[0]) =>
+      world({ at: at(minutes), pullRequests: { [pr().url]: pr({ headSha: "a1", ...patch }) } });
+    const running = mergeSnapshots(null, snap(0, { draft: true, ci: "PENDING" }));
+    const red = snap(1, { draft: true, ci: "FAILURE", ciFailing: ["test"] });
+    expect(diffWorld(running, red, "me", new Set()).map((event) => event.text)).toEqual([
+      expect.stringContaining("Required checks failed on"),
+    ]);
+    const retrying = mergeSnapshots(
+      mergeSnapshots(running, red),
+      snap(2, { draft: true, ci: "PENDING" }),
+    );
+    expect(
+      diffWorld(
+        retrying,
+        snap(3, { draft: true, ci: "FAILURE", ciFailing: ["test"] }),
+        "me",
+        new Set(),
+      ),
+    ).toEqual([]);
+    // Another check failing on that head is news.
+    expect(
+      diffWorld(
+        retrying,
+        snap(3, { draft: true, ci: "FAILURE", ciFailing: ["test", "lint"] }),
+        "me",
+        new Set(),
+      ),
+    ).toHaveLength(1);
+  });
+
   it("still reports Slack review reactions when GitHub failed to read", () => {
     const before = world({ reactions: { [pr().url]: { eyes: [] } } });
     const after = world({ pullRequests: null, reactions: { [pr().url]: { eyes: ["Alex"] } } });
@@ -322,6 +373,46 @@ describe("evaluatePullRequest", () => {
       state: "OPEN",
       draft: false,
       checks: { total: 4, done: 2, failed: 1, failing: ["test"], running: ["lgtm", "ci"] },
+    });
+  });
+
+  it("gates CI on required checks without the approval check, so review bots never turn it red", () => {
+    const summary = pullRequestSummary(
+      view({
+        statusCheckRollup: [
+          {
+            __typename: "CheckRun",
+            name: "buildkite/dashboard-prs",
+            status: "IN_PROGRESS",
+            conclusion: null,
+            detailsUrl: "https://buildkite.com/acme/app-prs/builds/12#job",
+            isRequired: true,
+          },
+          {
+            __typename: "CheckRun",
+            name: "lgtm",
+            status: "COMPLETED",
+            conclusion: "FAILURE",
+            isRequired: true,
+          },
+          {
+            __typename: "CheckRun",
+            name: "review-bot",
+            status: "COMPLETED",
+            conclusion: "FAILURE",
+            isRequired: false,
+          },
+        ],
+      }),
+    );
+    expect(summary.ci).toEqual({
+      state: "PENDING",
+      total: 1,
+      done: 0,
+      failed: 0,
+      failing: [],
+      failingUrl: null,
+      build: "https://buildkite.com/acme/app-prs/builds/12#job",
     });
   });
 

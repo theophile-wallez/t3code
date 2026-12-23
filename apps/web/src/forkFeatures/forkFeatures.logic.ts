@@ -179,6 +179,13 @@ export const FORK_FEATURES = [
     description: "Links and Linear keys in thread chat become chips with hover cards.",
   },
   {
+    id: "prTracker",
+    group: "chat",
+    title: "PR progress tracker",
+    description:
+      "A live Draft → CI → Reviewable → Approved → In queue → Merged tracker, pinned in threads that own PRs and in Pip's chat for the PRs it waits on.",
+  },
+  {
     id: "chatPullRequestRollup",
     group: "chat",
     title: "PR batch and stack cards",

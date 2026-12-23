@@ -13,10 +13,12 @@ import {
   type WorldSnapshot,
 } from "./forkDotEvents";
 import {
+  ciSummary,
   githubBudget,
   githubGraphql,
   githubReady,
   installWatchCli,
+  knownRequiredChecks,
   migrateWatchCadence,
   pullRequestSummary,
   RATE_LIMIT_FIELDS,
@@ -209,7 +211,11 @@ const REVIEWS_PER_PR = 30;
 const COMMENTS_PER_PR = 20;
 
 const PULL_REQUEST_FIELDS = `number title url isDraft mergeable headRefOid repository { nameWithOwner }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
+    __typename
+    ... on CheckRun { name status conclusion }
+    ... on StatusContext { context state }
+  } } } } } }
   reviews(last: ${REVIEWS_PER_PR}) { nodes { id author { login __typename } state submittedAt } }
   comments(last: ${COMMENTS_PER_PR}) { nodes { id author { login __typename } createdAt } }`;
 
@@ -228,7 +234,25 @@ export interface GraphPullRequest {
   headRefOid?: string;
   repository: { nameWithOwner: string };
   author?: { login: string } | null;
-  commits?: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } }> };
+  commits?: {
+    nodes: Array<{
+      commit: {
+        statusCheckRollup: {
+          state: string;
+          contexts?: {
+            nodes: Array<{
+              __typename?: string;
+              name?: string;
+              context?: string;
+              status?: string;
+              conclusion?: string | null;
+              state?: string;
+            }>;
+          };
+        } | null;
+      };
+    }>;
+  };
   reviews?: {
     nodes: Array<{
       id: string;
@@ -256,7 +280,14 @@ type GraphAnswer = Record<string, GraphSearchPage | { login: string }>;
 const isBotActor = (actor: GraphActor | null | undefined) =>
   actor?.__typename === "Bot" || Boolean(actor?.login.endsWith("[bot]"));
 
-export function toPullRequestState(pr: GraphPullRequest): PullRequestState {
+/**
+ * `required` is the repo's required check names once a chip read learned them; until then the
+ * state has no `ci`, so nothing about reviewability is inferred.
+ */
+export function toPullRequestState(
+  pr: GraphPullRequest,
+  required: ReadonlySet<string> | null = null,
+): PullRequestState {
   const reviewEvents = (pr.reviews?.nodes ?? []).flatMap((review) => {
     if (!review.id || !review.author || review.state === "PENDING" || !review.submittedAt) {
       return [];
@@ -286,6 +317,8 @@ export function toPullRequestState(pr: GraphPullRequest): PullRequestState {
   for (const review of reviewEvents) {
     reviews[review.author] = review.state;
   }
+  const rollup = pr.commits?.nodes[0]?.commit.statusCheckRollup;
+  const ci = required && rollup?.contexts ? ciSummary(rollup.contexts.nodes, required) : null;
   return {
     url: pr.url,
     title: pr.title,
@@ -294,7 +327,8 @@ export function toPullRequestState(pr: GraphPullRequest): PullRequestState {
     draft: pr.isDraft,
     mergeable: pr.mergeable,
     ...(pr.headRefOid ? { headSha: pr.headRefOid } : {}),
-    checks: pr.commits?.nodes[0]?.commit.statusCheckRollup?.state ?? null,
+    checks: rollup?.state ?? null,
+    ...(ci ? { ci: ci.state, ciFailing: ci.failing } : {}),
     reviews,
     reviewEvents,
     comments,
@@ -335,12 +369,18 @@ export async function readGithubWith(runQuery: <T>(query: string) => Promise<T>,
   }
   const nodes = (key: string) => (data[key] as GraphSearchPage).nodes;
   const pullRequests: Record<string, PullRequestState> = {};
+  const unknownRepos = new Map<string, number>();
   for (const pr of openNodes) {
     if (!pr.url) continue;
-    pullRequests[pr.url] = toPullRequestState(pr);
+    const repo = pr.repository.nameWithOwner;
+    const required = knownRequiredChecks(repo, now);
+    if (!required) unknownRepos.set(repo, pr.number);
+    pullRequests[pr.url] = toPullRequestState(pr, required);
   }
   return {
     me: (data.viewer as { login: string }).login,
+    /** One PR per repo whose required checks a chip read should learn before the next tick. */
+    unknownRepos: [...unknownRepos].map(([repo, number]) => ({ repo, number })),
     pullRequests,
     merged: nodes("merged").flatMap((pr) => (pr.url ? [pr.url] : [])),
     reviewRequests: nodes("requested").flatMap((pr) =>
@@ -358,7 +398,11 @@ export async function readGithubWith(runQuery: <T>(query: string) => Promise<T>,
   };
 }
 
-const readGithub = () => readGithubWith(githubGraphql);
+const readGithub = async () => {
+  const world = await readGithubWith(githubGraphql);
+  for (const ref of world.unknownRepos) void pullRequestChip(ref.repo, ref.number).catch(() => {});
+  return world;
+};
 
 let selfOrigin = "http://127.0.0.1:5733";
 

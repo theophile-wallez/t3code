@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/composer-shortcut-context";
 import { usePromptTodoStore } from "./promptTodo/promptTodoStore";
 import { useForkFeature } from "../forkFeatures/forkFeatureStore";
+import { ThreadPullRequestTracker } from "./references/PullRequestTracker";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -4303,6 +4304,9 @@ export default function ChatView(props: ChatViewProps) {
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
+            {isForkTimeline || !isServerThread ? null : (
+              <ThreadPullRequestTracker links={visiblePullRequests} />
+            )}
             <div
               {...conversationArea}
               onPointerDownCapture={(event) => {

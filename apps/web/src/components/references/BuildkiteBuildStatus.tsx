@@ -36,7 +36,7 @@ const TONE_TEXT: Record<BuildkiteTone, string> = {
  * One build's live state, shared with every other render of the same build. Polls only while
  * `active`; the last answer stays readable after that.
  */
-function useBuildkiteBuild(target: BuildkiteBuildTarget | null, active: boolean) {
+export function useBuildkiteBuild(target: BuildkiteBuildTarget | null, active: boolean) {
   const url = target ? buildkiteBuildEndpoint(target) : null;
   const snapshot = useSyncExternalStore(
     (listener) => (url && active ? subscribeReference(url, OPTIONS, listener) : () => undefined),
