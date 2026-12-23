@@ -63,7 +63,12 @@ stop its polling, and wrap a page route in `forkFeaturePage(id, Page)`. Backgrou
 - Fallback without Vite: `vp build` in `apps/web` writes `apps/web/dist`, which the user can load
   as a build folder instead.
 - Leave `VITE_HTTP_URL` and `VITE_WS_URL` unset, and keep hash routing.
-- Check your change with `vp run check apps/web`, then commit it on `custom`.
+- Check your change with `vp run check apps/web`, `vp run knip:check` and `vp run i18n:check`,
+  then commit it on `custom`. Upstream CI enforces the last two, so `vp run check:changed` fails
+  on any drift they leave. Knip flags an export nothing imports: drop the `export` (tests count
+  as importers). i18n flags fork copy missing from the catalogs: run `vp run i18n:generate` in
+  `apps/web`, then `vp fmt apps/web/src/i18n/translations` (gt writes unformatted JSON), and commit
+  the catalogs with the change. New keys keep their English seed in every locale.
 
 ## Local configuration
 
@@ -85,9 +90,15 @@ desktop app updates — or even before the installed app updates, provided all v
 and wire-contract / desktop-bridge compatibility checks pass against the running app:
 
 1. Fetch upstream (`git fetch upstream --tags`) and rebase `custom` onto the target tag or
-   `upstream/main` in a trial worktree (`git -c rerere.enabled=true rebase <target>`).
-2. Run `vp i`, `vp run check apps/web`, web unit + fork browser tests, `vp build` in `apps/web`,
-   and verify wire contracts / optional desktop-bridge guards and `/__fork/*` routes.
+   `upstream/main` in a trial worktree (`git -c rerere.enabled=true rebase <target>`). On a
+   conflict in `apps/*/src/i18n/translations/*.json`, take upstream's side
+   (`git checkout --ours -- <file>`; in a rebase "ours" is upstream) and go on: step 2 regenerates
+   the fork's keys.
+2. Run `vp i`, `vp run check apps/web`, `vp run knip:check`, `vp run i18n:check`, web unit + fork
+   browser tests, `vp build` in `apps/web`, and verify wire contracts / optional desktop-bridge
+   guards and `/__fork/*` routes. If i18n reports drift, regenerate and format the catalogs (see
+   above) and commit them in the rebase's fix commit; if knip reports an export upstream stopped
+   using, unexport or delete it there too.
 3. In the main checkout (clean tree), create a backup branch (`git branch custom-backup-<date> custom`),
    move `custom` to the verified commit, run `vp i`, and restart the Vite service
    (`launchctl kickstart -k gui/$UID/com.user.t3code-frontend`).
