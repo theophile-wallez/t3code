@@ -27,6 +27,7 @@ import {
   dotMidRunAsk,
   dotBubbles,
   dotImageLabel,
+  dotMoreHint,
   parseDotReply,
   replyBannerPreview,
   splitReply,
@@ -39,6 +40,20 @@ import {
   WORKDAYS,
   type DotBubbleGroupItem,
 } from "./dot.logic";
+
+describe("dotMoreHint", () => {
+  it("says how much Show more opens, in words, reading time and media", () => {
+    expect(dotMoreHint("Merged.")).toBe("1 word");
+    expect(dotMoreHint("See [the PR](https://github.com/acme/app/pull/1) for **details**.")).toBe(
+      "5 words",
+    );
+    expect(dotMoreHint("word ".repeat(600))).toBe("3 min read");
+    expect(dotMoreHint("Before and after\n\n![Before](/tmp/a.png)\n![After](/tmp/b.png)")).toBe(
+      "3 words · 2 images",
+    );
+    expect(dotMoreHint("![](/tmp/demo.mp4)")).toBe("1 video");
+  });
+});
 
 describe("parseDotReply", () => {
   it("reads the tag line, tolerating Markdown around it", () => {

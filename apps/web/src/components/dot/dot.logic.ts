@@ -1512,6 +1512,31 @@ export function notificationText(text: string) {
     .trim();
 }
 
+const DOT_MORE_WORDS_PER_MINUTE = 230;
+const DOT_MORE_MINUTES_FROM_WORDS = 250;
+
+/** What the details behind Show more hold, so the button says how much it opens. */
+export function dotMoreHint(text: string) {
+  let images = 0;
+  let videos = 0;
+  const prose = text.replace(MARKDOWN_IMAGE, (_, _alt: string, dest: string) => {
+    if (mediaKindFromPath(normalizeMarkdownLinkDestination(dest)) === "video") videos += 1;
+    else images += 1;
+    return " ";
+  });
+  const plain = notificationText(prose);
+  const words = plain ? plain.split(" ").length : 0;
+  const parts: string[] = [];
+  if (words >= DOT_MORE_MINUTES_FROM_WORDS) {
+    parts.push(`${Math.ceil(words / DOT_MORE_WORDS_PER_MINUTE)} min read`);
+  } else if (words > 0) {
+    parts.push(words === 1 ? "1 word" : `${words} words`);
+  }
+  if (images > 0) parts.push(images === 1 ? "1 image" : `${images} images`);
+  if (videos > 0) parts.push(videos === 1 ? "1 video" : `${videos} videos`);
+  return parts.join(" · ");
+}
+
 const REPLY_QUOTE_MAX_CHARS = 500;
 const REPLY_BANNER_MAX_CHARS = 120;
 

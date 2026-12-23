@@ -172,6 +172,44 @@ function resetStores() {
   });
 }
 
+describe("Show more on Pip's details", () => {
+  it("opens and closes the details behind a visible Show more toggle", async () => {
+    await using screen = await render(
+      <ReferenceThreadContext value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}>
+        <ChatItems
+          items={[SAMPLE_ITEMS[0]!]}
+          dot={DOT}
+          showAvatars
+          onDraftChange={vi.fn()}
+          cwd="/workspace/app"
+          openedAt={NOW}
+          onRetry={vi.fn()}
+          onReply={undefined}
+          onImageExpand={vi.fn()}
+        />
+      </ReferenceThreadContext>,
+    );
+    const toggle = screen.getByRole("button", { name: "Show more · 4 words" });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.container.textContent).not.toContain("Extra details in More.");
+    expect((toggle.element() as HTMLElement).getBoundingClientRect().height).toBeGreaterThanOrEqual(
+      24,
+    );
+
+    (toggle.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const less = screen.getByRole("button", { name: "Show less" });
+    await expect.element(less).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText("Extra details in More.")).toBeVisible();
+
+    await less.click();
+    await expect
+      .element(screen.getByRole("button", { name: "Show more · 4 words" }))
+      .toHaveAttribute("aria-expanded", "false");
+    expect(screen.container.textContent).not.toContain("Extra details in More.");
+  });
+});
+
 describe("Pip message avatars layout and settings", () => {
   it("renders avatars and gutter when shown, and aligns all Pip rows flush left when hidden", async () => {
     const renderLane = (showAvatars: boolean) =>
@@ -203,7 +241,7 @@ describe("Pip message avatars layout and settings", () => {
     const shownContents = [
       ...shown.container.querySelectorAll('[data-slot="dot-row-content"]'),
     ] as Array<HTMLElement>;
-    const shownMore = shown.getByRole("button", { name: "More" }).element() as HTMLElement;
+    const shownMore = shown.getByRole("button", { name: /^Show more/ }).element() as HTMLElement;
     const shownDraft = shown.container.querySelector('[data-slot="dot-draft-card"]') as HTMLElement;
 
     expect(shownGutters.length).toBe(3);
@@ -226,7 +264,7 @@ describe("Pip message avatars layout and settings", () => {
     const hiddenContents = [
       ...hidden.container.querySelectorAll('[data-slot="dot-row-content"]'),
     ] as Array<HTMLElement>;
-    const hiddenMore = hidden.getByRole("button", { name: "More" }).element() as HTMLElement;
+    const hiddenMore = hidden.getByRole("button", { name: /^Show more/ }).element() as HTMLElement;
     const hiddenDraft = hidden.container.querySelector(
       '[data-slot="dot-draft-card"]',
     ) as HTMLElement;
@@ -987,7 +1025,7 @@ describe("Inline reference chips inside Pip user vs dot bubbles", () => {
     await expect.element(screen.getByRole("button", { name: "Retry video" })).toBeVisible();
     expect(screen.container.textContent).toContain("voice.mp3");
     expect(screen.container.querySelectorAll('[data-reference-chip="micro"]')).toHaveLength(3);
-    await screen.getByRole("button", { name: "More" }).click();
+    await screen.getByRole("button", { name: /^Show more/ }).click();
     expect(screen.container.querySelector("strong")?.textContent).toBe("Later");
   });
 
@@ -1025,7 +1063,7 @@ describe("Inline reference chips inside Pip user vs dot bubbles", () => {
       });
       await screen.getByRole("link", { name: "benchmark" }).click();
       expect(activeFile()).toMatchObject({ kind: "file", relativePath: results, revealLine: null });
-      await screen.getByRole("button", { name: "More" }).click();
+      await screen.getByRole("button", { name: /^Show more/ }).click();
       await screen.getByRole("link", { name: "source" }).click();
       expect(activeFile()).toMatchObject({
         kind: "file",
@@ -2095,7 +2133,7 @@ describe("Cohesive grouped bubble corner rounding", () => {
       );
 
       // Expanding More on d-2 connects the More bubble cleanly to d-2's bubble.
-      await userEvent.click(screen.getByRole("button", { name: "More" }).element());
+      await userEvent.click(screen.getByRole("button", { name: /^Show more/ }).element());
       const expandedBubbles = [
         ...screen.container.querySelectorAll<HTMLElement>('[data-slot="dot-bubble"]'),
       ];

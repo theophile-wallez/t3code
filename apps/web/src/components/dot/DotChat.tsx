@@ -16,6 +16,8 @@ import { MessageId, type AssistantCitation } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 import {
   CheckCheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   ClockIcon,
   HeartPulseIcon,
   MessageSquareTextIcon,
@@ -117,6 +119,7 @@ import {
   dotBubbleCornerClassName,
   dotBubblePosition,
   dotHue,
+  dotMoreHint,
   dotQuoteCandidates,
   findReplyTargetItemId,
   replyBannerPreview,
@@ -1902,24 +1905,49 @@ function ChatItem(props: {
                   </DotRow>
                 </div>
               ) : null}
-              {showMore ? null : (
-                <button
-                  type="button"
-                  onClick={() => setShowMore(true)}
-                  className={cn(
-                    "mt-0.5 w-fit cursor-pointer text-xs font-medium text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground",
-                    showAvatars && "ml-10",
-                  )}
-                >
-                  More
-                </button>
-              )}
+              <DotMoreToggle
+                expanded={showMore}
+                hint={dotMoreHint(moreText)}
+                indent={showAvatars}
+                onToggle={() => setShowMore((value) => !value)}
+              />
             </>
           ) : null}
         </div>
       );
     }
   }
+}
+
+/** Opens the details the dot put after `---`; loud enough to notice, quiet once open. */
+function DotMoreToggle(props: {
+  readonly expanded: boolean;
+  readonly hint: string;
+  readonly indent: boolean;
+  readonly onToggle: () => void;
+}) {
+  const Chevron = props.expanded ? ChevronUpIcon : ChevronDownIcon;
+  return (
+    <button
+      type="button"
+      data-slot="dot-more-toggle"
+      aria-expanded={props.expanded}
+      data-scroll-anchor-ignore
+      onClick={props.onToggle}
+      className={cn(
+        "mt-1 inline-flex h-7 w-fit max-w-full cursor-pointer items-center gap-1 rounded-full pr-2 pl-3 text-xs font-medium outline-hidden transition-[background-color,color,scale] active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:h-9 pointer-coarse:px-3.5",
+        props.expanded
+          ? "text-muted-foreground hover:bg-foreground/6 hover:text-foreground"
+          : "bg-primary/10 text-primary ring-1 ring-primary/24 ring-inset hover:bg-primary/16 dark:bg-primary/32 dark:text-foreground dark:ring-primary/60 dark:hover:bg-primary/42",
+        props.indent && "ml-10",
+      )}
+    >
+      <span className="truncate">
+        {props.expanded ? "Show less" : props.hint ? `Show more · ${props.hint}` : "Show more"}
+      </span>
+      <Chevron aria-hidden className="size-3.5 shrink-0" />
+    </button>
+  );
 }
 
 /** A short pause right after sending in this view, and immediate when returning to an active run. */
