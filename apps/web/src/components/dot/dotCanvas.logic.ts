@@ -429,6 +429,27 @@ function centreOut(branches: ReadonlyArray<Branch>) {
   return out;
 }
 
+const INTRO_LINE = /:\s*$/;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
+
+/**
+ * The part of a message a collapsed card shows: from its first line of content, past blank lines
+ * and introductions such as "A few ideas, the ones I'd do first at the top:".
+ */
+export function messagePreview(text: string) {
+  const lines = text.split("\n");
+  const first = lines.findIndex(
+    (line) => line.trim() !== "" && (LIST_ITEM.test(line) || !INTRO_LINE.test(line)),
+  );
+  return first === -1 ? text.trim() : lines.slice(first).join("\n").trim();
+}
+
+/** Whether a collapsed card leaves part of a message out, so it needs a way to show all of it. */
+export function messageNeedsExpanding(text: string) {
+  const preview = messagePreview(text);
+  return preview !== text.trim() || preview.includes("\n") || preview.length > 140;
+}
+
 /** Where a label goes: its top-left corner from the glyph's centre, in pixels. */
 export interface LabelSpot {
   readonly dx: number;

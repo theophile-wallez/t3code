@@ -2,6 +2,7 @@
 import {
   ArrowUpIcon,
   CheckIcon,
+  ChevronDownIcon,
   ExternalLinkIcon,
   GitBranchPlusIcon,
   MaximizeIcon,
@@ -11,6 +12,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -20,6 +22,7 @@ import {
 } from "react";
 
 import { cn } from "../../lib/utils";
+import ChatMarkdown from "../ChatMarkdown";
 import { usePullRequestChipState } from "../references/referenceHooks";
 import type { TrackedTask } from "../../../vite/forkTaskTrackerModel";
 import { Button } from "../ui/button";
@@ -33,6 +36,8 @@ import {
   canvasBounds,
   growsRight,
   layoutCanvas,
+  messageNeedsExpanding,
+  messagePreview,
   placeLabels,
   recentEvents,
   shortTitle,
@@ -292,40 +297,79 @@ function TaskProgress(props: { readonly task: TrackedTask }) {
 }
 
 /** Messages on a focused card: the last few, one or two lines each until clicked. */
+/**
+ * A message in a card: its first lines with a fade, and a toggle to its whole Markdown, which
+ * scrolls inside the card past a height.
+ */
+function ExpandableMessage(props: { readonly text: string; readonly className?: string }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const long = messageNeedsExpanding(props.text);
+  return (
+    <div className={cn("flex min-w-0 flex-col items-start gap-0.5", props.className)}>
+      <div
+        id={id}
+        // The canvas leaves wheel events here alone, so the open message scrolls.
+        data-canvas-scroll={open ? "" : undefined}
+        className={cn(
+          "w-full min-w-0 text-xs leading-4.5 text-foreground/90 [&_.chat-markdown]:text-xs [&_.chat-markdown]:leading-4.5",
+          open
+            ? "max-h-72 overflow-y-auto overscroll-contain"
+            : long &&
+                "max-h-[3lh] overflow-hidden [mask-image:linear-gradient(to_bottom,black_45%,transparent)]",
+        )}
+      >
+        <ChatMarkdown
+          text={open ? props.text : messagePreview(props.text)}
+          cwd={undefined}
+          parseRawHtml={false}
+        />
+      </div>
+      {long ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((value) => !value)}
+          className="flex items-center gap-0.5 rounded-sm text-2xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          {open ? "Show less" : "Show full message"}
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3 transition-transform duration-200 motion-reduce:transition-none",
+              open && "rotate-180",
+            )}
+          />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function CanvasMessages(props: {
   readonly messages: ReadonlyArray<CanvasMessage>;
   readonly now: number;
   readonly agentName: string;
 }) {
-  const [open, setOpen] = useState<string | null>(null);
   if (props.messages.length === 0) return null;
   return (
     <ol className="flex flex-col gap-1.5">
       {props.messages.map((message) => (
-        <li key={message.id}>
-          <button
-            type="button"
-            onClick={() => setOpen((id) => (id === message.id ? null : message.id))}
-            className={cn(
-              "flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-xs",
-              message.who === "you" ? "bg-primary/8" : "bg-muted/60",
-            )}
-          >
-            <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-              <span className="font-medium text-foreground/75">
-                {message.who === "you" ? "You" : props.agentName}
-              </span>
-              <span className="tabular-nums">{ago(message.at, props.now)}</span>
+        <li
+          key={message.id}
+          className={cn(
+            "flex min-w-0 flex-col gap-0.5 rounded-md px-2 py-1.5",
+            message.who === "you" ? "bg-primary/8" : "bg-muted/60",
+          )}
+        >
+          <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+            <span className="font-medium text-foreground/75">
+              {message.who === "you" ? "You" : props.agentName}
             </span>
-            <span
-              className={cn(
-                "text-foreground/90 wrap-anywhere whitespace-pre-line",
-                open !== message.id && "line-clamp-2",
-              )}
-            >
-              {message.text}
-            </span>
-          </button>
+            <span className="tabular-nums">{ago(message.at, props.now)}</span>
+          </span>
+          <ExpandableMessage text={message.text} />
         </li>
       ))}
     </ol>
@@ -1102,7 +1146,7 @@ export function DotCanvas(props: DotCanvasProps) {
       return (
         <>
           {node.ask.body && node.ask.body !== node.ask.headline ? (
-            <p className="ps-4.5 text-xs text-muted-foreground">{node.ask.body}</p>
+            <ExpandableMessage text={node.ask.body} className="ps-4.5" />
           ) : null}
           <div className="flex flex-wrap gap-1.5 ps-4.5">
             <Button size="xs" onClick={() => void answer(yes)}>

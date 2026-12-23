@@ -176,3 +176,42 @@ it("keeps a topic's label clear of the thread growing out of it", async () => {
     expect(apart).toBe(true);
   }
 });
+
+it("opens Pip's whole message on its question card and keeps the answers in reach", async () => {
+  const body = [
+    "A few ideas, the ones I'd do first at the top:",
+    "",
+    ...Array.from({ length: 10 }, (_, index) => `${index + 1}. Idea number ${index + 1}`),
+    "",
+    "Should I build the first three?",
+  ].join("\n");
+  const ask = { ...ASK, headline: "Should I build the first three?", body };
+  await using screen = await mount(
+    canvasProps({
+      overview: buildOverview({
+        threads: [],
+        asks: [ask],
+        pipName: "Pip",
+        pipThreadId: "pip",
+        dayStart: 0,
+      }),
+      initialFocus: `ask:${ask.id}`,
+    }),
+  );
+
+  await expect.element(screen.getByText("Idea number 1", { exact: true })).toBeInTheDocument();
+  await expect
+    .element(screen.getByText("A few ideas, the ones I'd do first at the top:"))
+    .not.toBeInTheDocument();
+  const toggle = screen.getByRole("button", { name: "Show full message" });
+  await userEvent.click(toggle);
+  await expect
+    .element(screen.getByRole("button", { name: "Show less" }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(screen.getByText("A few ideas, the ones I'd do first at the top:"))
+    .toBeInTheDocument();
+  await expect.element(screen.getByText("Idea number 10")).toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Yes" })).toBeVisible();
+  await expect.element(screen.getByPlaceholder("Reply to Pip…")).toBeVisible();
+});

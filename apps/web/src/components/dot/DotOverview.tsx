@@ -188,7 +188,7 @@ function topicHistory(feed: ReadonlyArray<DotFeedEntry>, topic: OverviewTopic) {
       entries.push({
         id: `${entry.runId}:pip`,
         who: "pip",
-        text: entry.reply.headline,
+        text: entry.reply.body,
         at: entry.completedAt ?? entry.at,
       });
     }
@@ -196,7 +196,7 @@ function topicHistory(feed: ReadonlyArray<DotFeedEntry>, topic: OverviewTopic) {
       entries.push({
         id: `${entry.runId}:you`,
         who: "you",
-        text: sentHere ?? parseDotReply(mine).headline,
+        text: sentHere ?? mine,
         at: entry.at,
       });
     }
@@ -266,7 +266,7 @@ function ThreadMessages(props: { readonly threadRef: ScopedThreadRef; readonly n
     messages.push({
       id: message.id,
       who: message.role === "user" && message.createdBy !== "agent" ? "you" : "agent",
-      text: parseDotReply(message.text).headline,
+      text: parseDotReply(message.text).body,
       at: DateTime.toEpochMillis(message.createdAt),
     });
     if (messages.length >= MESSAGES_SHOWN) break;
@@ -282,7 +282,7 @@ function pipMessages(feed: ReadonlyArray<DotFeedEntry>): Array<CanvasMessage> {
       messages.push({
         id: `${entry.runId}:pip`,
         who: "agent",
-        text: entry.reply.headline,
+        text: entry.reply.body,
         at: entry.completedAt ?? entry.at,
       });
     }

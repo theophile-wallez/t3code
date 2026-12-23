@@ -113,6 +113,7 @@ export interface OverviewNode {
 export interface OverviewAsk {
   readonly id: string;
   readonly headline: string;
+  /** Pip's whole message, Markdown. */
   readonly body: string;
   readonly at: number;
   readonly level: "ping" | "question";
@@ -475,7 +476,7 @@ export function pipAsks(input: {
     asks.push({
       id,
       headline: question ?? entry.reply.headline,
-      body: entry.reply.headline,
+      body: entry.reply.body,
       at,
       level: entry.reply.level === "ping" ? "ping" : "question",
       answers: ship ? "ship" : "yesNo",

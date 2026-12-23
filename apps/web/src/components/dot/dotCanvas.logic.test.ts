@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  messageNeedsExpanding,
+  messagePreview,
   placeLabels,
   WRAPPED_KEY,
   layoutCanvas,
@@ -238,5 +240,17 @@ describe("placeLabels", () => {
     const crowded = placeLabels(crowd, [], 1);
     expect([...crowded.values()].filter((spot) => spot === null).length).toBeGreaterThan(0);
     expect(crowded.get("n0")).not.toBeNull();
+  });
+});
+
+describe("messagePreview", () => {
+  it("starts at the first content past an introduction, and says when there is more", () => {
+    const text =
+      "A few ideas, the ones I'd do first at the top:\n\n1. **Time scrubber:** replay the day.\n2. Lenses.";
+    expect(messagePreview(text)).toBe("1. **Time scrubber:** replay the day.\n2. Lenses.");
+    expect(messageNeedsExpanding(text)).toBe(true);
+    expect(messagePreview("Steps:\n- one: first")).toBe("- one: first");
+    expect(messagePreview("Shipped.")).toBe("Shipped.");
+    expect(messageNeedsExpanding("Shipped.")).toBe(false);
   });
 });
