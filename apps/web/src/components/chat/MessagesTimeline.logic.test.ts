@@ -3084,6 +3084,59 @@ it.each([true])(
   },
 );
 
+it("keeps the answer visible when a background job's notice resumes the finished turn", () => {
+  const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const runId = RunId.make("run-notice");
+  const work = (id: string, second: number, itemType = "command_execution") => ({
+    kind: "work" as const,
+    id,
+    createdAt: time(second),
+    entry: {
+      id,
+      runId,
+      createdAt: time(second),
+      label: id,
+      tone: "tool" as const,
+      itemType,
+      projectedItem: { item: { type: itemType } } as never,
+    },
+  });
+  const say = (id: string, second: number, text: string) => ({
+    kind: "message" as const,
+    id,
+    createdAt: time(second),
+    message: {
+      id: MessageId.make(id),
+      role: "assistant" as const,
+      text,
+      runId,
+      createdAt: time(second),
+      updatedAt: time(second),
+      streaming: false,
+    },
+  });
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      say("narration", 1, "I'll read both PRs at their current heads."),
+      work("read", 2),
+      say("overview", 10, `Both PRs preview what people would lose.\n\n${"- detail\n".repeat(30)}`),
+      work("job-done", 20, "system_notice"),
+      say("late", 25, `That late result fills one gap in the overview. ${"x".repeat(260)}`),
+    ] as never,
+    latestRun: { runId, status: "completed", startedAt: time(0), completedAt: time(25) },
+    isWorking: false,
+    activeTurnStartedAt: null,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  const ids = rows.map((row) => row.id);
+  expect(ids).toContain("turn-fold:run-notice");
+  expect(ids).not.toContain("read");
+  expect(ids).not.toContain("narration");
+  expect(ids.indexOf("overview")).toBeGreaterThan(ids.indexOf("turn-fold:run-notice"));
+  expect(ids.indexOf("overview")).toBeLessThan(ids.indexOf("late"));
+});
+
 it.each([false, true])(
   "folds settled subagent wakes into the response that launched them, working=%s",
   (isWorking) => {

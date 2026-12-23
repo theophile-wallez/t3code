@@ -21,7 +21,10 @@ export type TurnFoldReplyEntry =
       readonly delivery?: AssistantMessageDelivery;
     }
   | { readonly kind: "steer" }
-  /** A settled subagent wake run folded into this turn starts here. */
+  /**
+   * Something outside the agent resumed the turn here: a settled subagent wake run folded into
+   * it, or a system notice such as a background job finishing after the agent had answered.
+   */
   | { readonly kind: "wake" }
   | { readonly kind: "question-answer" }
   | { readonly kind: "interactive-pause" }
@@ -95,6 +98,7 @@ export function turnItemFoldReplyEntry(
     | undefined,
 ): TurnFoldReplyEntry {
   if (item?.type === "reasoning") return { kind: "reasoning" };
+  if (item?.type === "system_notice") return { kind: "wake" };
   if (item !== undefined && INTERACTIVE_REQUEST_TYPES.has(item.type)) {
     return { kind: "interactive-pause" };
   }
@@ -188,7 +192,7 @@ export function isSubstantiveReply(reply: { readonly text: string }): boolean {
 /**
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
- * responded to, the answer a subagent wake followed, and the answer a short
+ * responded to, the answer a wake (subagent or system notice) followed, and the answer a short
  * sign-off followed.
  */
 export function selectRetainedTurnFoldAssistantIds(

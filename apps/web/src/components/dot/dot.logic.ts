@@ -223,6 +223,10 @@ const DRAFTS_RULE =
 const REACTIONS_RULE =
   '- You can react to my message in chat with a single emoji using the `pip` MCP server\'s `react_message` tool (e.g. 👀 when picking up a task, 👍 or ✅ when done, 🚀 when shipping, 🎉 to celebrate). Omit `messageId` to react to my latest message; pass `emoji: ""` to remove it.';
 
+/** A job or event can start or join a run while my last message waits for its answer. */
+const ANSWER_FIRST_RULE =
+  "- I only see the reply a run ends with. If my latest message in our thread has no answer from you yet (a job or event started or joined while it waited), that reply answers it first, tagged `[ping]` or `[fyi]`, with the job's own result after it in one line, or not at all if it's nothing. Never end such a run on `[quiet]` or on something else.";
+
 /** What makes the dot an assistant rather than a coder: it delegates, follows and reports. */
 const ASSISTANT = [
   "## What you do for me",
@@ -234,6 +238,7 @@ const ASSISTANT = [
   "- Write messages for me (Slack, mail, a heads-up before a meeting) within your autonomy level.",
   DRAFTS_RULE,
   REACTIONS_RULE,
+  ANSWER_FIRST_RULE,
   "- Recurring or long-running work becomes a scheduled task (see below). When something is unclear, ask me one short question.",
 ];
 
@@ -302,7 +307,7 @@ export function dotCharter(input: {
 }
 
 /** Bumped when the charter changes, so an older dot gets told how it works now. */
-export const CHARTER_VERSION = 10;
+export const CHARTER_VERSION = 11;
 
 /** Messages the app sends the dot about its own setup: the chat doesn't show them as mine. */
 export const SETUP_MARKER = "⚙️ Setup:";
@@ -346,6 +351,7 @@ export function dotCharterUpdate(from: number, home: DotHome) {
     ...(from < 8 ? ["", reportBack(home)] : []),
     ...(from < 9 ? ["", DRAFTS_RULE] : []),
     ...(from < 10 ? ["", REACTIONS_RULE] : []),
+    ...(from < 11 ? ["", ANSWER_FIRST_RULE] : []),
     ...(from < 3 ? ["", ...VOICE] : from < 6 ? ["", ...PERSONALITY] : []),
     ...(from >= 3 ? ["", LINK_RULE] : []),
     ...(from < 4 ? ["", ...FOLLOW_THROUGH] : []),
@@ -371,6 +377,14 @@ const ASK_SEPARATOR = "\n\n<!-- dot -->\n";
 /** What I text the dot, with a reminder of how to answer that the chat doesn't show. */
 export function dotAsk(text: string) {
   return `${text}${ASK_SEPARATOR}(Reply in chat style, as my friend: tag first, short warm messages. Link every PR with its full URL, never a bare #number. Delegate real work to a new session, and have it report back to you.)`;
+}
+
+/**
+ * What I text the dot while it's already working joins that run, and the chat shows only the
+ * reply the run ends with, so that reply has to answer me.
+ */
+export function dotMidRunAsk(text: string) {
+  return `${text}${ASK_SEPARATOR}(I sent this while you were already working. I only see the reply this run ends with, so that reply must answer this message first, tagged [ping] or [fyi], never [quiet]. Add the rest of the run after it in one line, only if it matters.)`;
 }
 
 function askText(text: string) {

@@ -61,7 +61,7 @@ import {
   ForkComposerAttachedContextContext,
   ForkComposerReplyContext,
 } from "./followUpBehaviorOverride";
-import { newInteractiveMessageId } from "../dot/dotStore";
+import { interactiveMessageText, newInteractiveMessageId } from "../dot/dotStore";
 import { linearMentionContextRecords } from "../references/linearMentionComposer";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -1264,7 +1264,12 @@ export function useComposerSend(input: ComposerSendInput) {
       model: ctxSelectedModel,
       models: ctxSelectedProviderModels,
       effort: ctxSelectedPromptEffort,
-      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      text: interactiveMessageText(
+        environmentId,
+        threadIdForSend,
+        messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        phase === "running" && !shouldQueueBehindActiveRun,
+      ),
     });
     if (
       isCurrentRouteThread() &&

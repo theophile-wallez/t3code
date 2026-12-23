@@ -1345,12 +1345,15 @@ function deriveFoldRetainedAssistantEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
   separateWakeRunIds?: ReadonlySet<RunId>,
 ): ReadonlySet<string> {
-  // Cards and events that never fold are still work in the response they sit in.
+  // Cards and events that never fold are still work in the response they sit in. System notices
+  // never fold either, but one after an answer (a background job finishing) resumes the turn.
   const { groupsByRunId } = groupTimelineEntriesByTurn(
     timelineEntries,
     (entry, runlessKey, responseKey) =>
-      timelineEntryFoldRunId(entry, runlessKey) ??
-      (entry.kind === "work" || entry.kind === "message" ? null : responseKey),
+      entry.kind === "work" && entry.entry.itemType === "system_notice"
+        ? (entry.entry.runId ?? responseKey)
+        : (timelineEntryFoldRunId(entry, runlessKey) ??
+          (entry.kind === "work" || entry.kind === "message" ? null : responseKey)),
     separateWakeRunIds,
   );
   const retained = new Set<string>();

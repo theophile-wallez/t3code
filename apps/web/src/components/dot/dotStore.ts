@@ -6,7 +6,7 @@ import { isForkFeatureOn } from "../../forkFeatures/forkFeatureStore";
 import { resolveStorage } from "../../lib/storage";
 import { newMessageId } from "../../lib/utils";
 import { dotAskId } from "./dotQueue.logic";
-import type { DotAutonomy } from "./dot.logic";
+import { dotMidRunAsk, type DotAutonomy } from "./dot.logic";
 
 // Fork-only: who the dot is lives on this device; its jobs and home thread live on the server.
 export interface DotIdentity {
@@ -113,6 +113,18 @@ export function isDotThread(environmentId: EnvironmentId, threadId: ThreadId) {
 export function newInteractiveMessageId(environmentId: EnvironmentId, threadId: ThreadId) {
   const id = newMessageId();
   return isForkFeatureOn("pip") && isDotThread(environmentId, threadId) ? dotAskId(id) : id;
+}
+
+/** What I type into the dot's run while it works joins that run, which must still answer me. */
+export function interactiveMessageText(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  text: string,
+  joinsRun: boolean,
+) {
+  return joinsRun && isForkFeatureOn("pip") && isDotThread(environmentId, threadId)
+    ? dotMidRunAsk(text)
+    : text;
 }
 
 export function unreadDotReports(reports: ReadonlyArray<DotReport>, seenAt: number) {

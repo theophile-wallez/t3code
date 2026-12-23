@@ -24,6 +24,7 @@ import {
   buildDotChat,
   notificationText,
   dotAsk,
+  dotMidRunAsk,
   dotBubbles,
   dotImageLabel,
   parseDotReply,
@@ -1324,6 +1325,27 @@ describe("the chat", () => {
       ["dot", ["I'm watching #42 and will rebase your drafts once it merges."]],
       ["you", "And Slack?"],
       ["typing", null],
+    ]);
+  });
+
+  it("shows what I text mid-run without the answer-me-first note", () => {
+    const feed = buildDotFeed({
+      taskTitles: new Map([["job", "Heartbeat"]]),
+      runs: [run("beat", 1)],
+      messages: [
+        { ...say("beat", "⏰ Job: Heartbeat"), scheduledTaskId: "job" },
+        { ...say("beat", dotMidRunAsk("why pause?")), id: "beat-steered" },
+        say("beat", "[fyi] I paused the remote env because its TTL ran out.", "assistant"),
+      ],
+    });
+    expect(
+      buildDotChat(feed, "Pip").map((item) => [
+        item.kind,
+        "text" in item ? item.text : "bubbles" in item ? item.bubbles : null,
+      ]),
+    ).toEqual([
+      ["you", "why pause?"],
+      ["dot", ["I paused the remote env because its TTL ran out."]],
     ]);
   });
 
