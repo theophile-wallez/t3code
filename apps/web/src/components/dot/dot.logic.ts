@@ -8,6 +8,8 @@ import {
   userInputQuestionForDisplay,
 } from "@t3tools/shared/questionAnswers";
 import { withoutPipContextReferences } from "./dotReactionContext";
+import { userQuotesToPlainText, type UserQuoteCandidate } from "@t3tools/shared/userQuotes";
+import type { DotTimelineItem } from "./dotDrafts.logic";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
@@ -60,7 +62,7 @@ export function parseDotReply(text: string): DotReply {
 
 function firstSentence(text: string) {
   const line =
-    text
+    userQuotesToPlainText(text)
       .split("\n")
       .find((each) => each.trim())
       ?.trim() ?? "";
@@ -198,6 +200,10 @@ const PERSONALITY = [
 const LINK_RULE =
   "Always link a pull request or issue with its full URL, like [#42](https://github.com/acme/app/pull/42), never a bare #number: the app shows it with its title and CI.";
 
+/** When I stack several asks, each answer points at the one it answers, like a chat reply. */
+const QUOTES_RULE =
+  "When you answer one of several messages I sent in a row, or one specific line of mine, point at it like a chat reply: start that answer's paragraph with `[first few words of my message](t3-reply:)`, and the app shows it as \"replying to\" my message. To quote my exact words inside a sentence or at the start of a paragraph, write `[my exact words](t3-quote:)`: it shows as a quote linked to my message, several per reply are fine. Copy my words exactly (a short, distinctive part is enough). Only when they appear in more than one of my messages, add that message's id after the colon, e.g. `t3-reply:pip-ask:…` (`t3_thread_read` on this thread lists them as `messageId`). Don't use these for a single simple question.";
+
 /** The dot's way of talking: the app shows each reply as chat bubbles. */
 const VOICE = [
   ...PERSONALITY,
@@ -210,6 +216,7 @@ const VOICE = [
   "Write like a friend texting me: short, warm, to the point, helpful. One or two sentences per message, at most three messages, separated by blank lines. Plain text only: no bold, italics, headings, bullet lists, tables or code formatting, and no narrating your process (I only see your final reply). Links are the one exception: write them as [short label](url), including session links.",
   LINK_RULE,
   'If I may need details, add them after a line containing only `---`: the app hides them behind "More".',
+  QUOTES_RULE,
 ];
 
 /** Drafts go out only from my click on their card, never from the dot's own tools. */
@@ -304,7 +311,7 @@ export function dotCharter(input: {
 }
 
 /** Bumped when the charter changes, so an older dot gets told how it works now. */
-export const CHARTER_VERSION = 11;
+export const CHARTER_VERSION = 12;
 
 /** Messages the app sends the dot about its own setup: the chat doesn't show them as mine. */
 export const SETUP_MARKER = "⚙️ Setup:";
@@ -349,6 +356,7 @@ export function dotCharterUpdate(from: number, home: DotHome) {
     ...(from < 9 ? ["", DRAFTS_RULE] : []),
     ...(from < 10 ? ["", REACTIONS_RULE] : []),
     ...(from < 11 ? ["", ANSWER_FIRST_RULE] : []),
+    ...(from >= 3 && from < 12 ? ["", QUOTES_RULE] : []),
     ...(from < 3 ? ["", ...VOICE] : from < 6 ? ["", ...PERSONALITY] : []),
     ...(from >= 3 ? ["", LINK_RULE] : []),
     ...(from < 4 ? ["", ...FOLLOW_THROUGH] : []),
@@ -381,7 +389,7 @@ export function dotAsk(text: string) {
  * reply the run ends with, so that reply has to answer me.
  */
 export function dotMidRunAsk(text: string) {
-  return `${text}${ASK_SEPARATOR}(I sent this while you were already working. I only see the reply this run ends with, so that reply must answer this message first, tagged [ping] or [fyi], never [quiet]. Add the rest of the run after it in one line, only if it matters.)`;
+  return `${text}${ASK_SEPARATOR}(I sent this while you were already working. I only see the reply this run ends with, so that reply must answer this message first, tagged [ping] or [fyi], never [quiet]. Add the rest of the run after it in one line, only if it matters. If it answers more than one of my messages, open each answer with [first words of that message](t3-reply:).)`;
 }
 
 function askText(text: string) {
@@ -1408,8 +1416,10 @@ function stripFormatting(text: string) {
 
 /** For the system's notifications, which show plain text: links read as their labels, media as `[caption]`. */
 export function notificationMarkdown(text: string) {
-  return stripFormatting(text).replace(MARKDOWN_IMAGE, (_, alt: string, dest: string) =>
-    dotMediaLabel(alt, mediaKindFromPath(normalizeMarkdownLinkDestination(dest)) ?? "image"),
+  return stripFormatting(userQuotesToPlainText(text)).replace(
+    MARKDOWN_IMAGE,
+    (_, alt: string, dest: string) =>
+      dotMediaLabel(alt, mediaKindFromPath(normalizeMarkdownLinkDestination(dest)) ?? "image"),
   );
 }
 
@@ -1590,6 +1600,29 @@ export function findReplyTargetItemId(
   return null;
 }
 
+const ASSISTANT_QUOTE_LINK = /\[Assistant quote\]\(t3-citation:[^\s)]*\)\s*/g;
+
+/**
+ * My messages, newest first, as the words I wrote, with their place in `items`: what the dot's
+ * quotes and replies point at. My own reply quotes and my citations of the dot are not my words.
+ */
+export function dotQuoteCandidates(
+  items: ReadonlyArray<DotTimelineItem>,
+): Array<UserQuoteCandidate & { readonly index: number }> {
+  const candidates: Array<UserQuoteCandidate & { readonly index: number }> = [];
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!;
+    if (item.kind !== "you") continue;
+    const text = notificationMarkdown(
+      splitReply(item.text, item.replyContext).text.replace(ASSISTANT_QUOTE_LINK, ""),
+    )
+      .replace(/\[([^\]\n]+)\]\((?:<[^>\n]+>|[^\s)]+)\)/g, "$1")
+      .trim();
+    if (text) candidates.push({ id: item.id, messageId: item.messageId, text, index });
+  }
+  return candidates;
+}
+
 /** A PR title as a person reads it: no `feat(scope):` prefix, and a capital first letter. */
 export function chipTitle(title: string) {
   const colon = title.indexOf(":");
@@ -1669,6 +1702,8 @@ export type DotBubbleGroupItem =
         readonly hasVisualPrs: boolean;
         /** My reaction hangs off this bubble, so the next one keeps its distance. */
         readonly hasReaction?: boolean;
+        /** Opens with "replying to" one of my messages, so it starts a new cluster. */
+        readonly hasReply?: boolean;
       }>;
     }
   | {
@@ -1711,7 +1746,8 @@ function canGroupAdjacentItems(previous: DotBubbleGroupItem, current: DotBubbleG
       !prevLast.mediaOnly &&
       !prevLast.hasVisualPrs &&
       currFirst !== undefined &&
-      !currFirst.mediaOnly
+      !currFirst.mediaOnly &&
+      !currFirst.hasReply
     );
   }
   return false;
@@ -1748,19 +1784,21 @@ export function computeDotBubbleGrouping(
       const prevBubble = item.bubbles[bubbleIndex - 1];
       const nextBubble = item.bubbles[bubbleIndex + 1];
       const bubblePrev =
-        bubbleIndex === 0
+        bubble.hasReply !== true &&
+        (bubbleIndex === 0
           ? groupedWithPrevious
           : prevBubble !== undefined &&
             !prevBubble.mediaOnly &&
             !prevBubble.hasVisualPrs &&
-            !prevBubble.hasReaction;
+            !prevBubble.hasReaction);
       const bubbleNext =
         bubbleIndex === item.bubbles.length - 1
           ? groupedWithNext
           : !bubble.hasVisualPrs &&
             !bubble.hasReaction &&
             nextBubble !== undefined &&
-            !nextBubble.mediaOnly;
+            !nextBubble.mediaOnly &&
+            nextBubble.hasReply !== true;
       return {
         groupedWithPrevious: bubblePrev,
         groupedWithNext: bubbleNext,

@@ -1669,6 +1669,90 @@ function DotFindHarness(props: {
   );
 }
 
+describe("Pip replying to and quoting my messages", () => {
+  it("heads a bubble with the stacked message it answers, links my quoted words, and leaves unknown ones plain", async () => {
+    resetStores();
+    const onJumpToItem = vi.fn();
+    const items: ReadonlyArray<DotTimelineItem> = [
+      {
+        id: "r1:you",
+        messageId: "pip-ask:aaa",
+        kind: "you",
+        at: NOW,
+        text: "can you rebase the UM stack onto main?",
+        attachments: [],
+      },
+      {
+        id: "r1:steered:0",
+        messageId: "pip-ask:bbb",
+        kind: "you",
+        at: NOW + 1_000,
+        text: "also why is admin so slow this morning",
+        attachments: [],
+      },
+      {
+        id: "r1:dot",
+        kind: "dot",
+        at: NOW + 2_000,
+        level: "fyi",
+        source: null,
+        session: null,
+        bubbles: [
+          "[also why is admin](t3-reply:) Cold compile after the restart.",
+          "[rebase the UM stack](t3-reply:pip-ask:aaa) Started, I'll ping you.",
+          "Your [why is admin so slow](t3-quote:) is fixed, and [nothing I said](t3-quote:) stays plain.",
+        ],
+        more: null,
+        response: {
+          messageId: "a1",
+          itemId: TurnItemId.make("item-a1"),
+          text: "[fyi] …",
+        },
+      },
+    ];
+    await using screen = await render(
+      <ReferenceThreadContext value={{ environmentId: DOT.environmentId, threadId: DOT.threadId }}>
+        <div className="w-[640px] px-4">
+          <div data-testid="lane" className="flex flex-col gap-1">
+            <ChatItems
+              items={items}
+              dot={DOT}
+              showAvatars={true}
+              onDraftChange={vi.fn()}
+              cwd="/workspace/app"
+              openedAt={NOW}
+              onRetry={vi.fn()}
+              onReply={undefined}
+              onJumpToItem={onJumpToItem}
+              onImageExpand={vi.fn()}
+            />
+          </div>
+        </div>
+      </ReferenceThreadContext>,
+    );
+    const lane = screen.getByTestId("lane").element();
+    const headers = lane.querySelectorAll<HTMLElement>('[data-slot="dot-reply-header"]');
+    expect([...headers].map((header) => header.textContent)).toEqual([
+      "Pip replied to youalso why is admin so slow this morning",
+      "Pip replied to youcan you rebase the UM stack onto main?",
+    ]);
+    // The reply link itself is gone from the bubble.
+    expect(lane.textContent).toContain("Cold compile after the restart.");
+    expect(lane.textContent).not.toContain("t3-reply");
+
+    await userEvent.click(headers[1]!.querySelector("button")!);
+    expect(onJumpToItem).toHaveBeenLastCalledWith("r1:you");
+
+    const quote = lane.querySelector<HTMLButtonElement>('button[data-user-quote="quote"]')!;
+    expect(quote.textContent).toBe("“why is admin so slow”");
+    await userEvent.click(quote);
+    expect(onJumpToItem).toHaveBeenLastCalledWith("r1:steered:0");
+    expect(lane.querySelector('[data-user-quote="unresolved"]')?.textContent).toBe(
+      "“nothing I said”",
+    );
+  });
+});
+
 describe("Pip in-chat search", () => {
   it("finds, highlights, auto-expands hidden More/draft details, and scrolls flex-col-reverse to every match", async () => {
     resetStores();

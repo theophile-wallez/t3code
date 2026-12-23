@@ -107,6 +107,7 @@
     "./pullRequestComposerTrigger": "./src/pullRequestComposerTrigger.ts",
     "./composerInlineTokens": "./src/composerInlineTokens.ts",
     "./assistantCitations": "./src/assistantCitations.ts",
+    "./userQuotes": "./src/userQuotes.ts",
     "./promptLinks": "./src/promptLinks.ts",
     "./threadLinks": "./src/threadLinks.ts",
     "./workflowRunLinks": "./src/workflowRunLinks.ts",

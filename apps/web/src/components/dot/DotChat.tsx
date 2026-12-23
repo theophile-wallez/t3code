@@ -24,7 +24,7 @@ import {
   SettingsIcon,
   SmilePlusIcon,
 } from "lucide-react";
-import { type CSSProperties, type Ref, useContext, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type Ref, use, useContext, useEffect, useRef, useState } from "react";
 
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
@@ -117,6 +117,7 @@ import {
   dotBubbleCornerClassName,
   dotBubblePosition,
   dotHue,
+  dotQuoteCandidates,
   findReplyTargetItemId,
   replyBannerPreview,
   routineEmoji,
@@ -151,6 +152,8 @@ import { useDotFind } from "./useDotFind";
 import { useDotReactions } from "./useDotReactions";
 import { pipReactionsContext } from "./dotReactionContext";
 import { isDotMessage, pipCitationsContext } from "./dotCitationContext";
+import { UserQuoteContext, type UserQuoteSource } from "../chat/UserQuoteEmbed";
+import { findUserQuote, leadingUserReply } from "@t3tools/shared/userQuotes";
 import type { DotDraft } from "../../../vite/dotDraftsModel";
 import {
   resolveDotReactions,
@@ -1150,7 +1153,10 @@ function selectVisualPullRequestsByItem(
 }
 
 interface AnalyzedDotBubble {
+  /** Without the "replying to" link it may open with. */
   readonly text: string;
+  /** Which of my messages it answers, when it says. */
+  readonly reply: { readonly excerpt: string; readonly messageId: string | null } | null;
   readonly hasPrBatch: boolean;
   readonly compare: boolean;
   readonly video: boolean;
@@ -1251,10 +1257,20 @@ export function ChatItems(props: {
     if (item.kind === "dot") {
       const visualPrsPerBubble = visualPrsByItem.get(item.id);
       const analyzed = item.bubbles.map((bubble, bubbleIndex): AnalyzedDotBubble => {
-        const hasPrBatch = pullRequestRollup && isPullRequestBatch(bubble, repo);
-        const media = bubbleMedia(bubble, props.cwd);
+        const lead = leadingUserReply(bubble);
+        // A bare reply link with nothing after it answers nothing; it stays as written.
+        const reply = lead?.rest ? lead : null;
+        const text = reply ? reply.rest : bubble;
+        const hasPrBatch = pullRequestRollup && isPullRequestBatch(text, repo);
+        const media = bubbleMedia(text, props.cwd);
         const visualPrs = hasPrBatch ? [] : (visualPrsPerBubble?.[bubbleIndex] ?? []);
-        return { text: bubble, hasPrBatch, ...media, visualPrs };
+        return {
+          text,
+          reply: reply && { excerpt: reply.excerpt, messageId: reply.messageId },
+          hasPrBatch,
+          ...media,
+          visualPrs,
+        };
       });
       analyzedBubblesByItem.set(item.id, analyzed);
       return {
@@ -1272,6 +1288,7 @@ export function ChatItems(props: {
           mediaOnly: entry.mediaOnly,
           hasVisualPrs: entry.visualPrs.length > 0,
           hasReaction: yourReactions?.get(item.id)?.has(index) ?? false,
+          hasReply: entry.reply !== null,
         })),
       };
     }
@@ -1279,6 +1296,15 @@ export function ChatItems(props: {
   });
 
   const groupings = computeDotBubbleGrouping(groupInputs);
+  // Most chats quote nothing, and only then is each of my messages read as plain words.
+  const quoteCandidates = props.items.some(
+    (item) =>
+      item.kind === "dot" &&
+      (item.bubbles.some((bubble) => bubble.includes("](t3-")) ||
+        Boolean(item.more?.includes("](t3-"))),
+  )
+    ? dotQuoteCandidates(props.items)
+    : [];
 
   return props.items.map((item, index) => {
     const previous = props.items[index - 1];
@@ -1344,34 +1370,45 @@ export function ChatItems(props: {
             onChange={props.onDraftChange}
           />
         ) : (
-          <ChatItem
-            item={item}
-            message={
-              item.kind === "you" && item.messageId
-                ? messages.get(item.messageId)
-                : item.kind === "dot" && item.response
-                  ? messages.get(item.response.messageId)
-                  : undefined
+          <UserQuoteContext
+            value={
+              item.kind === "dot"
+                ? {
+                    candidates: quoteCandidates.filter((candidate) => candidate.index < index),
+                    jump: (id) => props.onJumpToItem?.(id),
+                  }
+                : null
             }
-            dot={props.dot}
-            showAvatars={props.showAvatars}
-            acksEnabled={acksEnabled}
-            showAck={showAck}
-            reaction={reaction}
-            yourReactions={yourReactions?.get(item.id) ?? null}
-            replyTargetId={replyTargetId}
-            grouping={grouping}
-            analyzedBubbles={analyzedBubblesByItem.get(item.id)}
-            cwd={props.cwd}
-            openedAt={props.openedAt}
-            findQuery={props.findQuery}
-            onRetry={props.onRetry}
-            onReply={props.onReply}
-            onReplyYou={props.onReplyYou}
-            onReact={onReact}
-            onJumpToItem={props.onJumpToItem}
-            onImageExpand={props.onImageExpand}
-          />
+          >
+            <ChatItem
+              item={item}
+              message={
+                item.kind === "you" && item.messageId
+                  ? messages.get(item.messageId)
+                  : item.kind === "dot" && item.response
+                    ? messages.get(item.response.messageId)
+                    : undefined
+              }
+              dot={props.dot}
+              showAvatars={props.showAvatars}
+              acksEnabled={acksEnabled}
+              showAck={showAck}
+              reaction={reaction}
+              yourReactions={yourReactions?.get(item.id) ?? null}
+              replyTargetId={replyTargetId}
+              grouping={grouping}
+              analyzedBubbles={analyzedBubblesByItem.get(item.id)}
+              cwd={props.cwd}
+              openedAt={props.openedAt}
+              findQuery={props.findQuery}
+              onRetry={props.onRetry}
+              onReply={props.onReply}
+              onReplyYou={props.onReplyYou}
+              onReact={onReact}
+              onJumpToItem={props.onJumpToItem}
+              onImageExpand={props.onImageExpand}
+            />
+          </UserQuoteContext>
         )}
       </div>
     );
@@ -1720,6 +1757,7 @@ function ChatItem(props: {
         messageId === null
           ? undefined
           : { messageId, environmentId: dot.environmentId, threadId: dot.threadId };
+      const quoteSource = use(UserQuoteContext);
       return (
         <div className="flex min-w-0 flex-col gap-0.5" data-image-gallery>
           <DotSourceHeader
@@ -1737,7 +1775,8 @@ function ChatItem(props: {
               groupedWithNext: false,
               position: "single" as const,
             };
-            const bubbleGroupedPrev = baseBubbleGroup.groupedWithPrevious;
+            // A reply's bubble hangs from its quote, the way mine does.
+            const bubbleGroupedPrev = baseBubbleGroup.groupedWithPrevious || entry.reply !== null;
             const bubbleGroupedNext =
               isLastBubbleInItem && moreConnectsToLastBubble
                 ? true
@@ -1752,9 +1791,18 @@ function ChatItem(props: {
                 key={`${item.response?.messageId ?? item.id}:${index}`}
                 className={cn(
                   "flex min-w-0 flex-col gap-1.5",
-                  index > 0 && !bubbleGroupedPrev && "mt-1",
+                  index > 0 && !baseBubbleGroup.groupedWithPrevious && "mt-1",
+                  index > 0 && entry.reply !== null && "mt-2",
                 )}
               >
+                {entry.reply ? (
+                  <DotReplyHeader
+                    dot={dot}
+                    reply={entry.reply}
+                    source={quoteSource}
+                    showAvatars={showAvatars}
+                  />
+                ) : null}
                 <DotRow
                   dot={dot}
                   showAvatars={showAvatars}
@@ -1916,6 +1964,59 @@ function TypingBubble(props: {
           />
         </span>
       </DotRow>
+    </div>
+  );
+}
+
+/**
+ * Above a bubble that answers one of my messages: whose words it answers, mirroring my own replies.
+ * Clicking it goes to my message; when that message is not found, the dot's words show unlinked.
+ */
+function DotReplyHeader(props: {
+  readonly dot: DotIdentity;
+  readonly reply: NonNullable<AnalyzedDotBubble["reply"]>;
+  readonly source: UserQuoteSource | null;
+  readonly showAvatars: boolean;
+}) {
+  const match = props.source ? findUserQuote(props.source.candidates, props.reply) : null;
+  const preview = replyBannerPreview(match ? match.text : props.reply.excerpt);
+  const pillClassName =
+    "min-w-0 max-w-[68%] rounded-2xl rounded-bl-md bg-foreground/5 px-3 py-1.5 text-left text-xs text-muted-foreground";
+  return (
+    <div
+      data-slot="dot-reply-header"
+      className={cn(
+        "-mb-1 flex min-w-0 flex-col items-start gap-0.5",
+        props.showAvatars && "pl-10",
+      )}
+    >
+      <p
+        data-thread-find-ignore=""
+        className="flex items-center gap-1 pl-1 text-2xs text-muted-foreground"
+      >
+        <ReplyIcon className="size-3 -scale-x-100" />
+        {props.dot.name} replied to you
+      </p>
+      {match && props.source ? (
+        <button
+          type="button"
+          data-slot="dot-reply-quote"
+          data-reply-author="you"
+          data-thread-find-ignore=""
+          aria-label="Jump to your message"
+          onClick={() => props.source?.jump(match.id)}
+          className={cn(
+            pillClassName,
+            "cursor-pointer outline-hidden transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          )}
+        >
+          <span className="line-clamp-2 wrap-anywhere">{preview}</span>
+        </button>
+      ) : (
+        <div data-slot="dot-reply-quote" data-thread-find-ignore="" className={pillClassName}>
+          <span className="line-clamp-2 wrap-anywhere">{preview}</span>
+        </div>
+      )}
     </div>
   );
 }
