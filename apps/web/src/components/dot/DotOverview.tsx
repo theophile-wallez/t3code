@@ -35,18 +35,17 @@ import { dotHue, parseDotReply, withReply, type DotFeedEntry } from "./dot.logic
 import { shortTitle, type CanvasNode } from "./dotCanvas.logic";
 import {
   askReferences,
-  asksForShip,
   buildOverview,
-  openAsks,
   overviewPullRequests,
+  pipAsks,
   topicMessage,
   topicMessageText,
-  trailingQuestion,
   type Overview,
   type OverviewAsk,
   type OverviewNode,
   type OverviewThread,
   type OverviewTopic,
+  type PipQuestionForm,
 } from "./dotOverview.logic";
 import type { DotIdentity } from "./dotStore";
 import { useDotActions } from "./useDotActions";
@@ -60,8 +59,6 @@ const VIEW_KEY = "t3code:fork:pip:view";
 const DISMISSED_KEY = "t3code:fork:pip:overview-dismissed";
 const Dismissed = Schema.Array(Schema.String);
 const NO_DISMISSED: ReadonlyArray<string> = [];
-/** Pip's questions older than this have either been answered elsewhere or gone stale. */
-const ASK_WINDOW_MS = 36 * 60 * 60_000;
 
 /** Chat or overview; always chat while the feature is off. */
 export function useDotView() {
@@ -156,45 +153,6 @@ function overviewThread(shell: EnvironmentThreadShell, now: number): OverviewThr
   };
 }
 
-/** Pip's replies that end on a question or ping and that nothing has resolved since. */
-function pipAsks(
-  feed: ReadonlyArray<DotFeedEntry>,
-  dismissed: ReadonlySet<string>,
-  now: number,
-): Array<OverviewAsk> {
-  const mine: Array<number> = [];
-  const replies: Array<{
-    id: string;
-    at: number;
-    threadIds: Array<string>;
-    prNumbers: Array<number>;
-  }> = [];
-  const asks: Array<OverviewAsk> = [];
-  for (const entry of feed) {
-    if (entry.trigger.kind === "you") mine.push(entry.at);
-    for (const steer of entry.steered) mine.push(steer.at);
-    if (!entry.reply || !entry.response || entry.working || entry.reply.level === "quiet") continue;
-    const at = entry.completedAt ?? entry.at;
-    const id = entry.response.messageId;
-    const refs = askReferences(entry.reply.body);
-    replies.push({ id, at, ...refs });
-    if (now - at > ASK_WINDOW_MS || dismissed.has(id)) continue;
-    const ship = asksForShip(entry.reply.body);
-    const question = ship ? null : trailingQuestion(entry.reply.body);
-    if (entry.reply.level !== "ping" && question === null && !ship) continue;
-    asks.push({
-      id,
-      headline: question ?? entry.reply.headline,
-      body: entry.reply.headline,
-      at,
-      level: entry.reply.level === "ping" ? "ping" : "question",
-      answers: ship ? "ship" : "yesNo",
-      ...refs,
-    });
-  }
-  return openAsks(asks, { mine, replies });
-}
-
 export interface TopicHistoryEntry {
   readonly id: string;
   readonly who: "you" | "pip";
@@ -252,9 +210,33 @@ const BranchParents = Schema.Record(Schema.String, Schema.String);
 const NO_BRANCHES: Readonly<Record<string, string>> = {};
 const MESSAGES_SHOWN = 3;
 
+const OPEN_FORM = new Set(["idle", "pending", "running", "waiting"]);
+
+/** The question forms Pip opened in its thread, answered or not. */
+function usePipQuestionForms(dot: DotIdentity): Array<PipQuestionForm> {
+  const thread = useQuietThreadProjection(scopeThreadRef(dot.environmentId, dot.threadId));
+  const forms: Array<PipQuestionForm> = [];
+  for (const item of thread?.projection.turnItems ?? []) {
+    if (item.type !== "user_input_request") continue;
+    const answered = item.questionAnswer !== undefined;
+    forms.push({
+      id: item.id,
+      at: DateTime.toEpochMillis(item.startedAt ?? item.updatedAt),
+      question: item.questions[0]?.question ?? "",
+      answeredAt:
+        answered && item.answeredBy === undefined
+          ? DateTime.toEpochMillis(item.completedAt ?? item.updatedAt)
+          : null,
+      open: !answered && OPEN_FORM.has(item.status),
+    });
+  }
+  return forms;
+}
+
 /** What the canvas and the tab counter read: every topic in flight, with Pip's open questions. */
 function useOverview(dot: DotIdentity, feed: ReadonlyArray<DotFeedEntry> | null) {
   const shells = useQuietThreadShells();
+  const forms = usePipQuestionForms(dot);
   const [dismissedList, setDismissed] = useLocalStorage(DISMISSED_KEY, NO_DISMISSED, Dismissed);
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const dayStart = new Date(now).setHours(0, 0, 0, 0);
@@ -265,7 +247,7 @@ function useOverview(dot: DotIdentity, feed: ReadonlyArray<DotFeedEntry> | null)
         ? []
         : [overviewThread(shell, now)],
     ),
-    asks: pipAsks(feed ?? [], new Set(dismissedList), now),
+    asks: pipAsks({ feed: feed ?? [], forms, dismissed: new Set(dismissedList), now }),
     pipName: dot.name,
     pipThreadId: dot.threadId,
     dayStart,
@@ -539,6 +521,12 @@ export function DotOverviewPage(props: { readonly state: DotState; readonly dot:
           return sent;
         }}
         onDismiss={dismiss}
+        onOpenForm={() =>
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(scopeThreadRef(dot.environmentId, dot.threadId)),
+          })
+        }
         onSendToThread={async (thread, text) => {
           const shell = shellsById.get(thread.id);
           return shell ? send(shell, text) : false;

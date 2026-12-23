@@ -72,6 +72,7 @@ function canvasProps(patch: Partial<DotCanvasProps> = {}): DotCanvasProps {
     onSettle: vi.fn(),
     onAnswer: vi.fn(async () => true),
     onDismiss: vi.fn(),
+    onOpenForm: vi.fn(),
     onSendToThread: vi.fn(async () => true),
     onSendToPip: vi.fn(async () => true),
     onBranch: vi.fn(async () => "new-thread"),

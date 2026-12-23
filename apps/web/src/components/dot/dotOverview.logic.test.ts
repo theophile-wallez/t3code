@@ -3,12 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ThreadPullRequestLink } from "@t3tools/contracts";
 
 import type { PullRequestChipData } from "../references/referenceHooks";
+import { parseDotReply, type DotFeedEntry } from "./dot.logic";
 import {
   askReferences,
   asksForShip,
   buildOverview,
   openAsks,
   overviewNodeState,
+  pipAsks,
   overviewPullRequests,
   pullRequestProgress,
   topicMessage,
@@ -200,6 +202,42 @@ describe("Pip's asks", () => {
       ],
     });
     expect(open.map((each) => each.id)).toEqual(["other-pr", "still-open"]);
+  });
+
+  it("counts answering Pip's question form as replying, and keeps a form open until answered", () => {
+    const reply = (id: string, at: number, text: string): DotFeedEntry => ({
+      runId: id,
+      at,
+      completedAt: at,
+      working: false,
+      queued: false,
+      failed: false,
+      trigger: { kind: "session", threadId: "worker" as never },
+      steered: [],
+      reply: parseDotReply(text),
+      response: { messageId: id, itemId: id as never, text },
+      renders: [],
+    });
+    const form = (id: string, at: number, answeredAt: number | null, open = false) => ({
+      id,
+      at,
+      question: `${id}?`,
+      answeredAt,
+      open,
+    });
+    const asks = pipAsks({
+      feed: [
+        reply("after-form", DAY + 40, "[ping] PR 5\n\nWhich storage should it use?"),
+        reply("before-form", DAY + 10, "[ping] UM design\n\nSwitch PR 5 to a workspace check?"),
+      ],
+      forms: [form("answered", DAY + 20, DAY + 30), form("pending", DAY + 50, null, true)],
+      dismissed: new Set(),
+      now: DAY + 60,
+    });
+    expect(asks.map((each) => [each.id, each.answers])).toEqual([
+      ["form:pending", "form"],
+      ["after-form", "yesNo"],
+    ]);
   });
 
   it("finds what I sent from a topic, even one whose name has a colon", () => {

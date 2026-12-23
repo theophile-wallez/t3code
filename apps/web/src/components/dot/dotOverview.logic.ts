@@ -3,6 +3,7 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import type { PullRequestChipData } from "../references/referenceHooks";
+import type { DotFeedEntry } from "./dot.logic";
 
 // Fork-only: the data behind Pip's canvas. Every open topic (a sidebar group, Pip itself, loose
 // threads) with its threads as a tree, what waits on me, and the topics that finished today.
@@ -115,8 +116,11 @@ export interface OverviewAsk {
   readonly body: string;
   readonly at: number;
   readonly level: "ping" | "question";
-  /** Yes/No, or Ship/Not yet when Pip waits for my "ship" on something I looked at. */
-  readonly answers: "yesNo" | "ship";
+  /**
+   * Yes/No, Ship/Not yet when Pip waits for my "ship" on something I looked at, or a pending
+   * question form of Pip's that I answer in its thread.
+   */
+  readonly answers: "yesNo" | "ship" | "form";
   readonly threadIds: ReadonlyArray<string>;
   readonly prNumbers: ReadonlyArray<number>;
 }
@@ -416,6 +420,80 @@ export function trailingQuestion(text: string): string | null {
   const sentences = last.split(/(?<=[.!?])\s+/);
   const question = sentences.findLast((sentence) => sentence.trim().endsWith("?"));
   return question ? question.replace(/^[-*>\s]+/, "").trim() : null;
+}
+
+/** A question form Pip opened in its thread. */
+export interface PipQuestionForm {
+  readonly id: string;
+  readonly at: number;
+  readonly question: string;
+  /** When I answered it; `null` while it waits, or when another thread's agent answered. */
+  readonly answeredAt: number | null;
+  readonly open: boolean;
+}
+
+/** Pip's questions older than this have either been answered elsewhere or gone stale. */
+const ASK_WINDOW_MS = 36 * 60 * 60_000;
+
+/**
+ * What Pip still waits on me for: its question forms still open, and its replies that end on a
+ * question, a ping or a request for my "ship" that nothing resolved since. Answering a form counts
+ * as replying.
+ */
+export function pipAsks(input: {
+  /** Pip's feed, newest first. */
+  readonly feed: ReadonlyArray<DotFeedEntry>;
+  readonly forms: ReadonlyArray<PipQuestionForm>;
+  readonly dismissed: ReadonlySet<string>;
+  readonly now: number;
+}): Array<OverviewAsk> {
+  const mine: Array<number> = [];
+  const replies: Array<{
+    id: string;
+    at: number;
+    threadIds: Array<string>;
+    prNumbers: Array<number>;
+  }> = [];
+  const asks: Array<OverviewAsk> = [];
+  for (const entry of input.feed) {
+    if (entry.trigger.kind === "you") mine.push(entry.at);
+    for (const steer of entry.steered) mine.push(steer.at);
+    if (!entry.reply || !entry.response || entry.working || entry.reply.level === "quiet") continue;
+    const at = entry.completedAt ?? entry.at;
+    const id = entry.response.messageId;
+    const refs = askReferences(entry.reply.body);
+    replies.push({ id, at, ...refs });
+    if (input.now - at > ASK_WINDOW_MS || input.dismissed.has(id)) continue;
+    const ship = asksForShip(entry.reply.body);
+    const question = ship ? null : trailingQuestion(entry.reply.body);
+    if (entry.reply.level !== "ping" && question === null && !ship) continue;
+    asks.push({
+      id,
+      headline: question ?? entry.reply.headline,
+      body: entry.reply.headline,
+      at,
+      level: entry.reply.level === "ping" ? "ping" : "question",
+      answers: ship ? "ship" : "yesNo",
+      ...refs,
+    });
+  }
+  for (const form of input.forms) if (form.answeredAt !== null) mine.push(form.answeredAt);
+  const forms = input.forms.flatMap((form): Array<OverviewAsk> =>
+    form.open
+      ? [
+          {
+            id: `form:${form.id}`,
+            headline: form.question,
+            body: form.question,
+            at: form.at,
+            level: "question",
+            answers: "form",
+            ...askReferences(form.question),
+          },
+        ]
+      : [],
+  );
+  return [...forms, ...openAsks(asks, { mine, replies })];
 }
 
 /**

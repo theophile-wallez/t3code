@@ -76,6 +76,8 @@ export interface DotCanvasProps {
   readonly onOpenThread: (thread: OverviewThread) => void;
   readonly onSettle: (thread: OverviewThread) => void;
   readonly onAnswer: (ask: OverviewAsk, answer: string) => Promise<boolean>;
+  /** Opens Pip's thread, where its question form waits. */
+  readonly onOpenForm: () => void;
   readonly onDismiss: (ask: OverviewAsk) => void;
   readonly onSendToThread: (thread: OverviewThread, text: string) => Promise<boolean>;
   readonly onSendToPip: (topic: OverviewTopic | null, text: string) => Promise<boolean>;
@@ -983,7 +985,18 @@ export function DotCanvas(props: DotCanvasProps) {
         </Button>
       ) : null;
     if (node.kind === "ask") {
-      const [yes, no] = ANSWERS[node.ask.answers];
+      const { answers } = node.ask;
+      if (answers === "form") {
+        return (
+          <div className="flex ps-4.5">
+            <Button size="xs" onClick={props.onOpenForm}>
+              <ExternalLinkIcon />
+              Answer
+            </Button>
+          </div>
+        );
+      }
+      const [yes, no] = ANSWERS[answers];
       // Once answered the node leaves: step back out to everything.
       const answer = async (text: string) => {
         const sent = await props.onAnswer(node.ask, text);
@@ -1075,22 +1088,29 @@ export function DotCanvas(props: DotCanvasProps) {
       const foldable = node.topic.wrapped ? expanded.has(WRAPPED_KEY) : doneRoots > 0;
       return (
         <>
-          {node.topic.asks.map((ask) => {
-            const [yes, no] = ANSWERS[ask.answers];
-            return (
-              <div key={ask.id} className="flex flex-col gap-1.5 rounded-lg bg-warning/8 p-2">
-                <p className="text-xs font-medium wrap-anywhere">{ask.headline}</p>
-                <div className="flex gap-1.5">
-                  <Button size="xs" onClick={() => void props.onAnswer(ask, yes)}>
-                    {yes}
+          {node.topic.asks.map((ask) => (
+            <div key={ask.id} className="flex flex-col gap-1.5 rounded-lg bg-warning/8 p-2">
+              <p className="text-xs font-medium wrap-anywhere">{ask.headline}</p>
+              <div className="flex gap-1.5">
+                {ask.answers === "form" ? (
+                  <Button size="xs" onClick={props.onOpenForm}>
+                    Answer
                   </Button>
-                  <Button size="xs" variant="outline" onClick={() => void props.onAnswer(ask, no)}>
-                    {no}
-                  </Button>
-                </div>
+                ) : (
+                  ANSWERS[ask.answers].map((answer, index) => (
+                    <Button
+                      key={answer}
+                      size="xs"
+                      variant={index === 0 ? "default" : "outline"}
+                      onClick={() => void props.onAnswer(ask, answer)}
+                    >
+                      {answer}
+                    </Button>
+                  ))
+                )}
               </div>
-            );
-          })}
+            </div>
+          ))}
           {messages}
           <div className="flex items-center gap-1.5">
             {foldable ? (
