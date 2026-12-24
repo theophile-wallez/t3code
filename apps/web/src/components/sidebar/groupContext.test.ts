@@ -294,7 +294,10 @@ describe("forkGroupContextPlugin HTTP middleware", () => {
       INSERT INTO orchestration_v2_projection_threads VALUES
         ('t-old', '2026-12-10T00:00:00Z', NULL, NULL, '{"group":{"id":"g-db","name":"Stale Name"},"settledOverride":"settled"}'),
         ('t-new', '2026-12-15T00:00:00Z', NULL, NULL, '{"group":{"id":"g-db","name":"Fresh Name"}}'),
-        ('t-none', '2026-12-15T00:00:00Z', NULL, NULL, '{}');
+        ('t-none', '2026-12-15T00:00:00Z', NULL, NULL, '{}'),
+        ('t-sub', '2026-12-15T00:00:00Z', NULL, NULL, '{"lineage":{"parentThreadId":"t-new","rootThreadId":"t-new"}}'),
+        ('t-subsub', '2026-12-15T00:00:00Z', NULL, NULL, '{"lineage":{"parentThreadId":"t-sub","rootThreadId":"t-new"}}'),
+        ('t-orphan', '2026-12-15T00:00:00Z', NULL, NULL, '{"lineage":{"parentThreadId":"t-none"}}');
     `;
     await execFileAsync("sqlite3", [dbPath, createSql]);
 
@@ -304,6 +307,12 @@ describe("forkGroupContextPlugin HTTP middleware", () => {
       name: "Fresh Name",
     });
     expect(await lookupThreadGroupFromStateDb(dbPath, "t-none")).toBeNull();
+    // Delegated subagents inherit their nearest grouped ancestor's group.
+    expect(await lookupThreadGroupFromStateDb(dbPath, "t-subsub")).toEqual({
+      id: "g-db",
+      name: "Fresh Name",
+    });
+    expect(await lookupThreadGroupFromStateDb(dbPath, "t-orphan")).toBeNull();
 
     let enabled = true;
     const opened: Array<string> = [];

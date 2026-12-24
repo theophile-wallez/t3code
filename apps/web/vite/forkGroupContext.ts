@@ -65,6 +65,9 @@ async function defaultOpenTarget(target: string): Promise<void> {
   await execFileAsync("xdg-open", [target], { timeout: 5_000 });
 }
 
+// Bounds the ancestor walk so a malformed lineage cycle can't spin the query.
+const MAX_LINEAGE_DEPTH = 8;
+
 function escapeSqliteString(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
@@ -77,15 +80,27 @@ export async function lookupThreadGroupFromStateDb(
   if (!NodeFS.existsSync(dbPath)) return null;
 
   const escaped = escapeSqliteString(threadId);
-  // Strictly read-only query against T3's live projection table: finds the thread's current
-  // group id and prefers the newest non-settled thread's group name so an older settled thread
-  // never rolls a renamed group's folder back to an old name.
-  const sql = `WITH target AS (
-    SELECT json_extract(payload_json, '$.group.id') AS gid,
-           json_extract(payload_json, '$.group.name') AS gname
+  // Read-only. A delegated subagent has no group of its own, so it takes its nearest grouped
+  // ancestor's (`lineage.parentThreadId`). The newest non-settled thread's name wins, so an old
+  // settled thread never rolls a renamed group's folder back to an old name.
+  const sql = `WITH RECURSIVE chain(depth, gid, gname, parent) AS (
+    SELECT 0,
+           json_extract(payload_json, '$.group.id'),
+           json_extract(payload_json, '$.group.name'),
+           json_extract(payload_json, '$.lineage.parentThreadId')
     FROM orchestration_v2_projection_threads
     WHERE thread_id = ${escaped} AND deleted_at IS NULL
-    LIMIT 1
+    UNION ALL
+    SELECT chain.depth + 1,
+           json_extract(t.payload_json, '$.group.id'),
+           json_extract(t.payload_json, '$.group.name'),
+           json_extract(t.payload_json, '$.lineage.parentThreadId')
+    FROM orchestration_v2_projection_threads t
+    JOIN chain ON t.thread_id = chain.parent
+    WHERE chain.gid IS NULL AND chain.depth < ${MAX_LINEAGE_DEPTH} AND t.deleted_at IS NULL
+  ),
+  target AS (
+    SELECT gid, gname FROM chain WHERE gid IS NOT NULL ORDER BY depth LIMIT 1
   )
   SELECT target.gid AS id,
          COALESCE(
